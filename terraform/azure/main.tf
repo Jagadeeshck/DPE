@@ -34,34 +34,50 @@ resource "azurerm_eventhub_namespace" "streaming_namespace" {
 resource "azurerm_eventhub" "streaming_hub" {
   count = var.enable_streaming ? 1 : 0
   name  = var.eventhub_name
-  namespace_name      = azurerm_eventhub_namespace.streaming_namespace[0].name
-  resource_group_name = azurerm_resource_group.main.name
-  partition_count     = var.eventhub_partition_count
-  message_retention   = var.eventhub_message_retention
+  namespace_name       = var.eventhub_namespace_name
+  resource_group_name  = azurerm_resource_group.main.name
+  partition_count      = var.eventhub_partition_count
+  message_retention    = var.eventhub_message_retention
 }
 
 resource "azurerm_postgresql_flexible_server" "rdbms" {
-  count                  = var.enable_rdbms ? 1 : 0
+  count                   = var.enable_rdbms ? 1 : 0
   name                    = var.rdbms_name
   resource_group_name     = azurerm_resource_group.main.name
   location                = azurerm_resource_group.main.location
   version                 = var.rdbms_version
   sku_name                = var.rdbms_sku
   administrator_login     = var.rdbms_admin_username
-  administrator_password   = var.rdbms_admin_password
+  administrator_password  = var.rdbms_admin_password
   storage_mb              = var.rdbms_storage_mb
   backup_retention_days   = 7
 }
 
 resource "azurerm_storage_account" "object_storage" {
   count                   = var.enable_object_storage ? 1 : 0
-  name                     = var.storage_account_name
-  resource_group_name      = azurerm_resource_group.main.name
-  location                 = azurerm_resource_group.main.location
-  account_tier             = "Standard"
+  name                    = var.storage_account_name
+  resource_group_name     = azurerm_resource_group.main.name
+  location                = azurerm_resource_group.main.location
+  account_tier            = "Standard"
   account_replication_type = "LRS"
 }
 
+# Example: Conditional output for storage account ID
+output "storage_account_id" {
+  value       = var.enable_object_storage ? azurerm_storage_account.object_storage[0].id : null
+  description = "The ID of the storage account if enabled."
+}
+
 # TODO: Add Elasticsearch deployment (e.g. Elastic Cloud or VM) and Spark cluster
-# (HDInsight or Databricks) resources here.  These components typically require
+# (HDInsight or Databricks) resources here. These components typically require
 # additional networking configuration and may incur extra cost.
+# For reference, see:
+# - Elasticsearch on Azure: https://learn.microsoft.com/en-us/azure/marketplace/marketplace-elastic-cloud
+# - Spark on Azure (HDInsight): https://learn.microsoft.com/en-us/azure/hdinsight/spark/apache-spark-overview
+# - Databricks on Azure: https://learn.microsoft.com/en-us/azure/databricks/
+
+# Example: Guarded output for PostgreSQL Flexible Server
+output "postgresql_flexible_server_name" {
+  value       = var.enable_rdbms ? azurerm_postgresql_flexible_server.rdbms[0].name : null
+  description = "The name of the PostgreSQL Flexible Server, if enabled."
+}

@@ -53,7 +53,6 @@ resource "aws_msk_cluster" "kafka" {
       iam = true
     }
     tls {
-      enabled = true
     }
   }
 
@@ -128,18 +127,20 @@ resource "aws_s3_bucket" "object_storage" {
   count = var.enable_object_storage ? 1 : 0
   bucket = var.bucket_name
 
-  # Default encryption ensures all objects are encrypted at rest with AES256
-  server_side_encryption_configuration {
-    rule {
-      apply_server_side_encryption_by_default {
-        sse_algorithm = "AES256"
-      }
-    }
-  }
-
   tags = {
     Project = "DPE"
     Service = "ObjectStorage"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "object_storage_encryption" {
+  count  = var.enable_object_storage ? 1 : 0
+  bucket = aws_s3_bucket.object_storage[0].id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
   }
 }
 
@@ -154,16 +155,19 @@ resource "aws_emr_cluster" "spark" {
   release_label = var.emr_release_label
   applications  = ["Spark"]
 
-  instances {
-    instance_count                    = var.emr_instance_count
-    master_instance_type              = var.emr_master_instance_type
-    core_instance_type                = var.emr_core_instance_type
-    core_instance_count               = var.emr_core_instance_count
-    keep_job_flow_alive_when_no_steps = true
+  master_instance_group {
+    instance_type = var.emr_master_instance_type
+    instance_count = 1
   }
 
+  core_instance_group {
+    instance_type = var.emr_core_instance_type
+    instance_count = var.emr_core_instance_count
+  }
+
+  keep_job_flow_alive_when_no_steps = true
+
   service_role  = var.emr_service_role
-  job_flow_role = var.emr_job_flow_role
   log_uri       = var.emr_log_uri
 
   tags = {
