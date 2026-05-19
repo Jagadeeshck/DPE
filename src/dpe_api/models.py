@@ -23,6 +23,18 @@ class ApprovalStatus(str, Enum):
     rejected = "rejected"
 
 
+class AuditEventType(str, Enum):
+    project_created = "project_created"
+    blueprint_validated = "blueprint_validated"
+    policy_evaluated = "policy_evaluated"
+    deployment_plan_requested = "deployment_plan_requested"
+    deployment_apply_requested = "deployment_apply_requested"
+    deployment_approved = "deployment_approved"
+    deployment_rejected = "deployment_rejected"
+    auth_failed = "auth_failed"
+    agent_workflow_completed = "agent_workflow_completed"
+
+
 class ProjectCreateRequest(BaseModel):
     name: str
     description: str = ""
@@ -106,6 +118,22 @@ class DeploymentStatusResponse(BaseModel):
 class DeploymentLogResponse(BaseModel):
     deployment_id: str
     logs: list[str]
+
+
+class AuditEvent(BaseModel):
+    id: str
+    event_type: AuditEventType
+    actor: str | None = None
+    project_id: str | None = None
+    deployment_id: str | None = None
+    agent_task_id: str | None = None
+    created_at: datetime
+    summary: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AuditEventListResponse(BaseModel):
+    events: list[AuditEvent]
 
 
 def sanitize_run(run: DeploymentRun) -> DeploymentRun:

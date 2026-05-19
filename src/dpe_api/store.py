@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from dpe_api.models import Approval, ApprovalStatus, DeploymentRun, JobStatus, Project
+from dpe_api.models import Approval, ApprovalStatus, AuditEvent, DeploymentRun, JobStatus, Project
 
 
 class InMemoryStore:
@@ -14,6 +14,7 @@ class InMemoryStore:
         self.projects: dict[str, Project] = {}
         self.deployments: dict[str, DeploymentRun] = {}
         self.approvals: dict[str, Approval] = {}
+        self.audit_events: list[AuditEvent] = []
 
     def list_projects(self) -> list[Project]:
         return list(self.projects.values())
@@ -85,6 +86,18 @@ class InMemoryStore:
         approval.comment = comment or ""
         return approval
 
+    def append_audit_event(self, event: AuditEvent) -> AuditEvent:
+        self.audit_events.append(event)
+        return event
+
+    def list_audit_events(self, project_id: str | None = None, deployment_id: str | None = None) -> list[AuditEvent]:
+        events = self.audit_events
+        if project_id:
+            events = [e for e in events if e.project_id == project_id]
+        if deployment_id:
+            events = [e for e in events if e.deployment_id == deployment_id]
+        return events
+
 
 class FileStore(InMemoryStore):
     def __init__(self, state_path: str | None = None) -> None:
@@ -101,18 +114,20 @@ class FileStore(InMemoryStore):
         self.projects = {p["id"]: Project(**p) for p in data.get("projects", [])}
         self.deployments = {d["id"]: DeploymentRun(**d) for d in data.get("deployments", [])}
         self.approvals = {a["id"]: Approval(**a) for a in data.get("approvals", [])}
+        self.audit_events = [AuditEvent(**e) for e in data.get("audit_events", [])]
 
     def _persist(self) -> None:
         payload = {
             "projects": [p.model_dump(mode="json") for p in self.projects.values()],
             "deployments": [d.model_dump(mode="json") for d in self.deployments.values()],
             "approvals": [a.model_dump(mode="json") for a in self.approvals.values()],
+            "audit_events": [e.model_dump(mode="json") for e in self.audit_events],
         }
         self.state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     def __getattribute__(self, name: str):
         attr = super().__getattribute__(name)
-        if name in {"create_project", "create_deployment_run", "append_deployment_log", "update_deployment_status", "create_approval", "approve_deployment", "reject_deployment", "set_deployment_approval"} and callable(attr):
+        if name in {"create_project", "create_deployment_run", "append_deployment_log", "update_deployment_status", "create_approval", "approve_deployment", "reject_deployment", "set_deployment_approval", "append_audit_event"} and callable(attr):
             def wrapped(*args, **kwargs):
                 result = attr(*args, **kwargs)
                 self._persist()

@@ -69,3 +69,47 @@ curl -X POST http://localhost:8000/deployments/apply \
 ```bash
 curl -H "Authorization: Bearer $DPE_API_TOKEN" http://localhost:8000/projects/<id>
 ```
+
+## Policy evaluation
+
+`POST /policies/evaluate` evaluates deployment guardrails before plan/apply. Blocking findings prevent execution.
+
+Example response:
+
+```json
+{
+  "allowed": false,
+  "findings": [
+    {
+      "code": "PLAINTEXT_SECRET",
+      "severity": "blocking",
+      "message": "Plaintext secret detected for db.api_token.",
+      "remediation": "Use secret_ref or value_from_env secret mapping instead of plaintext.",
+      "field": "data_platforms.db.api_token"
+    }
+  ]
+}
+```
+
+## Audit events
+
+`GET /audit/events?project_id=<id>&deployment_id=<id>` returns redacted audit records.
+
+Example response:
+
+```json
+{
+  "events": [
+    {
+      "id": "...",
+      "event_type": "deployment_plan_requested",
+      "actor": "local-admin",
+      "project_id": "...",
+      "deployment_id": "...",
+      "created_at": "2026-01-01T00:00:00Z",
+      "summary": "Deployment plan requested",
+      "metadata": {}
+    }
+  ]
+}
+```
