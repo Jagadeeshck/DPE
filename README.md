@@ -138,3 +138,6 @@ Use mock mode:
 ```bash
 VITE_DPE_USE_MOCK=true npm run dev
 ```
+
+
+Safety: deployments now enforce `plan → approve → apply` before apply can run.

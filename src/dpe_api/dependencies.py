@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 from dpe import runner as dpe_runner
-from dpe_api.store import InMemoryStore
+from dpe_api.store import FileStore
 
-store = InMemoryStore()
+store = FileStore()
 
 
-def get_store() -> InMemoryStore:
+def get_store() -> FileStore:
     return store
 
 
