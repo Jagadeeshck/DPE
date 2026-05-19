@@ -76,6 +76,10 @@ DPE is a **Data Platform Framework** that helps teams provision and configure co
 
 ```
 
+## Product architecture
+
+See `docs/product-architecture.md` for the target DPE product architecture, including the frontend, API control plane, execution workers and agent orchestration model.
+
 ## Getting started
 
 1. **Create a configuration file:** Copy `config/config.example.yaml` to a new file (e.g. `myconfig.yaml`) and edit it to match your environment.  Specify the `cloud_provider` (aws/gcp/azure), the components you wish to deploy under `data_platforms`, your preferred `configuration_management` tool, the `observability` backend and any provider‑specific settings (region, VPC/network IDs, usernames, passwords, etc.).  See `docs/configuration.md` for a full reference, including the secret handling model (`secret_ref` and `value_from_env`).
