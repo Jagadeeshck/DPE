@@ -53,6 +53,11 @@ class InMemoryStore:
     def get_deployment_logs(self, run_id: str) -> list[str]:
         return list(self.deployments[run_id].logs)
 
+    def set_deployment_approval(self, run_id: str, approval_id: str) -> None:
+        run = self.deployments[run_id]
+        run.approval_id = approval_id
+        run.updated_at = datetime.now(UTC)
+
     def create_approval(self, deployment_id: str, requested_by: str | None = None) -> Approval:
         approval = Approval(id=str(uuid4()), deployment_id=deployment_id, status=ApprovalStatus.pending, requested_at=datetime.now(UTC), requested_by=requested_by)
         self.approvals[approval.id] = approval
@@ -107,7 +112,7 @@ class FileStore(InMemoryStore):
 
     def __getattribute__(self, name: str):
         attr = super().__getattribute__(name)
-        if name in {"create_project", "create_deployment_run", "append_deployment_log", "update_deployment_status", "create_approval", "approve_deployment", "reject_deployment"} and callable(attr):
+        if name in {"create_project", "create_deployment_run", "append_deployment_log", "update_deployment_status", "create_approval", "approve_deployment", "reject_deployment", "set_deployment_approval"} and callable(attr):
             def wrapped(*args, **kwargs):
                 result = attr(*args, **kwargs)
                 self._persist()
