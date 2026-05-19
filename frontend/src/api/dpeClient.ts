@@ -1,0 +1,18 @@
+import type { DeploymentResponse, ValidationResponse } from "./types";
+
+const API_URL = import.meta.env.VITE_DPE_API_URL || "http://localhost:8000";
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, { headers: { "Content-Type": "application/json" }, ...init });
+  if (!response.ok) throw new Error(`API request failed: ${response.status}`);
+  return response.json();
+}
+
+export const dpeClient = {
+  createProject: (payload: { name: string; description?: string }) => req<{ id: string }>("/projects", { method: "POST", body: JSON.stringify(payload) }),
+  validateBlueprint: (config: Record<string, unknown>) => req<ValidationResponse>("/blueprints/validate", { method: "POST", body: JSON.stringify({ config }) }),
+  createPlan: (projectId: string, config: Record<string, unknown>) => req<DeploymentResponse>("/deployments/plan", { method: "POST", body: JSON.stringify({ project_id: projectId, config }) }),
+  createApply: (projectId: string, config: Record<string, unknown>) => req<DeploymentResponse>("/deployments/apply", { method: "POST", body: JSON.stringify({ project_id: projectId, config }) }),
+  getDeployment: (deploymentId: string) => req<{ deployment: { status: string } }>(`/deployments/${deploymentId}`),
+  getDeploymentLogs: (deploymentId: string) => req<{ deployment_id: string; logs: string[] }>(`/deployments/${deploymentId}/logs`)
+};

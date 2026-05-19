@@ -114,3 +114,27 @@ See `docs/agent-architecture.md` for the deterministic MVP agent orchestration l
 ## License
 
 MIT License.  See `LICENSE` file for details.
+
+## Frontend MVP
+
+The frontend lives in `frontend/`.
+
+Run locally:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Backend API default:
+
+```bash
+uvicorn dpe_api.app:app --reload
+```
+
+Use mock mode:
+
+```bash
+VITE_DPE_USE_MOCK=true npm run dev
+```
