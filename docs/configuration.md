@@ -158,3 +158,19 @@ Running `python3 deploy.py myconfig.yaml` with the above contents will
 provision an MSK cluster, an RDS instance, an S3 bucket and a Grafana
 workspace in your AWS account, then configure Kafka and PostgreSQL using
 Ansible.
+
+## Deployment entrypoint and plan-only mode
+
+The existing deployment command remains unchanged:
+
+```bash
+python3 scripts/deploy.py config/config.example.yaml
+```
+
+A new dry-run mode is also available to validate Terraform without applying resources:
+
+```bash
+python3 scripts/deploy.py config/config.example.yaml --plan-only
+```
+
+Internally, deployment orchestration now lives in importable Python modules under `src/dpe/` (`config`, `tfvars`, `commands`, `terraform`, `config_management`, and `runner`). This keeps the CLI backwards compatible while enabling future API and agent-based orchestration to call DPE logic directly.
