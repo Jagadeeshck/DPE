@@ -75,7 +75,7 @@ honoured by the deploy script.
 | `kafka_subnets`         | List of subnet IDs for the Kafka brokers |
 | `rdbms_identifier`      | Identifier for the RDS instance |
 | `rdbms_username`        | Master username for the database |
-| `rdbms_password`        | Master password (store securely!) |
+| `rdbms_password`        | Master credential reference (`secret_ref`) or local `value_from_env` mapping |
 | `rdbms_subnet_group`    | Name of an existing DB subnet group |
 | `rdbms_security_groups` | List of security group IDs for the database |
 | `elasticsearch_domain_name` | Domain name for OpenSearch |
@@ -96,7 +96,7 @@ honoured by the deploy script.
 | `streaming_topic_name` | Name of the Pub/Sub topic (substitutes for Kafka) |
 | `rdbms_name`           | Name of the Cloud SQL instance |
 | `rdbms_username`       | Admin username |
-| `rdbms_password`       | Admin password |
+| `rdbms_password`       | Admin credential reference (`secret_ref`) or local `value_from_env` mapping |
 | `rdbms_database_name`  | Initial database to create |
 | `elasticsearch_vm_name`| VM name for the Elasticsearch instance |
 | `bucket_name`          | Cloud Storage bucket name |
@@ -112,7 +112,7 @@ honoured by the deploy script.
 | `eventhub_name`          | Event Hub name |
 | `rdbms_name`             | Name of the PostgreSQL Flexible Server |
 | `rdbms_admin_username`   | Administrator username |
-| `rdbms_admin_password`   | Administrator password |
+| `rdbms_admin_password`   | Administrator credential reference (`secret_ref`) or local `value_from_env` mapping |
 | `storage_account_name`   | Unique name for the Storage Account |
 
 Support for Elastic and Spark on Azure is currently a TODO; you can
@@ -144,7 +144,8 @@ aws:
     - subnet-0ccc3333
   rdbms_identifier: mydb
   rdbms_username: admin
-  rdbms_password: SuperSecretPassword
+  rdbms_password:
+    value_from_env: DPE_RDBMS_PASSWORD
   rdbms_subnet_group: my-db-subnet-group
   rdbms_security_groups:
     - sg-0123abcd
@@ -187,3 +188,29 @@ without shelling into the monolithic CLI.  The package is split into:
 | `dpe.terraform` | Prepare Terraform work directories and run Terraform lifecycle commands |
 | `dpe.config_management` | Run Ansible, Puppet or shell post-provisioning |
 | `dpe.runner` | Orchestrate end-to-end deploy or plan-only flows |
+
+## Secret handling
+
+DPE should not store plaintext secrets directly in YAML configuration files.
+Use secret references wherever possible:
+
+- `aws-secretsmanager://...`
+- `gcp-secretmanager://...`
+- `azure-keyvault://...`
+
+For local development, use environment variable indirection:
+
+```yaml
+rdbms_password:
+  value_from_env: DPE_RDBMS_PASSWORD
+```
+
+Current MVP behavior:
+
+- `value_from_env` is fully supported and resolved at deploy/tfvars generation time.
+- `secret_ref` values are validated for supported scheme and syntax intent.
+- Cloud `secret_ref` runtime resolution is intentionally not implemented yet.
+
+Until cloud resolvers are added, use `value_from_env` for local and CI deployments.
+Agents and automation components must never receive raw secret values; they should
+only reason about secret references.

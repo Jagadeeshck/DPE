@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from dpe.secrets import validate_secret_field
+
 try:
     import yaml  # type: ignore
 except ImportError:  # pragma: no cover - exercised only when PyYAML is absent
@@ -15,6 +17,13 @@ except ImportError:  # pragma: no cover - exercised only when PyYAML is absent
 SUPPORTED_CLOUD_PROVIDERS = {"aws", "gcp", "azure"}
 SUPPORTED_CONFIGURATION_MANAGEMENT = {"ansible", "puppet", "scripts", "shell", "bash"}
 REQUIRED_TOP_LEVEL_FIELDS = ("cloud_provider", "data_platforms", "configuration_management")
+
+
+SECRET_FIELD_BY_PROVIDER = {
+    "aws": "rdbms_password",
+    "gcp": "rdbms_password",
+    "azure": "rdbms_admin_password",
+}
 
 
 class DPEConfigError(ValueError):
@@ -84,6 +93,32 @@ def validate_config(config: dict[str, Any]) -> dict[str, Any]:
             )
     elif config_tool is not None:
         errors.append({"field": "configuration_management", "message": "Must be a string."})
+
+    provider_name = provider if isinstance(provider, str) else None
+    if provider_name in SECRET_FIELD_BY_PROVIDER:
+        provider_config = config.get(provider_name)
+        if not isinstance(provider_config, dict):
+            errors.append({
+                "field": provider_name,
+                "message": f"{provider_name} section must be an object.",
+            })
+        else:
+            secret_field = SECRET_FIELD_BY_PROVIDER[provider_name]
+            field_path = f"{provider_name}.{secret_field}"
+            if secret_field not in provider_config:
+                errors.append({
+                    "field": field_path,
+                    "message": "This field is required for the selected cloud_provider.",
+                })
+            else:
+                try:
+                    validate_secret_field(
+                        provider_config[secret_field],
+                        field_path=field_path,
+                        allow_plaintext=bool(config.get("allow_plaintext_secrets", False)),
+                    )
+                except ValueError as exc:
+                    errors.append({"field": field_path, "message": str(exc)})
 
     if errors:
         raise DPEConfigError("Invalid DPE configuration", errors)
