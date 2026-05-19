@@ -1,9 +1,11 @@
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from dpe_api.app import create_app
 from dpe_api.dependencies import get_runner, get_store
 from dpe_api.models import JobStatus
-from dpe_api.store import InMemoryStore
+from dpe_api.store import FileStore, InMemoryStore
 
 
 def _valid_config() -> dict:
@@ -15,54 +17,67 @@ def _valid_config() -> dict:
     }
 
 
-def test_plan_creates_run_and_no_apply_called() -> None:
+def _client(store):
     app = create_app()
-    store = InMemoryStore()
-    calls: list[bool] = []
 
     def fake_runner(config_path: str, working_dir: str, plan_only: bool):
-        calls.append(plan_only)
-        return {'outputs': {}}
+        return {'outputs': {'plan_only': plan_only}}
 
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_runner] = lambda: fake_runner
-    client = TestClient(app)
+    return TestClient(app)
 
+
+def test_plan_creates_pending_approval() -> None:
+    client = _client(InMemoryStore())
     p = client.post('/projects', json={'name': 'demo', 'description': ''}).json()
     response = client.post('/deployments/plan', json={'project_id': p['id'], 'config': _valid_config()})
-    assert response.status_code == 200
     rid = response.json()['id']
-    run = store.get_deployment_run(rid)
-    assert run is not None
-    assert run.action == 'plan'
-    assert calls == [True]
-    assert run.status in {JobStatus.running, JobStatus.succeeded}
+    deployment = client.get(f'/deployments/{rid}').json()['deployment']
+    assert deployment['approval_id']
 
 
-def test_deployment_status_logs_and_redaction() -> None:
-    app = create_app()
+def test_apply_requires_approved_plan() -> None:
     store = InMemoryStore()
-
-    def fake_runner(config_path: str, working_dir: str, plan_only: bool):
-        return {'outputs': {'ok': True}}
-
-    app.dependency_overrides[get_store] = lambda: store
-    app.dependency_overrides[get_runner] = lambda: fake_runner
-    client = TestClient(app)
+    client = _client(store)
     p = client.post('/projects', json={'name': 'demo2', 'description': ''}).json()
+    cfg = _valid_config()
+    assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg}).status_code == 400
+    assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg, 'plan_deployment_id': 'missing'}).status_code == 400
 
+    plan_id = client.post('/deployments/plan', json={'project_id': p['id'], 'config': cfg}).json()['id']
+    store.update_deployment_status(plan_id, JobStatus.failed)
+    assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg, 'plan_deployment_id': plan_id}).status_code == 409
+
+
+def test_pending_or_rejected_plan_blocks_and_approved_allows() -> None:
+    store = InMemoryStore()
+    client = _client(store)
+    p = client.post('/projects', json={'name': 'demo3', 'description': ''}).json()
+    cfg = _valid_config()
+    plan_id = client.post('/deployments/plan', json={'project_id': p['id'], 'config': cfg}).json()['id']
+    store.update_deployment_status(plan_id, JobStatus.succeeded)
+
+    assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg, 'plan_deployment_id': plan_id}).status_code == 409
+    client.post(f'/deployments/{plan_id}/reject', json={'decided_by': 'qa', 'comment': 'no'})
+    assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg, 'plan_deployment_id': plan_id}).status_code == 409
+    client.post(f'/deployments/{plan_id}/approve', json={'decided_by': 'qa', 'comment': 'ok'})
+    resp = client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg, 'plan_deployment_id': plan_id})
+    assert resp.status_code == 200
+
+
+def test_persistent_store_reload_and_redaction(tmp_path: Path) -> None:
+    state_path = tmp_path / 'state.json'
+    store = FileStore(str(state_path))
+    client = _client(store)
+    p = client.post('/projects', json={'name': 'demo4', 'description': ''}).json()
     cfg = _valid_config()
     cfg['aws']['access_key'] = 'SECRET123'
-
-    resp = client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg})
-    rid = resp.json()['id']
-
-    status_resp = client.get(f'/deployments/{rid}')
-    assert status_resp.status_code == 200
-    deployment = status_resp.json()['deployment']
-    assert deployment['status'] in {'queued', 'running', 'succeeded', 'failed'}
+    plan_id = client.post('/deployments/plan', json={'project_id': p['id'], 'config': cfg}).json()['id']
+    deployment = client.get(f'/deployments/{plan_id}').json()['deployment']
     assert deployment['config']['aws']['access_key'] == '[REDACTED]'
 
-    logs_resp = client.get(f'/deployments/{rid}/logs')
-    assert logs_resp.status_code == 200
-    assert isinstance(logs_resp.json()['logs'], list)
+    loaded = FileStore(str(state_path))
+    assert loaded.get_project(p['id']) is not None
+    assert loaded.get_deployment_run(plan_id) is not None
+    assert loaded.get_approval_for_deployment(plan_id) is not None

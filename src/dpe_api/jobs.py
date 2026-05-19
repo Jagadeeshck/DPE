@@ -25,7 +25,6 @@ def run_deployment_job(store: InMemoryStore, run_id: str, config: dict[str, Any]
     store.append_deployment_log(run_id, f"starting {action} with config: {json.dumps(safe_config)}")
     try:
         config_path = _write_api_config_file(run_id, config, working_dir)
-        # TODO: require an approved plan before apply in future iterations.
         result = runner(config_path=config_path, working_dir=working_dir or "deploy_workdir", plan_only=(action == "plan"))
         store.update_deployment_status(run_id, JobStatus.succeeded, outputs=result.get("outputs", {}))
         store.append_deployment_log(run_id, f"{action} completed")

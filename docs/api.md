@@ -26,3 +26,27 @@ uvicorn dpe_api.app:app --reload
 - CI runs `python -m compileall scripts src tests` and `python -m pytest -q`.
 - API deployment tests mock the deployment runner, so no Terraform apply or cloud credentials are required.
 - Future work: auth, approval gates, persistent DB, and agent orchestration.
+
+## Deployment approval lifecycle
+
+1. Create project.
+2. Validate blueprint.
+3. Create plan deployment (`POST /deployments/plan`).
+4. Wait for status `succeeded`.
+5. Approve plan (`POST /deployments/{deployment_id}/approve`).
+6. Apply with `plan_deployment_id` (`POST /deployments/apply`).
+7. Check status/logs endpoints.
+
+Example approve:
+```bash
+curl -X POST http://localhost:8000/deployments/<plan_id>/approve \
+  -H 'content-type: application/json' \
+  -d '{"decided_by":"operator","comment":"approved"}'
+```
+
+Example apply:
+```bash
+curl -X POST http://localhost:8000/deployments/apply \
+  -H 'content-type: application/json' \
+  -d '{"project_id":"<id>","plan_deployment_id":"<plan_id>","config":{...}}'
+```
