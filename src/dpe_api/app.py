@@ -1,14 +1,36 @@
 from __future__ import annotations
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from pydantic import BaseModel
 
 from dpe.config import DPEConfigError, validate_config
 from dpe.secrets import redact_sensitive_mapping
+from dpe_api.audit import create_audit_event
 from dpe_api.auth import AuthenticatedUser, Role, require_role
 from dpe_api.dependencies import get_runner, get_store
 from dpe_api.jobs import run_deployment_job
-from dpe_api.models import ApprovalResponse, BlueprintValidateRequest, BlueprintValidateResponse, DeploymentCreateResponse, DeploymentLogResponse, DeploymentRequest, DeploymentStatusResponse, JobStatus, Project, ProjectCreateRequest, sanitize_run
+from dpe_api.models import (
+    ApprovalResponse,
+    AuditEventListResponse,
+    AuditEventType,
+    BlueprintValidateRequest,
+    BlueprintValidateResponse,
+    DeploymentCreateResponse,
+    DeploymentLogResponse,
+    DeploymentRequest,
+    DeploymentStatusResponse,
+    JobStatus,
+    Project,
+    ProjectCreateRequest,
+    sanitize_run,
+)
+from dpe_api.policy import PolicyEvaluationResult, PolicySeverity, evaluate_deployment_policy
 from dpe_api.store import InMemoryStore
+
+
+class PolicyEvaluateRequest(BaseModel):
+    config: dict
+    action: str = "plan"
 
 
 def create_app() -> FastAPI:
@@ -19,8 +41,11 @@ def create_app() -> FastAPI:
         return {"status": "ok", "service": "dpe-api"}
 
     @app.post("/projects", response_model=Project)
-    def create_project(payload: ProjectCreateRequest, store: InMemoryStore = Depends(get_store), _: AuthenticatedUser = Depends(require_role(Role.builder, Role.admin))) -> Project:
-        return store.create_project(name=payload.name, description=payload.description)
+    def create_project(payload: ProjectCreateRequest, store: InMemoryStore = Depends(get_store), user: AuthenticatedUser = Depends(require_role(Role.builder, Role.admin))) -> Project:
+        project = store.create_project(name=payload.name, description=payload.description)
+        create_audit_event(store, AuditEventType.project_created, "Project created", actor=user.username, project_id=project.id, metadata={"name": project.name})
+        return project
+
 
     @app.get("/projects/{project_id}", response_model=Project)
     def get_project(project_id: str, store: InMemoryStore = Depends(get_store), _: AuthenticatedUser = Depends(require_role(Role.viewer, Role.builder, Role.approver, Role.admin))) -> Project:
@@ -30,25 +55,44 @@ def create_app() -> FastAPI:
         return project
 
     @app.post('/blueprints/validate', response_model=BlueprintValidateResponse)
-    def validate_blueprint(payload: BlueprintValidateRequest, _: AuthenticatedUser = Depends(require_role(Role.builder, Role.admin))) -> BlueprintValidateResponse:
+    def validate_blueprint(payload: BlueprintValidateRequest, store: InMemoryStore = Depends(get_store), user: AuthenticatedUser = Depends(require_role(Role.builder, Role.admin))) -> BlueprintValidateResponse:
         try:
             validate_config(payload.config)
-            return BlueprintValidateResponse(valid=True, errors=[])
+            response = BlueprintValidateResponse(valid=True, errors=[])
         except DPEConfigError as exc:
-            return BlueprintValidateResponse(valid=False, errors=exc.errors)
+            response = BlueprintValidateResponse(valid=False, errors=exc.errors)
+        create_audit_event(store, AuditEventType.blueprint_validated, "Blueprint validated", actor=user.username, metadata={"valid": response.valid, "error_count": len(response.errors)})
+        return response
+
+    @app.post('/policies/evaluate', response_model=PolicyEvaluationResult)
+    def evaluate_policy(payload: PolicyEvaluateRequest, store: InMemoryStore = Depends(get_store), user: AuthenticatedUser = Depends(require_role(Role.builder, Role.approver, Role.admin))) -> PolicyEvaluationResult:
+        result = evaluate_deployment_policy(payload.config, payload.action)
+        create_audit_event(store, AuditEventType.policy_evaluated, "Policy evaluated", actor=user.username, metadata={"action": payload.action, "allowed": result.allowed, "findings": [f.model_dump() for f in result.findings]})
+        return result
+
+    @app.get('/audit/events', response_model=AuditEventListResponse)
+    def get_audit_events(project_id: str | None = None, deployment_id: str | None = None, store: InMemoryStore = Depends(get_store), _: AuthenticatedUser = Depends(require_role(Role.viewer, Role.builder, Role.approver, Role.admin))) -> AuditEventListResponse:
+        return AuditEventListResponse(events=store.list_audit_events(project_id=project_id, deployment_id=deployment_id))
 
     @app.post('/deployments/plan', response_model=DeploymentCreateResponse)
     def create_plan(payload: DeploymentRequest, background_tasks: BackgroundTasks, store: InMemoryStore = Depends(get_store), runner=Depends(get_runner), user: AuthenticatedUser = Depends(require_role(Role.builder, Role.admin))) -> DeploymentCreateResponse:
         _validate_create(payload, store)
+        policy_result = evaluate_deployment_policy(payload.config, action="plan")
+        if any(f.severity == PolicySeverity.blocking for f in policy_result.findings):
+            raise HTTPException(status_code=409, detail=policy_result.model_dump())
         run = store.create_deployment_run(payload.project_id, 'plan', redact_sensitive_mapping(payload.config), requested_by=user.username)
         approval = store.create_approval(run.id, requested_by=user.username)
         store.set_deployment_approval(run.id, approval.id)
+        create_audit_event(store, AuditEventType.deployment_plan_requested, "Deployment plan requested", actor=user.username, project_id=payload.project_id, deployment_id=run.id)
         background_tasks.add_task(run_deployment_job, store, run.id, payload.config, 'plan', runner, payload.working_dir)
         return DeploymentCreateResponse(id=run.id, status=run.status)
 
     @app.post('/deployments/apply', response_model=DeploymentCreateResponse)
     def create_apply(payload: DeploymentRequest, background_tasks: BackgroundTasks, store: InMemoryStore = Depends(get_store), runner=Depends(get_runner), user: AuthenticatedUser = Depends(require_role(Role.admin))) -> DeploymentCreateResponse:
         _validate_create(payload, store)
+        policy_result = evaluate_deployment_policy(payload.config, action="apply")
+        if any(f.severity == PolicySeverity.blocking for f in policy_result.findings):
+            raise HTTPException(status_code=409, detail=policy_result.model_dump())
         if not payload.plan_deployment_id:
             raise HTTPException(status_code=400, detail='plan_deployment_id is required for apply')
         plan_run = store.get_deployment_run(payload.plan_deployment_id)
@@ -60,6 +104,7 @@ def create_app() -> FastAPI:
         if not approval or approval.status.value != 'approved':
             raise HTTPException(status_code=409, detail='Referenced plan deployment must be approved')
         run = store.create_deployment_run(payload.project_id, 'apply', redact_sensitive_mapping(payload.config), plan_deployment_id=payload.plan_deployment_id, requested_by=user.username)
+        create_audit_event(store, AuditEventType.deployment_apply_requested, "Deployment apply requested", actor=user.username, project_id=payload.project_id, deployment_id=run.id)
         background_tasks.add_task(run_deployment_job, store, run.id, payload.config, 'apply', runner, payload.working_dir)
         return DeploymentCreateResponse(id=run.id, status=run.status)
 
@@ -72,7 +117,9 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=400, detail='Only plan deployments can be approved')
         if deployment.status != JobStatus.succeeded:
             raise HTTPException(status_code=409, detail='Plan deployment must be succeeded before approval')
-        return ApprovalResponse(approval=store.approve_deployment(deployment_id, user.username, None))
+        result = store.approve_deployment(deployment_id, user.username, None)
+        create_audit_event(store, AuditEventType.deployment_approved, "Deployment approved", actor=user.username, project_id=deployment.project_id, deployment_id=deployment_id)
+        return ApprovalResponse(approval=result)
 
     @app.post('/deployments/{deployment_id}/reject', response_model=ApprovalResponse)
     def reject_deployment(deployment_id: str, store: InMemoryStore = Depends(get_store), user: AuthenticatedUser = Depends(require_role(Role.approver, Role.admin))) -> ApprovalResponse:
@@ -81,7 +128,9 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail='Deployment not found')
         if deployment.action != 'plan':
             raise HTTPException(status_code=400, detail='Only plan deployments can be rejected')
-        return ApprovalResponse(approval=store.reject_deployment(deployment_id, user.username, None))
+        result = store.reject_deployment(deployment_id, user.username, None)
+        create_audit_event(store, AuditEventType.deployment_rejected, "Deployment rejected", actor=user.username, project_id=deployment.project_id, deployment_id=deployment_id)
+        return ApprovalResponse(approval=result)
 
     @app.get('/deployments/{deployment_id}', response_model=DeploymentStatusResponse)
     def get_deployment(deployment_id: str, store: InMemoryStore = Depends(get_store), _: AuthenticatedUser = Depends(require_role(Role.viewer, Role.builder, Role.approver, Role.admin))) -> DeploymentStatusResponse:
