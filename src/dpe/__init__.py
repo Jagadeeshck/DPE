@@ -1,6 +1,5 @@
-"""DPE deployment library modules."""
+"""Reusable deployment helpers for the Data Platforms Engine."""
 
-from .runner import deploy
-from .config import DPEConfigError
+__all__ = ["__version__"]
 
-__all__ = ["deploy", "DPEConfigError"]
+__version__ = "0.1.0"

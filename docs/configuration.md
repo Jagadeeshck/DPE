@@ -154,23 +154,36 @@ aws:
   emr_job_flow_role: EMR_EC2_DefaultRole
 ```
 
-Running `python3 deploy.py myconfig.yaml` with the above contents will
+Running `python3 scripts/deploy.py myconfig.yaml` with the above contents will
 provision an MSK cluster, an RDS instance, an S3 bucket and a Grafana
 workspace in your AWS account, then configure Kafka and PostgreSQL using
 Ansible.
 
-## Deployment entrypoint and plan-only mode
+## Deployment library and plan-only mode
 
-The existing deployment command remains unchanged:
+The existing deployment command remains supported:
 
 ```bash
 python3 scripts/deploy.py config/config.example.yaml
 ```
 
-A new dry-run mode is also available to validate Terraform without applying resources:
+You can also run a dry planning pass that initializes Terraform, validates
+the provider configuration and runs `terraform plan` without applying
+changes or invoking configuration management:
 
 ```bash
 python3 scripts/deploy.py config/config.example.yaml --plan-only
 ```
 
-Internally, deployment orchestration now lives in importable Python modules under `src/dpe/` (`config`, `tfvars`, `commands`, `terraform`, `config_management`, and `runner`). This keeps the CLI backwards compatible while enabling future API and agent-based orchestration to call DPE logic directly.
+The reusable deployment logic now lives under `src/dpe/` so future API,
+frontend and agent orchestration layers can call the same implementation
+without shelling into the monolithic CLI.  The package is split into:
+
+| Module | Responsibility |
+|--------|----------------|
+| `dpe.config` | Load and validate YAML or JSON configuration |
+| `dpe.tfvars` | Convert DPE configuration into provider Terraform variables |
+| `dpe.commands` | Run external commands with streamed output and environment support |
+| `dpe.terraform` | Prepare Terraform work directories and run Terraform lifecycle commands |
+| `dpe.config_management` | Run Ansible, Puppet or shell post-provisioning |
+| `dpe.runner` | Orchestrate end-to-end deploy or plan-only flows |
