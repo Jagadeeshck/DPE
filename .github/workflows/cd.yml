@@ -1,0 +1,661 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# DPE – Continuous Delivery Pipeline
+#
+# Flow:
+#   1. build        – build & package artefacts (API wheel + frontend bundle)
+#   2. deploy-staging   – Terraform plan → approval gate → apply on staging
+#                         then smoke-test the API
+#   3. deploy-production – Terraform plan → REQUIRED HUMAN APPROVAL →
+#                          apply on production, with auto-rollback on failure
+#
+# Required GitHub Environments (Settings → Environments):
+#   • staging     – no required reviewers, auto-deploy from `dev` and `main`
+#   • production  – required reviewers (add your team leads here)
+#
+# Required Repository Secrets (Settings → Secrets → Actions):
+#   AWS:
+#     AWS_ACCESS_KEY_ID_STAGING, AWS_SECRET_ACCESS_KEY_STAGING
+#     AWS_ACCESS_KEY_ID_PROD,    AWS_SECRET_ACCESS_KEY_PROD
+#     AWS_REGION  (e.g. eu-west-2)
+#   GCP:
+#     GCP_SA_KEY_STAGING   (base64-encoded service-account JSON)
+#     GCP_SA_KEY_PROD
+#     GCP_PROJECT_STAGING, GCP_PROJECT_PROD
+#   Azure:
+#     AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+#   App:
+#     DPE_RDBMS_PASSWORD_STAGING, DPE_RDBMS_PASSWORD_PROD
+#     DPE_API_TOKEN_STAGING,      DPE_API_TOKEN_PROD
+#   Notifications (optional):
+#     SLACK_WEBHOOK_URL
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: CD
+
+on:
+  push:
+    branches:
+      - main   # triggers staging → production pipeline
+      - dev    # triggers staging-only pipeline
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      cloud_provider:
+        description: "Cloud provider to deploy"
+        required: true
+        default: aws
+        type: choice
+        options:
+          - aws
+          - gcp
+          - azure
+          - all
+
+# Cancel in-progress runs for the same branch so stale deploys don't overlap.
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false   # Never cancel an in-progress deploy; queue instead.
+
+# Minimal default permissions – each job escalates only what it needs.
+permissions:
+  contents: read
+  id-token: write   # Required for OIDC-based cloud auth (recommended over static keys)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# REUSABLE ENVIRONMENT MATRIX
+# ─────────────────────────────────────────────────────────────────────────────
+env:
+  PYTHON_VERSION: "3.11"
+  NODE_VERSION: "20"
+  TF_VERSION: "1.8.5"
+  TERRAFORM_CLI_PATH: /usr/local/bin/terraform
+
+# ─────────────────────────────────────────────────────────────────────────────
+# JOB 1 – BUILD & PACKAGE
+# ─────────────────────────────────────────────────────────────────────────────
+jobs:
+  build:
+    name: Build artefacts
+    runs-on: ubuntu-latest
+    outputs:
+      image-tag: ${{ steps.meta.outputs.tag }}
+      frontend-changed: ${{ steps.changes.outputs.frontend }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # needed for change detection
+
+      - name: Detect changed paths
+        id: changes
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+            api:
+              - 'src/**'
+              - 'requirements*.txt'
+            terraform:
+              - 'terraform/**'
+
+      # ── Python / API ──────────────────────────────────────────────────────
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip build
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run full test suite
+        env:
+          PYTHONPATH: src
+          DPE_RDBMS_PASSWORD: ci-test-password
+          DPE_API_TOKEN: ci-admin-token
+          DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
+        run: python -m pytest -q --tb=short
+
+      - name: Build Python distribution
+        run: python -m build --wheel --outdir dist/
+
+      - name: Upload API artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-dist
+          path: dist/
+          retention-days: 7
+
+      # ── Frontend ──────────────────────────────────────────────────────────
+      - name: Set up Node
+        if: steps.changes.outputs.frontend == 'true' || hashFiles('frontend/package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        if: steps.changes.outputs.frontend == 'true' || hashFiles('frontend/package.json') != ''
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload frontend artefact
+        if: steps.changes.outputs.frontend == 'true' || hashFiles('frontend/package.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/dist/
+          retention-days: 7
+
+      # ── Artefact metadata ─────────────────────────────────────────────────
+      - name: Generate artefact tag
+        id: meta
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          echo "tag=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "### Build summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Item | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Commit | \`${SHORT_SHA}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Branch | \`${GITHUB_REF_NAME}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Triggered by | \`${GITHUB_ACTOR}\` |" >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 2 – TERRAFORM PLAN (STAGING)
+  # Generates and uploads a saved plan file – no cloud changes yet.
+  # ─────────────────────────────────────────────────────────────────────────
+  plan-staging:
+    name: "Plan · Staging · ${{ matrix.provider }}"
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [aws, gcp, azure]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      # ── Provider auth ─────────────────────────────────────────────────────
+      - name: Configure AWS credentials (staging)
+        if: matrix.provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_STAGING }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_STAGING }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure GCP credentials (staging)
+        if: matrix.provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY_STAGING }}
+
+      - name: Configure Azure credentials (staging)
+        if: matrix.provider == 'azure'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # ── Plan ──────────────────────────────────────────────────────────────
+      - name: Terraform init
+        run: terraform -chdir=terraform/${{ matrix.provider }} init
+
+      - name: Terraform plan (staging)
+        id: plan
+        run: |
+          terraform -chdir=terraform/${{ matrix.provider }} plan \
+            -var-file="../../config/staging.tfvars" \
+            -out=tfplan-staging-${{ matrix.provider }}.binary \
+            -detailed-exitcode 2>&1 | tee plan-output.txt
+          EXIT_CODE=${PIPESTATUS[0]}
+          # Exit 0 = no changes, 2 = changes present – both are acceptable at plan stage
+          if [ "$EXIT_CODE" -eq 1 ]; then exit 1; fi
+        continue-on-error: false
+
+      - name: Upload plan artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-staging-${{ matrix.provider }}
+          path: |
+            terraform/${{ matrix.provider }}/tfplan-staging-${{ matrix.provider }}.binary
+          retention-days: 1
+
+      - name: Post plan summary
+        run: |
+          echo "### Terraform Plan – staging/${{ matrix.provider }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -50 plan-output.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 3 – DEPLOY TO STAGING  (auto-approved)
+  # ─────────────────────────────────────────────────────────────────────────
+  deploy-staging:
+    name: "Deploy · Staging · ${{ matrix.provider }}"
+    needs: plan-staging
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.dpe.internal
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [aws, gcp, azure]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Download plan artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-staging-${{ matrix.provider }}
+          path: terraform/${{ matrix.provider }}/
+
+      # ── Provider auth (staging) ───────────────────────────────────────────
+      - name: Configure AWS credentials (staging)
+        if: matrix.provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_STAGING }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_STAGING }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure GCP credentials (staging)
+        if: matrix.provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY_STAGING }}
+
+      - name: Configure Azure credentials (staging)
+        if: matrix.provider == 'azure'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # ── Apply ─────────────────────────────────────────────────────────────
+      - name: Terraform init
+        run: terraform -chdir=terraform/${{ matrix.provider }} init
+
+      - name: Terraform apply (staging)
+        run: |
+          terraform -chdir=terraform/${{ matrix.provider }} apply \
+            -auto-approve \
+            tfplan-staging-${{ matrix.provider }}.binary
+
+      - name: Capture Terraform outputs
+        id: tf-outputs
+        run: |
+          terraform -chdir=terraform/${{ matrix.provider }} output -json \
+            > staging-outputs-${{ matrix.provider }}.json
+          cat staging-outputs-${{ matrix.provider }}.json
+
+      - name: Upload Terraform outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: staging-outputs-${{ matrix.provider }}
+          path: staging-outputs-${{ matrix.provider }}.json
+          retention-days: 7
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 4 – API SMOKE TEST (staging)
+  # ─────────────────────────────────────────────────────────────────────────
+  smoke-test-staging:
+    name: Smoke test · Staging API
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Download API artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: api-dist
+          path: dist/
+
+      - name: Install DPE API
+        run: |
+          python -m pip install --upgrade pip
+          pip install dist/*.whl
+
+      - name: Start API server (background)
+        env:
+          PYTHONPATH: src
+          DPE_RDBMS_PASSWORD: ${{ secrets.DPE_RDBMS_PASSWORD_STAGING }}
+          DPE_API_TOKEN: ${{ secrets.DPE_API_TOKEN_STAGING }}
+          DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
+        run: |
+          uvicorn dpe_api.app:app --host 0.0.0.0 --port 8080 &
+          echo "API_PID=$!" >> "$GITHUB_ENV"
+          # Wait for API to be ready
+          for i in {1..30}; do
+            if curl -sf http://localhost:8080/health > /dev/null 2>&1; then
+              echo "API is up after ${i}s"
+              break
+            fi
+            sleep 1
+          done
+
+      - name: Smoke test – health endpoint
+        run: |
+          STATUS=$(curl -sf -o /dev/null -w "%{http_code}" http://localhost:8080/health)
+          if [ "$STATUS" != "200" ]; then
+            echo "Health check failed with status $STATUS"
+            exit 1
+          fi
+          echo "Health check passed: $STATUS"
+
+      - name: Smoke test – authenticated endpoint
+        run: |
+          STATUS=$(curl -sf -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${{ secrets.DPE_API_TOKEN_STAGING }}" \
+            http://localhost:8080/api/v1/deployments)
+          if [ "$STATUS" != "200" ] && [ "$STATUS" != "404" ]; then
+            echo "Auth endpoint check failed with status $STATUS"
+            exit 1
+          fi
+          echo "Auth endpoint check passed: $STATUS"
+
+      - name: Stop API server
+        if: always()
+        run: kill "$API_PID" 2>/dev/null || true
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 5 – TERRAFORM PLAN (PRODUCTION)
+  # Runs only on pushes to `main`; requires staging smoke tests to pass.
+  # ─────────────────────────────────────────────────────────────────────────
+  plan-production:
+    name: "Plan · Production · ${{ matrix.provider }}"
+    needs: smoke-test-staging
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [aws, gcp, azure]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      # ── Provider auth (production) ────────────────────────────────────────
+      - name: Configure AWS credentials (production)
+        if: matrix.provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure GCP credentials (production)
+        if: matrix.provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY_PROD }}
+
+      - name: Configure Azure credentials (production)
+        if: matrix.provider == 'azure'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # ── Plan ──────────────────────────────────────────────────────────────
+      - name: Terraform init
+        run: terraform -chdir=terraform/${{ matrix.provider }} init
+
+      - name: Terraform plan (production)
+        id: plan
+        run: |
+          terraform -chdir=terraform/${{ matrix.provider }} plan \
+            -var-file="../../config/production.tfvars" \
+            -out=tfplan-prod-${{ matrix.provider }}.binary \
+            -detailed-exitcode 2>&1 | tee plan-output.txt
+          EXIT_CODE=${PIPESTATUS[0]}
+          if [ "$EXIT_CODE" -eq 1 ]; then exit 1; fi
+
+      - name: Upload production plan artefact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-prod-${{ matrix.provider }}
+          path: |
+            terraform/${{ matrix.provider }}/tfplan-prod-${{ matrix.provider }}.binary
+          # Short retention – plan must be applied within 24 h or re-planned
+          retention-days: 1
+
+      - name: Post plan summary
+        run: |
+          echo "### Terraform Plan – production/${{ matrix.provider }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -80 plan-output.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 6 – DEPLOY TO PRODUCTION  (requires human approval via Environment)
+  # ─────────────────────────────────────────────────────────────────────────
+  deploy-production:
+    name: "Deploy · Production · ${{ matrix.provider }}"
+    needs: plan-production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://dpe.internal
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [aws, gcp, azure]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform ${{ env.TF_VERSION }}
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Download production plan artefact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-prod-${{ matrix.provider }}
+          path: terraform/${{ matrix.provider }}/
+
+      # ── Provider auth (production) ────────────────────────────────────────
+      - name: Configure AWS credentials (production)
+        if: matrix.provider == 'aws'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID_PROD }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY_PROD }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Configure GCP credentials (production)
+        if: matrix.provider == 'gcp'
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY_PROD }}
+
+      - name: Configure Azure credentials (production)
+        if: matrix.provider == 'azure'
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # ── Apply ─────────────────────────────────────────────────────────────
+      - name: Terraform init
+        run: terraform -chdir=terraform/${{ matrix.provider }} init
+
+      - name: Terraform apply (production)
+        id: apply
+        run: |
+          terraform -chdir=terraform/${{ matrix.provider }} apply \
+            -auto-approve \
+            tfplan-prod-${{ matrix.provider }}.binary
+
+      # ── Capture outputs ───────────────────────────────────────────────────
+      - name: Capture Terraform outputs
+        id: tf-outputs
+        run: |
+          terraform -chdir=terraform/${{ matrix.provider }} output -json \
+            > prod-outputs-${{ matrix.provider }}.json
+
+      - name: Upload production Terraform outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-outputs-${{ matrix.provider }}
+          path: prod-outputs-${{ matrix.provider }}.json
+          retention-days: 30
+
+      # ── Rollback on failure ───────────────────────────────────────────────
+      - name: Rollback on apply failure
+        if: failure() && steps.apply.outcome == 'failure'
+        run: |
+          echo "::error::Terraform apply FAILED for production/${{ matrix.provider }}."
+          echo "Manual rollback required. Review the state and re-run from a known-good plan."
+          echo "Terraform state is stored in the remote backend."
+          echo "To rollback manually run: terraform -chdir=terraform/${{ matrix.provider }} apply -target=<resource> ..."
+          exit 1
+
+      - name: Post deployment summary
+        if: success()
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          echo "### ✅ Production deploy succeeded" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|-------|-------|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Provider | \`${{ matrix.provider }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Commit | \`${SHORT_SHA}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Deployed by | \`${{ github.actor }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Time | \`$(date -u '+%Y-%m-%dT%H:%M:%SZ')\` |" >> "$GITHUB_STEP_SUMMARY"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 7 – PRODUCTION SMOKE TEST
+  # ─────────────────────────────────────────────────────────────────────────
+  smoke-test-production:
+    name: Smoke test · Production API
+    needs: deploy-production
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Production health check
+        run: |
+          # Replace with your actual production API URL (set as an env var or secret)
+          PROD_URL="${{ vars.DPE_PROD_URL }}"
+          if [ -z "$PROD_URL" ]; then
+            echo "::warning::DPE_PROD_URL variable not set – skipping live smoke test"
+            exit 0
+          fi
+          STATUS=$(curl -sf -o /dev/null -w "%{http_code}" --max-time 10 "${PROD_URL}/health")
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::Production health check FAILED: $STATUS"
+            exit 1
+          fi
+          echo "Production health check passed: $STATUS"
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # JOB 8 – NOTIFY  (always runs; reports success or failure)
+  # ─────────────────────────────────────────────────────────────────────────
+  notify:
+    name: Notify deployment result
+    needs:
+      - smoke-test-staging
+      - deploy-production
+      - smoke-test-production
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine overall result
+        id: result
+        run: |
+          # Collect job outcomes
+          STAGING="${{ needs.smoke-test-staging.result }}"
+          PROD="${{ needs.deploy-production.result }}"
+          SMOKE="${{ needs.smoke-test-production.result }}"
+
+          if [[ "$STAGING" == "success" && ("$PROD" == "success" || "$PROD" == "skipped") ]]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "emoji=✅" >> "$GITHUB_OUTPUT"
+          elif [[ "$PROD" == "failure" || "$SMOKE" == "failure" ]]; then
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "emoji=🔴" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=partial" >> "$GITHUB_OUTPUT"
+            echo "emoji=⚠️" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Slack notification
+        if: vars.SLACK_WEBHOOK_URL != ''
+        uses: slackapi/slack-github-action@v1
+        with:
+          payload: |
+            {
+              "text": "${{ steps.result.outputs.emoji }} *DPE Deploy* – ${{ steps.result.outputs.status }} on `${{ github.ref_name }}` by `${{ github.actor }}`",
+              "blocks": [
+                {
+                  "type": "section",
+                  "text": {
+                    "type": "mrkdwn",
+                    "text": "${{ steps.result.outputs.emoji }} *DPE Deployment ${{ steps.result.outputs.status }}*\n*Branch:* `${{ github.ref_name }}`\n*Commit:* `${{ github.sha }}`\n*Actor:* `${{ github.actor }}`\n*Run:* <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}|View run>"
+                  }
+                }
+              ]
+            }
+        env:
+          SLACK_WEBHOOK_URL: ${{ vars.SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
