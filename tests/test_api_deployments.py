@@ -29,12 +29,14 @@ def _client(store):
 
 
 def test_plan_creates_pending_approval() -> None:
-    client = _client(InMemoryStore())
+    store = InMemoryStore()
+    client = _client(store)
     p = client.post('/projects', json={'name': 'demo', 'description': ''}).json()
     response = client.post('/deployments/plan', json={'project_id': p['id'], 'config': _valid_config()})
     rid = response.json()['id']
     deployment = client.get(f'/deployments/{rid}').json()['deployment']
     assert deployment['approval_id']
+    assert store.get_approval(deployment['approval_id']) is not None
 
 
 def test_apply_requires_approved_plan() -> None:
@@ -81,3 +83,13 @@ def test_persistent_store_reload_and_redaction(tmp_path: Path) -> None:
     assert loaded.get_project(p['id']) is not None
     assert loaded.get_deployment_run(plan_id) is not None
     assert loaded.get_approval_for_deployment(plan_id) is not None
+
+
+def test_logs_response_redacts_sensitive_values() -> None:
+    store = InMemoryStore()
+    client = _client(store)
+    p = client.post('/projects', json={'name': 'demo5', 'description': ''}).json()
+    plan_id = client.post('/deployments/plan', json={'project_id': p['id'], 'config': _valid_config()}).json()['id']
+    store.append_deployment_log(plan_id, "token=abc123")
+    logs = client.get(f'/deployments/{plan_id}/logs').json()['logs']
+    assert logs == ['[REDACTED]']

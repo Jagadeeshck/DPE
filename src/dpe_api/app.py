@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
         _validate_create(payload, store)
         run = store.create_deployment_run(payload.project_id, 'plan', redact_sensitive_mapping(payload.config))
         approval = store.create_approval(run.id)
-        run.approval_id = approval.id
+        store.set_deployment_approval(run.id, approval.id)
         background_tasks.add_task(run_deployment_job, store, run.id, payload.config, 'plan', runner, payload.working_dir)
         return DeploymentCreateResponse(id=run.id, status=run.status)
 
@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
         run = store.get_deployment_run(deployment_id)
         if not run:
             raise HTTPException(status_code=404, detail='Deployment not found')
-        return DeploymentLogResponse(deployment_id=deployment_id, logs=run.logs)
+        return DeploymentLogResponse(deployment_id=deployment_id, logs=sanitize_run(run).logs)
 
     return app
 
