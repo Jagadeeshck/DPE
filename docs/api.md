@@ -50,3 +50,22 @@ curl -X POST http://localhost:8000/deployments/apply \
   -H 'content-type: application/json' \
   -d '{"project_id":"<id>","plan_deployment_id":"<plan_id>","config":{...}}'
 ```
+
+## Authentication and roles
+
+- `GET /health` is public.
+- All other API endpoints require authentication by default.
+- `DPE_API_TOKEN` enables single-token local admin mode (`Authorization: Bearer <token>` as `local-admin/admin`).
+- `DPE_API_USERS` supports a JSON token-to-user/role map for multi-user RBAC.
+- `DPE_API_ALLOW_UNAUTHENTICATED_DEV=true` enables explicit local dev-only unauthenticated mode (`dev-user/admin`).
+
+| Role | Permissions |
+|---|---|
+| viewer | Read projects, deployments, logs |
+| builder | Viewer + create projects, validate blueprints, create plans |
+| approver | Viewer + approve/reject plan deployments |
+| admin | Full access, including apply |
+
+```bash
+curl -H "Authorization: Bearer $DPE_API_TOKEN" http://localhost:8000/projects/<id>
+```

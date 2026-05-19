@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from dpe_api.app import create_app
 
 
-def test_validate_blueprint_valid() -> None:
+def test_validate_blueprint_valid(auth_headers) -> None:
     client = TestClient(create_app())
     payload = {
         'config': {
@@ -13,12 +13,12 @@ def test_validate_blueprint_valid() -> None:
             'aws': {'rdbms_password': {'value_from_env': 'DPE_RDBMS_PASSWORD'}},
         }
     }
-    response = client.post('/blueprints/validate', json=payload)
+    response = client.post('/blueprints/validate', json=payload, headers=auth_headers)
     assert response.status_code == 200
     assert response.json() == {'valid': True, 'errors': []}
 
 
-def test_validate_blueprint_invalid_provider() -> None:
+def test_validate_blueprint_invalid_provider(auth_headers) -> None:
     client = TestClient(create_app())
     payload = {
         'config': {
@@ -27,7 +27,7 @@ def test_validate_blueprint_invalid_provider() -> None:
             'configuration_management': 'scripts',
         }
     }
-    response = client.post('/blueprints/validate', json=payload)
+    response = client.post('/blueprints/validate', json=payload, headers=auth_headers)
     assert response.status_code == 200
     body = response.json()
     assert body['valid'] is False

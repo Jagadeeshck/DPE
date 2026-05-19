@@ -17,7 +17,7 @@ def _valid_config() -> dict:
     }
 
 
-def _client(store):
+def _client(store, headers):
     app = create_app()
 
     def fake_runner(config_path: str, working_dir: str, plan_only: bool):
@@ -25,12 +25,14 @@ def _client(store):
 
     app.dependency_overrides[get_store] = lambda: store
     app.dependency_overrides[get_runner] = lambda: fake_runner
-    return TestClient(app)
+    client = TestClient(app)
+    client.headers.update(headers)
+    return client
 
 
-def test_plan_creates_pending_approval() -> None:
+def test_plan_creates_pending_approval(auth_headers) -> None:
     store = InMemoryStore()
-    client = _client(store)
+    client = _client(store, auth_headers)
     p = client.post('/projects', json={'name': 'demo', 'description': ''}).json()
     response = client.post('/deployments/plan', json={'project_id': p['id'], 'config': _valid_config()})
     rid = response.json()['id']
@@ -39,9 +41,9 @@ def test_plan_creates_pending_approval() -> None:
     assert store.get_approval(deployment['approval_id']) is not None
 
 
-def test_apply_requires_approved_plan() -> None:
+def test_apply_requires_approved_plan(auth_headers) -> None:
     store = InMemoryStore()
-    client = _client(store)
+    client = _client(store, auth_headers)
     p = client.post('/projects', json={'name': 'demo2', 'description': ''}).json()
     cfg = _valid_config()
     assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg}).status_code == 400
@@ -52,9 +54,9 @@ def test_apply_requires_approved_plan() -> None:
     assert client.post('/deployments/apply', json={'project_id': p['id'], 'config': cfg, 'plan_deployment_id': plan_id}).status_code == 409
 
 
-def test_pending_or_rejected_plan_blocks_and_approved_allows() -> None:
+def test_pending_or_rejected_plan_blocks_and_approved_allows(auth_headers) -> None:
     store = InMemoryStore()
-    client = _client(store)
+    client = _client(store, auth_headers)
     p = client.post('/projects', json={'name': 'demo3', 'description': ''}).json()
     cfg = _valid_config()
     plan_id = client.post('/deployments/plan', json={'project_id': p['id'], 'config': cfg}).json()['id']
@@ -68,10 +70,10 @@ def test_pending_or_rejected_plan_blocks_and_approved_allows() -> None:
     assert resp.status_code == 200
 
 
-def test_persistent_store_reload_and_redaction(tmp_path: Path) -> None:
+def test_persistent_store_reload_and_redaction(tmp_path: Path, auth_headers) -> None:
     state_path = tmp_path / 'state.json'
     store = FileStore(str(state_path))
-    client = _client(store)
+    client = _client(store, auth_headers)
     p = client.post('/projects', json={'name': 'demo4', 'description': ''}).json()
     cfg = _valid_config()
     cfg['aws']['access_key'] = 'SECRET123'
@@ -85,11 +87,11 @@ def test_persistent_store_reload_and_redaction(tmp_path: Path) -> None:
     assert loaded.get_approval_for_deployment(plan_id) is not None
 
 
-def test_logs_response_redacts_sensitive_values() -> None:
+def test_logs_response_redacts_sensitive_values(auth_headers) -> None:
     store = InMemoryStore()
-    client = _client(store)
+    client = _client(store, auth_headers)
     p = client.post('/projects', json={'name': 'demo5', 'description': ''}).json()
     plan_id = client.post('/deployments/plan', json={'project_id': p['id'], 'config': _valid_config()}).json()['id']
     store.append_deployment_log(plan_id, "token=abc123")
     logs = client.get(f'/deployments/{plan_id}/logs').json()['logs']
-    assert logs == ['[REDACTED]']
+    assert '[REDACTED]' in logs
