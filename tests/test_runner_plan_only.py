@@ -13,13 +13,14 @@ def test_deploy_plan_only_skips_apply_and_configuration_management(tmp_path, mon
                 "cloud_provider": "aws",
                 "data_platforms": {"kafka": True},
                 "configuration_management": "scripts",
-                "aws": {"region": "us-east-1", "vpc_id": "vpc-123"},
+                "aws": {"region": "us-east-1", "vpc_id": "vpc-123", "rdbms_password": {"value_from_env": "DPE_RDBMS_PASSWORD"}},
             }
         ),
         encoding="utf-8",
     )
 
     calls: list[str] = []
+    monkeypatch.setenv("DPE_RDBMS_PASSWORD", "localdevsecret")
 
     monkeypatch.setattr(runner, "prepare_working_dir", lambda provider, working_dir, repo_root: str(tmp_path / provider))
     monkeypatch.setattr(runner, "write_tfvars_file", lambda tfvars, tf_dir: str(tmp_path / "terraform.auto.tfvars.json"))

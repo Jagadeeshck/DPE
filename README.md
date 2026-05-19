@@ -78,7 +78,7 @@ DPE is a **Data Platform Framework** that helps teams provision and configure co
 
 ## Getting started
 
-1. **Create a configuration file:** Copy `config/config.example.yaml` to a new file (e.g. `myconfig.yaml`) and edit it to match your environment.  Specify the `cloud_provider` (aws/gcp/azure), the components you wish to deploy under `data_platforms`, your preferred `configuration_management` tool, the `observability` backend and any provider‑specific settings (region, VPC/network IDs, usernames, passwords, etc.).  See `docs/configuration.md` for a full reference.
+1. **Create a configuration file:** Copy `config/config.example.yaml` to a new file (e.g. `myconfig.yaml`) and edit it to match your environment.  Specify the `cloud_provider` (aws/gcp/azure), the components you wish to deploy under `data_platforms`, your preferred `configuration_management` tool, the `observability` backend and any provider‑specific settings (region, VPC/network IDs, usernames, passwords, etc.).  See `docs/configuration.md` for a full reference, including the secret handling model (`secret_ref` and `value_from_env`).
 
 2. **Run the deploy script:** Execute the provided Python script, pointing it at your configuration file.  The script will create a working directory, generate a `terraform.auto.tfvars.json` file, run the standard `terraform init`, `plan` and `apply` commands and then configure the provisioned hosts using Ansible, Puppet or shell scripts.  The deploy script reads variables such as `search_deployment` to decide whether to deploy a fully managed AWS OpenSearch domain or a self‑managed Elasticsearch/OpenSearch cluster on EC2 or Kubernetes.
 

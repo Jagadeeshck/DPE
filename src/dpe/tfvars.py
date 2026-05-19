@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from dpe.secrets import resolve_secret_value
+
 
 def build_tfvars(config: dict[str, Any], provider: str) -> dict[str, Any]:
     """Translate high-level config keys into Terraform variables."""
@@ -16,6 +18,11 @@ def build_tfvars(config: dict[str, Any], provider: str) -> dict[str, Any]:
         return build_azure_tfvars(config)
     raise ValueError(f"Unsupported provider: {provider}")
 
+
+
+
+def _allow_plaintext(config: dict[str, Any]) -> bool:
+    return bool(config.get("allow_plaintext_secrets", False))
 
 def _platforms(config: dict[str, Any]) -> dict[str, Any]:
     platforms = config.get("data_platforms", {})
@@ -47,7 +54,7 @@ def build_aws_tfvars(config: dict[str, Any]) -> dict[str, Any]:
         "kafka_subnets": aws.get("kafka_subnets", []),
         "rdbms_identifier": aws.get("rdbms_identifier", "dpe-db"),
         "rdbms_username": aws.get("rdbms_username", "admin"),
-        "rdbms_password": aws.get("rdbms_password", "changeme"),
+        "rdbms_password": resolve_secret_value(aws.get("rdbms_password"), "aws.rdbms_password", allow_plaintext=_allow_plaintext(config)),
         "rdbms_subnet_group": aws.get("rdbms_subnet_group", ""),
         "rdbms_security_groups": aws.get("rdbms_security_groups", []),
         "elasticsearch_domain_name": aws.get("elasticsearch_domain_name", "dpe-search"),
@@ -81,7 +88,7 @@ def build_gcp_tfvars(config: dict[str, Any]) -> dict[str, Any]:
         "streaming_topic_name": gcp.get("streaming_topic_name", "dpe-stream"),
         "rdbms_name": gcp.get("rdbms_name", "dpe-db"),
         "rdbms_username": gcp.get("rdbms_username", "admin"),
-        "rdbms_password": gcp.get("rdbms_password", "changeme"),
+        "rdbms_password": resolve_secret_value(gcp.get("rdbms_password"), "gcp.rdbms_password", allow_plaintext=_allow_plaintext(config)),
         "rdbms_database_name": gcp.get("rdbms_database_name", "dpe"),
         "elasticsearch_vm_name": gcp.get("elasticsearch_vm_name", "dpe-search"),
         "bucket_name": gcp.get("bucket_name", "dpe-bucket"),
@@ -107,6 +114,6 @@ def build_azure_tfvars(config: dict[str, Any]) -> dict[str, Any]:
         "eventhub_name": azure.get("eventhub_name", "dpe-hub"),
         "rdbms_name": azure.get("rdbms_name", "dpe-db"),
         "rdbms_admin_username": azure.get("rdbms_admin_username", "admin"),
-        "rdbms_admin_password": azure.get("rdbms_admin_password", "changeme"),
+        "rdbms_admin_password": resolve_secret_value(azure.get("rdbms_admin_password"), "azure.rdbms_admin_password", allow_plaintext=_allow_plaintext(config)),
         "storage_account_name": azure.get("storage_account_name", "dpeaccount"),
     }
