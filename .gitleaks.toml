@@ -1,0 +1,5 @@
+[allowlist]
+description = "Allow known dummy examples used for docs/tests"
+paths = [
+  '''config/config.example.yaml''',
+]

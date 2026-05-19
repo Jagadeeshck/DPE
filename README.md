@@ -1,5 +1,7 @@
 # Data Platforms Engine (DPE)
 
+[![CI](https://github.com/Jagadeeshck/DPE/actions/workflows/ci.yml/badge.svg?branch=poc)](https://github.com/Jagadeeshck/DPE/actions/workflows/ci.yml)
+
 DPE is a **Data Platform Framework** that helps teams provision and configure complete data platforms across multiple cloud providers with just a few clicks.  It is designed to be modular and extensible so that you can deploy a streaming layer, relational databases, search clusters, object storage and compute resources on **AWS**, **Google Cloud Platform** (GCP) or **Microsoft Azure** with consistent infrastructure‑as‑code and configuration management tooling.
 
 ## Goals

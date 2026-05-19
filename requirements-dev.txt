@@ -1,0 +1,3 @@
+pytest>=8.0,<9.0
+httpx>=0.27,<0.29
+ansible-lint>=24.0,<25.0

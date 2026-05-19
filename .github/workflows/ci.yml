@@ -7,13 +7,13 @@ on:
       - poc
 
 jobs:
-  test:
+  python:
     runs-on: ubuntu-latest
-
     env:
       PYTHONPATH: src
       DPE_RDBMS_PASSWORD: ci-test-password
-
+      DPE_API_TOKEN: ci-admin-token
+      DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -22,16 +22,15 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          if [ -f requirements-dev.txt ]; then
-            python -m pip install -r requirements-dev.txt
-          else
-            python -m pip install -r requirements.txt pytest httpx
-          fi
+          python -m pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Compile
         run: python -m compileall scripts src tests
@@ -46,12 +45,103 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: "npm"
+          cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - run: npm run build
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: Terraform format check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform init and validate (AWS)
+        run: |
+          terraform -chdir=terraform/aws init -backend=false
+          terraform -chdir=terraform/aws validate
+
+      - name: Terraform init and validate (GCP)
+        run: |
+          terraform -chdir=terraform/gcp init -backend=false
+          terraform -chdir=terraform/gcp validate
+
+      - name: Terraform init and validate (Azure)
+        run: |
+          terraform -chdir=terraform/azure init -backend=false
+          terraform -chdir=terraform/azure validate
+
+  config-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Ansible lint
+        run: python -m pip install ansible-lint
+
+      - name: Lint Ansible
+        run: ansible-lint ansible/
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Install Puppet lint
+        run: gem install puppet-lint
+
+      - name: Lint Puppet
+        run: puppet-lint puppet/
+
+      - name: Lint shell scripts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/*.sh
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Guard placeholder password pattern
+        run: |
+          if rg -n "Chang3me!" --glob '!README.md' --glob '!docs/**'; then
+            echo "Found forbidden placeholder password pattern (Chang3me!)."
+            exit 1
+          fi
