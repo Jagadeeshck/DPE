@@ -27,9 +27,9 @@ class InMemoryStore:
     def get_project(self, project_id: str) -> Project | None:
         return self.projects.get(project_id)
 
-    def create_deployment_run(self, project_id: str, action: str, config: dict, approval_id: str | None = None, plan_deployment_id: str | None = None) -> DeploymentRun:
+    def create_deployment_run(self, project_id: str, action: str, config: dict, approval_id: str | None = None, plan_deployment_id: str | None = None, requested_by: str | None = None) -> DeploymentRun:
         now = datetime.now(UTC)
-        run = DeploymentRun(id=str(uuid4()), project_id=project_id, action=action, status=JobStatus.queued, created_at=now, updated_at=now, config=config, approval_id=approval_id, plan_deployment_id=plan_deployment_id)
+        run = DeploymentRun(id=str(uuid4()), project_id=project_id, action=action, status=JobStatus.queued, created_at=now, updated_at=now, config=config, approval_id=approval_id, plan_deployment_id=plan_deployment_id, requested_by=requested_by)
         self.deployments[run.id] = run
         return run
 

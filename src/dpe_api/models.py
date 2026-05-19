@@ -54,6 +54,7 @@ class DeploymentRequest(BaseModel):
     project_id: str
     config: dict[str, Any]
     plan_deployment_id: str | None = None
+    requested_by: str | None = None
     working_dir: str | None = None
 
 
@@ -70,6 +71,7 @@ class DeploymentRun(BaseModel):
     outputs: dict[str, Any] = Field(default_factory=dict)
     approval_id: str | None = None
     plan_deployment_id: str | None = None
+    requested_by: str | None = None
 
 
 class Approval(BaseModel):

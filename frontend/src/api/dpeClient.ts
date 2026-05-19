@@ -1,9 +1,14 @@
 import type { DeploymentResponse, ValidationResponse } from "./types";
 
 const API_URL = import.meta.env.VITE_DPE_API_URL || "http://localhost:8000";
+const API_TOKEN = import.meta.env.VITE_DPE_API_TOKEN;
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, { headers: { "Content-Type": "application/json" }, ...init });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (API_TOKEN) {
+    headers.Authorization = `Bearer ${API_TOKEN}`;
+  }
+  const response = await fetch(`${API_URL}${path}`, { headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) }, ...init });
   if (!response.ok) throw new Error(`API request failed: ${response.status}`);
   return response.json();
 }
