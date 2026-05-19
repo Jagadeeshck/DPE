@@ -19,7 +19,11 @@ aws:
     - subnet-33333333
   rdbms_identifier: dpe-db
   rdbms_username: admin
-  rdbms_password: Chang3me!
+  rdbms_password:
+    secret_ref: aws-secretsmanager://dpe/dev/rdbms/password
+  # Local development only:
+  # rdbms_password:
+  #   value_from_env: DPE_RDBMS_PASSWORD
   rdbms_subnet_group: dpe-db-subnet-group
   rdbms_security_groups:
     - sg-abcdef12
@@ -39,7 +43,11 @@ gcp:
   streaming_topic_name: dpe-stream
   rdbms_name: dpe-db
   rdbms_username: admin
-  rdbms_password: Chang3me!
+  rdbms_password:
+    secret_ref: gcp-secretmanager://projects/my-gcp-project/secrets/dpe-rdbms-password/versions/latest
+  # Local development only:
+  # rdbms_password:
+  #   value_from_env: DPE_RDBMS_PASSWORD
   rdbms_database_name: dpe
   elasticsearch_vm_name: dpe-search
   bucket_name: dpe-bucket
@@ -52,7 +60,11 @@ azure:
   eventhub_name: dpe-hub
   rdbms_name: dpe-db
   rdbms_admin_username: admin
-  rdbms_admin_password: Chang3me!
+  rdbms_admin_password:
+    secret_ref: azure-keyvault://my-keyvault/secrets/dpe-rdbms-password
+  # Local development only:
+  # rdbms_admin_password:
+  #   value_from_env: DPE_RDBMS_PASSWORD
   storage_account_name: dpeplatformsa
 
 # Data platforms to deploy.  Set each entry to true or false.
