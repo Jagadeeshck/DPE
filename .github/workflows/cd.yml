@@ -133,7 +133,7 @@ jobs:
         run: python -m build --wheel --outdir dist/
 
       - name: Upload API artefact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: api-dist
           path: dist/
@@ -157,7 +157,7 @@ jobs:
 
       - name: Upload frontend artefact
         if: steps.changes.outputs.frontend == 'true' || hashFiles('frontend/package.json') != ''
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist/
@@ -240,7 +240,7 @@ jobs:
         continue-on-error: false
 
       - name: Upload plan artefact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tfplan-staging-${{ matrix.provider }}
           path: |
@@ -325,7 +325,7 @@ jobs:
           cat staging-outputs-${{ matrix.provider }}.json
 
       - name: Upload Terraform outputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: staging-outputs-${{ matrix.provider }}
           path: staging-outputs-${{ matrix.provider }}.json
@@ -466,7 +466,7 @@ jobs:
           if [ "$EXIT_CODE" -eq 1 ]; then exit 1; fi
 
       - name: Upload production plan artefact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tfplan-prod-${{ matrix.provider }}
           path: |
@@ -554,7 +554,7 @@ jobs:
             > prod-outputs-${{ matrix.provider }}.json
 
       - name: Upload production Terraform outputs
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: prod-outputs-${{ matrix.provider }}
           path: prod-outputs-${{ matrix.provider }}.json
