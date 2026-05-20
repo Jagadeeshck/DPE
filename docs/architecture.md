@@ -42,3 +42,26 @@ Security is a first‑class concern throughout the DPE:
 * **Secret management:** Database passwords and other sensitive values are declared as `sensitive` variables in Terraform.  Use secret managers (AWS Secrets Manager, GCP Secret Manager, Azure Key Vault) to store and retrieve secrets instead of hard‑coding them in configuration files.
 
 By combining infrastructure‑as‑code with configuration management and observability, the DPE aims to provide a secure, reproducible foundation for modern data architectures.
+
+## Control-plane and execution flow
+
+```text
+React frontend (Vite)
+        |
+        v
+FastAPI API (dpe_api.app)
+        |
+        v
+Execution worker (background deployment jobs)
+        |
+        v
+Terraform provider module (aws/gcp/azure)
+        |
+        v
+Configuration management (Ansible / Puppet / scripts)
+```
+
+- The frontend submits validation, plan, approval, and apply requests.
+- The API enforces policy and approval checks before apply execution.
+- Background worker jobs invoke shared deployment logic in `src/dpe/`.
+- Terraform performs infrastructure provisioning; post-provisioning uses configuration-management tooling.

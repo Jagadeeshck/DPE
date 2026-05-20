@@ -1,14 +1,30 @@
-# Example configuration for the Data Platforms Engine (DPE)
-#
-# Copy this file to a new location (e.g. config.yaml) and adjust the
-# values for your environment.  The deploy.py script will consume this
-# configuration to build out your data platform.
+# Data Platforms Engine configuration example.
+# Copy to config/local.yaml and update for your environment.
 
+# Required. Supported values: aws | gcp | azure
 cloud_provider: aws
 
-# Specify your cloud provider specific settings here.  Only the section
-# matching `cloud_provider` will be used.
+# Optional. Default false. Set true only for temporary local testing.
+allow_plaintext_secrets: false
 
+# Required. Controls post-provisioning automation.
+# Supported values: ansible | puppet | scripts | shell | bash
+configuration_management: ansible
+
+# Required toggles. Enable only the platform components you need.
+data_platforms:
+  kafka: true
+  rdbms: true
+  elasticsearch: true
+  object_storage: true
+  spark: true
+
+# Optional observability settings.
+observability:
+  # Supported values: grafana | opensearch | elasticsearch
+  backend: grafana
+
+# AWS provider settings (used only when cloud_provider=aws)
 aws:
   region: us-east-1
   vpc_id: vpc-12345678
@@ -17,13 +33,14 @@ aws:
     - subnet-11111111
     - subnet-22222222
     - subnet-33333333
+  kafka_kms_key_arn: arn:aws:kms:us-east-1:123456789012:key/abcd1234-5678-90ef-ghij-klmnoprstuvw
   rdbms_identifier: dpe-db
   rdbms_username: admin
+  # Use exactly one of secret_ref or value_from_env for secret fields.
   rdbms_password:
-    secret_ref: aws-secretsmanager://dpe/dev/rdbms/password
-  # Local development only:
+    value_from_env: DPE_RDBMS_PASSWORD
   # rdbms_password:
-  #   value_from_env: DPE_RDBMS_PASSWORD
+  #   secret_ref: aws-secretsmanager://dpe/dev/rdbms/password
   rdbms_subnet_group: dpe-db-subnet-group
   rdbms_security_groups:
     - sg-abcdef12
@@ -32,9 +49,8 @@ aws:
   emr_name: dpe-emr
   emr_service_role: EMR_DefaultRole
   emr_job_flow_role: EMR_EC2_DefaultRole
-  # Optional: provide a KMS key ARN to encrypt Kafka at rest
-  # kafka_kms_key_arn: arn:aws:kms:us-east-1:123456789012:key/abcd1234-5678-90ef-ghij-klmnoprstuvw
 
+# GCP provider settings (used only when cloud_provider=gcp)
 gcp:
   project: my-gcp-project
   region: us-central1
@@ -44,15 +60,15 @@ gcp:
   rdbms_name: dpe-db
   rdbms_username: admin
   rdbms_password:
-    secret_ref: gcp-secretmanager://projects/my-gcp-project/secrets/dpe-rdbms-password/versions/latest
-  # Local development only:
+    value_from_env: DPE_RDBMS_PASSWORD
   # rdbms_password:
-  #   value_from_env: DPE_RDBMS_PASSWORD
+  #   secret_ref: gcp-secretmanager://projects/my-gcp-project/secrets/dpe-rdbms-password/versions/latest
   rdbms_database_name: dpe
   elasticsearch_vm_name: dpe-search
   bucket_name: dpe-bucket
   spark_cluster_name: dpe-spark
 
+# Azure provider settings (used only when cloud_provider=azure)
 azure:
   location: westeurope
   resource_group_name: dpe-rg
@@ -61,23 +77,7 @@ azure:
   rdbms_name: dpe-db
   rdbms_admin_username: admin
   rdbms_admin_password:
-    secret_ref: azure-keyvault://my-keyvault/secrets/dpe-rdbms-password
-  # Local development only:
+    value_from_env: DPE_RDBMS_PASSWORD
   # rdbms_admin_password:
-  #   value_from_env: DPE_RDBMS_PASSWORD
+  #   secret_ref: azure-keyvault://my-keyvault/secrets/dpe-rdbms-password
   storage_account_name: dpeplatformsa
-
-# Data platforms to deploy.  Set each entry to true or false.
-data_platforms:
-  kafka: true
-  rdbms: true
-  elasticsearch: true
-  object_storage: true
-  spark: true
-
-# Configuration management tool to use: ansible, puppet or scripts
-configuration_management: ansible
-
-# Observability settings
-observability:
-  backend: grafana  # one of grafana, opensearch or elasticsearch

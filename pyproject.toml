@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dpe"
+dynamic = ["version"]
+description = "Data Platforms Engine"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "PyYAML>=6.0,<7.0",
+  "fastapi>=0.110,<1.0",
+  "uvicorn>=0.27,<1.0",
+  "pydantic>=2.0,<3.0"
+]
+
+[project.scripts]
+dpe = "dpe.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
