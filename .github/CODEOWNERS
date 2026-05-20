@@ -1,0 +1,33 @@
+# CODEOWNERS
+# Each line is a file pattern followed by one or more owners.
+# The last matching pattern takes precedence.
+# Docs: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# Global fallback — all files
+* @Jagadeeshck
+
+# Terraform infrastructure
+/terraform/           @Jagadeeshck
+
+# CI/CD workflows
+/.github/workflows/   @Jagadeeshck
+
+# Python core source
+/src/                 @Jagadeeshck
+
+# Tests
+/tests/               @Jagadeeshck
+
+# Configuration management
+/ansible/             @Jagadeeshck
+/puppet/              @Jagadeeshck
+
+# Frontend
+/frontend/            @Jagadeeshck
+
+# Docs
+/docs/                @Jagadeeshck
+
+# Security-sensitive files — always require explicit review
+/.github/workflows/cd.yml   @Jagadeeshck
+/.gitleaks.toml             @Jagadeeshck

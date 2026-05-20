@@ -1,0 +1,65 @@
+name: Feature Request
+description: Suggest a new feature or improvement for DPE
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for DPE? Describe it below.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What problem does this feature solve? What is the use case?
+      placeholder: As a DPE user I want to...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the solution you'd like.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any alternative solutions or features you've considered?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: cloud
+    attributes:
+      label: Relevant cloud provider(s)
+      multiple: true
+      options:
+        - AWS
+        - GCP
+        - Azure
+        - All
+        - N/A
+    validations:
+      required: false
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Relevant component(s)
+      multiple: true
+      options:
+        - Terraform modules
+        - Ansible roles
+        - Puppet modules
+        - Deploy script (Python)
+        - DPE API
+        - Frontend
+        - CI/CD
+        - Documentation
+        - Other
+    validations:
+      required: false

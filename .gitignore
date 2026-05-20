@@ -1,3 +1,4 @@
+# Python
 __pycache__/
 *.py[cod]
 *.pyo
@@ -10,4 +11,41 @@ build/
 .venv
 env/
 venv/
-*.DS_Store
+
+# macOS — never commit these
+.DS_Store
+**/.DS_Store
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfstate.*.backup
+*.tfplan
+*.tfplan.binary
+.terraform.lock.hcl
+terraform.auto.tfvars
+terraform.auto.tfvars.json
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/.env
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Test / coverage
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Secrets / local config
+*.pem
+*.key
+config/*.yaml
+!config/config.example.yaml
