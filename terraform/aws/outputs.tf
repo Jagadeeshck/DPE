@@ -54,9 +54,9 @@ output "observability_endpoint" {
   value = var.observability_backend == "grafana" ? (
     # Use the workspace ID for Grafana.  The URL can be derived via the AWS console.
     length(aws_grafana_workspace.grafana) > 0 ? aws_grafana_workspace.grafana[0].id : null
-  ) : var.observability_backend == "opensearch" ? (
+    ) : var.observability_backend == "opensearch" ? (
     length(aws_opensearch_domain.observability) > 0 ? aws_opensearch_domain.observability[0].endpoint : null
-  ) : (
+    ) : (
     length(aws_elasticsearch_domain.observability) > 0 ? aws_elasticsearch_domain.observability[0].endpoint : null
   )
 }

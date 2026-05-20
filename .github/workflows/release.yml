@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build source tarball
+        run: |
+          TAG_NAME="${GITHUB_REF_NAME}"
+          git archive --format=tar.gz --output "dpe-${TAG_NAME}.tar.gz" "${TAG_NAME}"
+
+      - name: Extract changelog section
+        id: changelog
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          target = f"## [{tag[1:]}]"
+          lines = Path("CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+          start = None
+          for i, line in enumerate(lines):
+              if line.startswith(target):
+                  start = i
+                  break
+          if start is None:
+              body = f"Release {tag}"
+          else:
+              end = len(lines)
+              for i in range(start + 1, len(lines)):
+                  if lines[i].startswith("## ["):
+                      end = i
+                      break
+              body = "\n".join(lines[start:end]).strip()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write("body<<EOF\n")
+              fh.write(body + "\n")
+              fh.write("EOF\n")
+          PY
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          body: ${{ steps.changelog.outputs.body }}
+          files: dpe-${{ github.ref_name }}.tar.gz
