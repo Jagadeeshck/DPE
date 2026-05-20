@@ -24,5 +24,11 @@ export interface BuilderState {
   };
 }
 
-export interface ValidationResponse { valid: boolean; errors: Array<{ field: string; message: string }>; }
-export interface DeploymentResponse { id: string; status: string; }
+export interface ValidationResponse {
+  valid: boolean;
+  errors: Array<{ field: string; message: string }>;
+}
+export interface DeploymentResponse {
+  id: string;
+  status: string;
+}

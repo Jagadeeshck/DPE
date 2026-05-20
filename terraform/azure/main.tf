@@ -24,41 +24,41 @@ resource "azurerm_resource_group" "main" {
 }
 
 resource "azurerm_eventhub_namespace" "streaming_namespace" {
-  count = var.enable_streaming ? 1 : 0
-  name  = var.eventhub_namespace_name
+  count               = var.enable_streaming ? 1 : 0
+  name                = var.eventhub_namespace_name
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
   sku                 = "Standard"
 }
 
 resource "azurerm_eventhub" "streaming_hub" {
-  count = var.enable_streaming ? 1 : 0
-  name  = var.eventhub_name
-  namespace_name       = var.eventhub_namespace_name
-  resource_group_name  = azurerm_resource_group.main.name
-  partition_count      = var.eventhub_partition_count
-  message_retention    = var.eventhub_message_retention
+  count               = var.enable_streaming ? 1 : 0
+  name                = var.eventhub_name
+  namespace_name      = var.eventhub_namespace_name
+  resource_group_name = azurerm_resource_group.main.name
+  partition_count     = var.eventhub_partition_count
+  message_retention   = var.eventhub_message_retention
 }
 
 resource "azurerm_postgresql_flexible_server" "rdbms" {
-  count                   = var.enable_rdbms ? 1 : 0
-  name                    = var.rdbms_name
-  resource_group_name     = azurerm_resource_group.main.name
-  location                = azurerm_resource_group.main.location
-  version                 = var.rdbms_version
-  sku_name                = var.rdbms_sku
-  administrator_login     = var.rdbms_admin_username
-  administrator_password  = var.rdbms_admin_password
-  storage_mb              = var.rdbms_storage_mb
-  backup_retention_days   = 7
+  count                  = var.enable_rdbms ? 1 : 0
+  name                   = var.rdbms_name
+  resource_group_name    = azurerm_resource_group.main.name
+  location               = azurerm_resource_group.main.location
+  version                = var.rdbms_version
+  sku_name               = var.rdbms_sku
+  administrator_login    = var.rdbms_admin_username
+  administrator_password = var.rdbms_admin_password
+  storage_mb             = var.rdbms_storage_mb
+  backup_retention_days  = 7
 }
 
 resource "azurerm_storage_account" "object_storage" {
-  count                   = var.enable_object_storage ? 1 : 0
-  name                    = var.storage_account_name
-  resource_group_name     = azurerm_resource_group.main.name
-  location                = azurerm_resource_group.main.location
-  account_tier            = "Standard"
+  count                    = var.enable_object_storage ? 1 : 0
+  name                     = var.storage_account_name
+  resource_group_name      = azurerm_resource_group.main.name
+  location                 = azurerm_resource_group.main.location
+  account_tier             = "Standard"
   account_replication_type = "LRS"
 }
 

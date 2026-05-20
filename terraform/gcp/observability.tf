@@ -11,10 +11,10 @@
  */
 
 resource "google_compute_instance" "observability_grafana" {
-  count = var.observability_backend == "grafana" ? 1 : 0
-  name  = var.observability_vm_name
+  count        = var.observability_backend == "grafana" ? 1 : 0
+  name         = var.observability_vm_name
   machine_type = var.observability_machine_type
-  zone  = var.zone
+  zone         = var.zone
 
   boot_disk {
     initialize_params {
@@ -24,7 +24,7 @@ resource "google_compute_instance" "observability_grafana" {
   }
 
   network_interface {
-    network       = var.network
+    network = var.network
     access_config {}
   }
 
@@ -43,10 +43,10 @@ resource "google_compute_instance" "observability_grafana" {
 }
 
 resource "google_compute_instance" "observability_opensearch" {
-  count = var.observability_backend == "opensearch" ? 1 : 0
-  name  = var.observability_vm_name
+  count        = var.observability_backend == "opensearch" ? 1 : 0
+  name         = var.observability_vm_name
   machine_type = var.observability_machine_type
-  zone  = var.zone
+  zone         = var.zone
 
   boot_disk {
     initialize_params {
@@ -56,7 +56,7 @@ resource "google_compute_instance" "observability_opensearch" {
   }
 
   network_interface {
-    network       = var.network
+    network = var.network
     access_config {}
   }
 
@@ -75,10 +75,10 @@ resource "google_compute_instance" "observability_opensearch" {
 }
 
 resource "google_compute_instance" "observability_elasticsearch" {
-  count = var.observability_backend == "elasticsearch" ? 1 : 0
-  name  = var.observability_vm_name
+  count        = var.observability_backend == "elasticsearch" ? 1 : 0
+  name         = var.observability_vm_name
   machine_type = var.observability_machine_type
-  zone  = var.zone
+  zone         = var.zone
 
   boot_disk {
     initialize_params {
@@ -88,7 +88,7 @@ resource "google_compute_instance" "observability_elasticsearch" {
   }
 
   network_interface {
-    network       = var.network
+    network = var.network
     access_config {}
   }
 

@@ -7,7 +7,10 @@ __pycache__/
 *.egg-info/
 dist/
 build/
+deploy_workdir/
 .env
+.env.*
+!.env.example
 .venv
 env/
 venv/
@@ -23,6 +26,8 @@ venv/
 *.tfstate.*.backup
 *.tfplan
 *.tfplan.binary
+*.tfvars
+!*.tfvars.example
 .terraform.lock.hcl
 terraform.auto.tfvars
 terraform.auto.tfvars.json

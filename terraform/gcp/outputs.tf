@@ -31,9 +31,9 @@ output "observability_external_ip" {
   description = "External IP address of the observability VM"
   value = var.observability_backend == "grafana" ? (
     length(google_compute_instance.observability_grafana) > 0 ? google_compute_instance.observability_grafana[0].network_interface[0].access_config[0].nat_ip : null
-  ) : var.observability_backend == "opensearch" ? (
+    ) : var.observability_backend == "opensearch" ? (
     length(google_compute_instance.observability_opensearch) > 0 ? google_compute_instance.observability_opensearch[0].network_interface[0].access_config[0].nat_ip : null
-  ) : (
+    ) : (
     length(google_compute_instance.observability_elasticsearch) > 0 ? google_compute_instance.observability_elasticsearch[0].network_interface[0].access_config[0].nat_ip : null
   )
 }

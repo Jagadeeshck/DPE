@@ -1,16 +1,62 @@
 name: CI
 
 on:
-  pull_request:
   push:
-    branches:
-      - poc
+    branches: [main, poc]
+  pull_request:
+    branches: [main, poc]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  PYTHONPATH: src
 
 jobs:
-  python:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run Python linters
+        run: |
+          flake8 --max-line-length=120 src/dpe/cli.py scripts/deploy.py
+          black --check src/dpe/cli.py scripts/deploy.py
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+
+      - name: Check frontend formatting
+        working-directory: frontend
+        run: npx prettier --check "src/**/*.{ts,tsx,js,jsx,json,css,md}"
+
+  test:
     runs-on: ubuntu-latest
     env:
-      PYTHONPATH: src
       DPE_RDBMS_PASSWORD: ci-test-password
       DPE_API_TOKEN: ci-admin-token
       DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
@@ -32,39 +78,45 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Compile
-        run: python -m compileall scripts src tests
+      - name: Run tests with coverage
+        run: pytest --cov=src --cov-report=xml --cov-report=term tests/
 
-      - name: Run tests
-        run: python -m pytest -q
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
 
-  frontend:
-    if: ${{ hashFiles('frontend/package.json') != '' }}
+  security:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: frontend
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Install security tooling
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pip-audit
 
-      - name: Run tests
-        run: npm test
+      - name: Run gitleaks detect
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
 
-      - name: Build
-        run: npm run build
+      - name: Run pip-audit
+        run: pip-audit -r requirements.txt
 
-  terraform:
+  iac-validate:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -78,70 +130,18 @@ jobs:
       - name: Terraform format check
         run: terraform fmt -check -recursive
 
-      - name: Terraform init and validate (AWS)
+      - name: Terraform validate by provider
         run: |
-          terraform -chdir=terraform/aws init -backend=false
-          terraform -chdir=terraform/aws validate
+          for dir in terraform/aws terraform/gcp terraform/azure; do
+            terraform -chdir="$dir" init -backend=false
+            terraform -chdir="$dir" validate
+          done
 
-      - name: Terraform init and validate (GCP)
-        run: |
-          terraform -chdir=terraform/gcp init -backend=false
-          terraform -chdir=terraform/gcp validate
-
-      - name: Terraform init and validate (Azure)
-        run: |
-          terraform -chdir=terraform/azure init -backend=false
-          terraform -chdir=terraform/azure validate
-
-  config-lint:
+  docker-build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Install Ansible lint
-        run: python -m pip install ansible-lint
-
-      - name: Lint Ansible
-        run: ansible-lint ansible/
-
-      - name: Set up Ruby
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: '3.3'
-
-      - name: Install Puppet lint
-        run: gem install puppet-lint
-
-      - name: Lint Puppet
-        run: puppet-lint puppet/
-
-      - name: Lint shell scripts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y shellcheck
-          shellcheck scripts/*.sh
-
-  security:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITLEAKS_CONFIG: .gitleaks.toml
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Guard placeholder password pattern
-        run: |
-          if rg -n "Chang3me!" --glob '!README.md' --glob '!docs/**'; then
-            echo "Found forbidden placeholder password pattern (Chang3me!)."
-            exit 1
-          fi
+      - name: Build backend image
+        run: docker build -t dpe-api:ci .

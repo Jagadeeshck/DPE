@@ -40,10 +40,10 @@ resource "google_sql_user" "rdbms_user" {
 }
 
 resource "google_sql_database" "rdbms_db" {
-  count    = var.enable_rdbms ? 1 : 0
-  name     = var.rdbms_database_name
-  instance = google_sql_database_instance.rdbms[0].name
-  charset  = "utf8"
+  count     = var.enable_rdbms ? 1 : 0
+  name      = var.rdbms_database_name
+  instance  = google_sql_database_instance.rdbms[0].name
+  charset   = "utf8"
   collation = "utf8_general_ci"
 }
 
@@ -61,7 +61,7 @@ resource "google_compute_instance" "elasticsearch" {
   }
 
   network_interface {
-    network       = var.network
+    network = var.network
     access_config {}
   }
 
@@ -91,7 +91,7 @@ resource "google_dataproc_cluster" "spark_cluster" {
   # created and users should submit jobs to Dataproc Serverless using
   # `gcloud dataproc batches` or the Dataproc API.  When set to "none" the
   # Spark component is completely disabled.
-  count = var.enable_spark && var.spark_deployment == "cluster" ? 1 : 0
+  count  = var.enable_spark && var.spark_deployment == "cluster" ? 1 : 0
   name   = var.spark_cluster_name
   region = var.region
 
