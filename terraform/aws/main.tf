@@ -17,8 +17,8 @@ provider "aws" {
 # -----------------------------------------------------------------------------
 
 resource "aws_security_group" "kafka" {
-  count = var.enable_kafka ? 1 : 0
-  name  = "${var.kafka_cluster_name}-sg"
+  count  = var.enable_kafka ? 1 : 0
+  name   = "${var.kafka_cluster_name}-sg"
   vpc_id = var.vpc_id
 
   egress {
@@ -36,8 +36,8 @@ resource "aws_msk_cluster" "kafka" {
   number_of_broker_nodes = var.kafka_broker_nodes
 
   broker_node_group_info {
-    instance_type   = var.kafka_instance_type
-    client_subnets  = var.kafka_subnets
+    instance_type  = var.kafka_instance_type
+    client_subnets = var.kafka_subnets
     # use splat expression to handle zero security groups when kafka is disabled
     security_groups = aws_security_group.kafka[*].id
   }
@@ -64,16 +64,16 @@ resource "aws_msk_cluster" "kafka" {
 
 resource "aws_db_instance" "rdbms" {
   count                  = var.enable_rdbms ? 1 : 0
-  identifier              = var.rdbms_identifier
-  engine                  = var.rdbms_engine
-  instance_class          = var.rdbms_instance_class
-  username                = var.rdbms_username
-  password                = var.rdbms_password
-  allocated_storage       = var.rdbms_allocated_storage
-  db_subnet_group_name    = var.rdbms_subnet_group
-  vpc_security_group_ids  = var.rdbms_security_groups
-  skip_final_snapshot     = true
-  storage_encrypted       = true
+  identifier             = var.rdbms_identifier
+  engine                 = var.rdbms_engine
+  instance_class         = var.rdbms_instance_class
+  username               = var.rdbms_username
+  password               = var.rdbms_password
+  allocated_storage      = var.rdbms_allocated_storage
+  db_subnet_group_name   = var.rdbms_subnet_group
+  vpc_security_group_ids = var.rdbms_security_groups
+  skip_final_snapshot    = true
+  storage_encrypted      = true
 
   tags = {
     Project = "DPE"
@@ -124,7 +124,7 @@ resource "aws_opensearch_domain" "elasticsearch" {
 }
 
 resource "aws_s3_bucket" "object_storage" {
-  count = var.enable_object_storage ? 1 : 0
+  count  = var.enable_object_storage ? 1 : 0
   bucket = var.bucket_name
 
   tags = {
@@ -156,19 +156,19 @@ resource "aws_emr_cluster" "spark" {
   applications  = ["Spark"]
 
   master_instance_group {
-    instance_type = var.emr_master_instance_type
+    instance_type  = var.emr_master_instance_type
     instance_count = 1
   }
 
   core_instance_group {
-    instance_type = var.emr_core_instance_type
+    instance_type  = var.emr_core_instance_type
     instance_count = var.emr_core_instance_count
   }
 
   keep_job_flow_alive_when_no_steps = true
 
-  service_role  = var.emr_service_role
-  log_uri       = var.emr_log_uri
+  service_role = var.emr_service_role
+  log_uri      = var.emr_log_uri
 
   tags = {
     Project = "DPE"

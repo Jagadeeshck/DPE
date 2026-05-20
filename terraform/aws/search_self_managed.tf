@@ -53,9 +53,9 @@ resource "aws_security_group" "search_self_managed" {
 resource "aws_instance" "search_self_managed" {
   count = var.enable_elasticsearch && var.search_deployment == "instance" ? var.search_node_count : 0
 
-  ami           = data.aws_ami.amazon_linux.id
-  instance_type = var.search_instance_type
-  subnet_id     = element(var.kafka_subnets, count.index % length(var.kafka_subnets))
+  ami                    = data.aws_ami.amazon_linux.id
+  instance_type          = var.search_instance_type
+  subnet_id              = element(var.kafka_subnets, count.index % length(var.kafka_subnets))
   vpc_security_group_ids = [aws_security_group.search_self_managed[0].id]
 
   root_block_device {

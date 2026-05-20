@@ -40,8 +40,8 @@ resource "aws_emrserverless_application" "spark" {
   # }
 
   tags = {
-    Project = "DPE"
-    Service = "Spark"
+    Project    = "DPE"
+    Service    = "Spark"
     Deployment = "Serverless"
   }
 }
