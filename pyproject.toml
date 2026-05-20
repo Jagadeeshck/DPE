@@ -9,7 +9,7 @@ description = "Data Platforms Engine"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-  "PyYAML>=6.0,<7.0",
+  "PyYAML>=6.0.3,<7.0",
   "fastapi>=0.110,<1.0",
   "uvicorn>=0.27,<1.0",
   "pydantic>=2.0,<3.0"
