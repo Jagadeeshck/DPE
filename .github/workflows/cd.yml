@@ -211,7 +211,7 @@ jobs:
 
       - name: Configure GCP credentials (staging)
         if: matrix.provider == 'gcp'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY_STAGING }}
 
@@ -295,7 +295,7 @@ jobs:
 
       - name: Configure GCP credentials (staging)
         if: matrix.provider == 'gcp'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY_STAGING }}
 
@@ -439,7 +439,7 @@ jobs:
 
       - name: Configure GCP credentials (production)
         if: matrix.provider == 'gcp'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY_PROD }}
 
@@ -523,7 +523,7 @@ jobs:
 
       - name: Configure GCP credentials (production)
         if: matrix.provider == 'gcp'
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           credentials_json: ${{ secrets.GCP_SA_KEY_PROD }}
 
