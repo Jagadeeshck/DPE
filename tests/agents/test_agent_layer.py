@@ -1,15 +1,15 @@
 from __future__ import annotations
+import threading
 import time
 import pytest
+from dpe.secrets import Redactor, SecretValue
 from dpe.tenancy import ActorType, Role, TenantContext, TenantStatus
-from dpe_agents.contract import AgentTask
 from dpe_agents.iac import IaCAgent
 from dpe_agents.incident import IncidentAnalysisAgent
-from dpe_agents.llm import Redactor, RedactingLLMProvider
+from dpe_agents.llm import RedactingLLMProvider, bound_secrets
 from dpe_agents.registry import AgentRegistry, PermissionNotAllowedError
 from dpe_agents.remediation import RemediationAgent
 from dpe_agents.service import AgentService, LegacyAgentAdapter
-from dpe_agents.tasks import InMemoryAgentTaskStore
 from dpe_agents.validation import ValidationAgent
 from dpe_store import InMemoryRepository, TenantSuspendedError
 
@@ -53,7 +53,7 @@ def _setup(llm=None, tenant="t1"):
     registry.register(IncidentAnalysisAgent(_provider(llm) if llm else None))
     registry.register(RemediationAgent())
     registry.register(LegacyAgentAdapter(IaCAgent()))
-    service = AgentService(registry, repo, InMemoryAgentTaskStore())
+    service = AgentService(registry, repo)
     ctx = TenantContext(tenant_obj.id, "user-1", Role.builder)
     return repo, service, ctx, TenantContext(other.id, "user-2", Role.builder)
 
@@ -102,7 +102,7 @@ def test_secret_value_never_reaches_llm():
     assert llm.prompts
     for prompt in llm.prompts:
         assert SECRET not in prompt and "abc12345secret" not in prompt
-    stored = service.tasks.for_tenant(ctx).get(task.id)
+    stored = repo.for_tenant(ctx).agent_tasks.get(task.id)
     assert SECRET not in repr(stored.model_dump())
     assert SECRET not in repr(task.output)
     audit = repo.for_tenant(ctx).audit.list()
@@ -146,7 +146,7 @@ def test_remediation_proposes_blueprint_diff_with_risk():
 def test_every_call_is_persisted_audited_and_metered():
     repo, service, ctx, _ = _setup()
     task = service.run("incident_analysis", {"incident_id": "i1", "evidence": EVIDENCE}, ctx)
-    stored = service.tasks.for_tenant(ctx).get(task.id)
+    stored = repo.for_tenant(ctx).agent_tasks.get(task.id)
     assert stored.status == "succeeded" and stored.output == task.output
     tenant_repo = repo.for_tenant(ctx)
     events = tenant_repo.audit.list(resource_type="agent_task", resource_id=task.id)
@@ -162,7 +162,7 @@ def test_failed_call_is_recorded():
         bad = {"components": [{"name": "kafka", "settings": {"node_count": "many"}}]}
         cause = {"id": "c", "kind": "capacity", "evidence": [{"source": "kafka"}]}
         service.run("remediation", {"incident_id": "i", "blueprint": bad, "causes": [cause]}, ctx)
-    (task,) = service.tasks.for_tenant(ctx).list()
+    (task,) = repo.for_tenant(ctx).agent_tasks.list()
     assert task.status == "failed"
     assert repo.for_tenant(ctx).audit.list(resource_id=task.id)[-1].action == "agent.run.failed"
 
@@ -170,10 +170,11 @@ def test_failed_call_is_recorded():
 def test_tasks_are_tenant_isolated():
     repo, service, ctx, other = _setup()
     task = service.run("incident_analysis", {"incident_id": "i1", "evidence": EVIDENCE}, ctx)
-    assert service.tasks.for_tenant(other).get(task.id) is None
-    assert service.tasks.for_tenant(other).list() == []
-    with pytest.raises(ValueError):
-        service.tasks.for_tenant(other).save(AgentTask(tenant_id=ctx.tenant_id, agent_type="x"))
+    other_tasks = repo.for_tenant(other).agent_tasks
+    assert other_tasks.get(task.id) is None
+    assert other_tasks.list() == []
+    assert other_tasks.update(task.id, status="failed") is None
+    assert repo.for_tenant(ctx).agent_tasks.get(task.id).status == "succeeded"
     assert repo.for_tenant(other).audit.list(resource_type="agent_task") == []
 
 
@@ -182,4 +183,97 @@ def test_suspended_tenant_cannot_run_agents():
     repo.platform.tenants.set_status(ctx.tenant_id, TenantStatus.suspended)
     with pytest.raises(TenantSuspendedError):
         service.run("incident_analysis", {"incident_id": "i1", "evidence": EVIDENCE}, ctx)
-    assert service.tasks.for_tenant(ctx).list() == []
+    assert repo.for_tenant(ctx).agent_tasks.list() == []
+
+
+def _dump(value) -> str:
+    return repr(value)
+
+
+def test_pattern_shaped_secrets_never_reach_prompts_storage_output_or_audit():
+    key_id = "AKIA" + "A" * 16
+    api_key = "k9X2mQ7vL4pR8sT1"
+    bearer = "tkn_Zq8Wm3Nv7Bc2Xa5Y"
+    llm = FakeLLM(reply=f"cause found, api_key={api_key} and {key_id}")
+    repo, service, ctx, _ = _setup(llm)
+    task = service.run(
+        "incident_analysis",
+        {"incident_id": "i1", "title": f"db down api_key={api_key} Bearer {bearer} {key_id}", "evidence": EVIDENCE},
+        ctx,
+    )
+    stored = repo.for_tenant(ctx).agent_tasks.get(task.id)
+    audit = [e.model_dump(mode="json") for e in repo.for_tenant(ctx).audit.list()]
+    seen = [*llm.prompts, _dump(stored.model_dump()), _dump(task.output), _dump(audit)]
+    assert llm.prompts
+    for secret in (api_key, bearer, key_id):
+        assert not any(secret in text for text in seen)
+
+
+def test_job_secrets_mask_unshaped_text_everywhere_and_are_not_retained():
+    free_text = "correct horse battery staple"
+    llm = FakeLLM(reply=f"cause found near {free_text}")
+    repo, service, ctx, _ = _setup(llm)
+    payload = {"incident_id": "i1", "title": f"db down, phrase {free_text}", "evidence": EVIDENCE}
+    service.run("incident_analysis", payload, ctx)
+    assert any(free_text in p for p in llm.prompts)  # no recognizable shape, so nothing masks it without the job secret
+    llm.prompts.clear()
+    task = service.run("incident_analysis", payload, ctx, secrets=[SecretValue(free_text)])
+    stored = repo.for_tenant(ctx).agent_tasks.get(task.id)
+    audit = [e.model_dump(mode="json") for e in repo.for_tenant(ctx).audit.list(resource_id=task.id)]
+    assert llm.prompts
+    assert not any(free_text in p for p in llm.prompts)
+    assert free_text not in _dump(stored.model_dump())
+    assert free_text not in _dump(task.output) and free_text not in _dump(audit)
+    assert service.redactor._values == set()
+    assert service.registry.get("incident_analysis").llm.redactor._values == set()
+
+
+def test_bound_secrets_apply_only_inside_the_block():
+    llm = FakeLLM()
+    provider = _provider(llm)
+    with bound_secrets([SecretValue("free text secret")]):
+        provider.complete("note: free text secret")
+    provider.complete("note: free text secret")
+    assert llm.prompts == ["note: [REDACTED]", "note: free text secret"]
+
+
+def test_raising_fallback_returns_empty_text_and_flag():
+    def broken_fallback(prompt, tools=None):
+        raise RuntimeError("fallback failed")
+    provider = RedactingLLMProvider(FakeLLM(fail=True), broken_fallback, Redactor(), 1.0)
+    assert provider.complete_with_status("hi") == ("", True)
+
+
+def test_provider_keeps_no_shared_fallback_state():
+    assert not hasattr(_provider(FakeLLM()), "last_fallback")
+
+
+def test_concurrent_calls_report_independent_flags():
+    barrier = threading.Barrier(2)
+
+    class Selective:
+        def complete(self, prompt, tools=None):
+            barrier.wait(timeout=2)
+            if "fail" in prompt:
+                raise RuntimeError("boom")
+            return "ok"
+
+    provider = RedactingLLMProvider(Selective(), _fallback, Redactor(), 2.0)
+    results: dict[str, tuple[str, bool]] = {}
+
+    def call(name: str) -> None:
+        results[name] = provider.complete_with_status(name)
+
+    threads = [threading.Thread(target=call, args=(n,)) for n in ("fail-me", "fine")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5)
+    assert results == {"fail-me": ("deterministic", True), "fine": ("ok", False)}
+
+
+def test_timeout_returns_fallback_without_waiting_for_the_slow_call():
+    started = time.monotonic()
+    result = _provider(FakeLLM(reply="late", delay=0.6), timeout=0.05).complete_with_status("hi")
+    assert result == ("deterministic", True)
+    assert time.monotonic() - started < 0.4

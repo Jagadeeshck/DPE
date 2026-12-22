@@ -3,12 +3,12 @@
 from __future__ import annotations
 import dataclasses
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterable
+from dpe.secrets import Redactor, SecretValue
 from dpe.tenancy import ActorType, TenantContext
 from dpe_agents.contract import AgentResult, AgentTask
-from dpe_agents.llm import Redactor
+from dpe_agents.llm import bound_secrets
 from dpe_agents.registry import AgentRegistry
-from dpe_agents.tasks import AgentTaskStore
 
 USAGE_KIND = "agent_call"
 
@@ -37,42 +37,55 @@ class LegacyAgentAdapter:
         return AgentResult(output={"summary": res.summary, "result": payload}, fallback=True)
 
 
+def _as_task(record: Any) -> AgentTask:
+    return AgentTask(**record.model_dump())
+
+
 class AgentService:
-    def __init__(
-        self, registry: AgentRegistry, repository: Any, tasks: AgentTaskStore, redactor: Redactor | None = None
-    ) -> None:
+    """Runs registered agents. ``run`` never changes the shared ``redactor``; each call works on a fork of it."""
+
+    def __init__(self, registry: AgentRegistry, repository: Any, redactor: Redactor | None = None) -> None:
         self.registry = registry
         self.repository = repository
-        self.tasks = tasks
         self.redactor = redactor or Redactor()
 
-    def run(self, agent_type: str, task_input: dict[str, Any], ctx: TenantContext) -> AgentTask:
+    def run(
+        self,
+        agent_type: str,
+        task_input: dict[str, Any],
+        ctx: TenantContext,
+        secrets: Iterable[SecretValue | str] = (),
+    ) -> AgentTask:
+        """Run one agent call. ``secrets`` are the resolved values of this job, masked everywhere for this call only."""
         agent = self.registry.get(agent_type)
         if agent is None:
             raise UnknownAgentError(agent_type)
+        secrets = tuple(secrets)
         # Audit events carry actor_type=agent and the requesting user's id.
         agent_ctx = dataclasses.replace(ctx, actor_type=ActorType.agent)
         repo = self.repository.for_tenant(agent_ctx)
-        store = self.tasks.for_tenant(ctx)
+        redactor = self.redactor.fork(secrets)
+        # Create first: a suspended tenant is refused here, before usage is metered or the agent runs.
         # Agents only see redacted input, and so does the stored task.
-        task = AgentTask(tenant_id=ctx.tenant_id, agent_type=agent_type, input=self.redactor.redact(task_input))
-        # Usage first: a suspended tenant is refused here, before the agent runs.
-        repo.usage.record(USAGE_KIND, 1, task.id)
-        store.save(task)
-        repo.audit.append("agent.run.started", "agent_task", task.id, {"agent_type": agent_type})
+        record = repo.agent_tasks.create(agent_type, redactor.scrub(task_input))
+        task = _as_task(record)
+        repo.usage.record(USAGE_KIND, 1, record.id)
+        repo.audit.append("agent.run.started", "agent_task", record.id, {"agent_type": agent_type})
         try:
-            result = agent.run(task, ctx)
+            with bound_secrets(secrets):
+                result = agent.run(task, ctx)
         except Exception as exc:  # noqa: BLE001 - recorded, then re-raised
-            task.status, task.error = "failed", self.redactor.redact_text(f"{type(exc).__name__}: {exc}")
-            task.completed_at = datetime.now(timezone.utc)
-            store.save(task)
-            repo.audit.append("agent.run.failed", "agent_task", task.id, {"agent_type": agent_type})
+            repo.agent_tasks.update(
+                record.id, status="failed", error=redactor.scrub_text(f"{type(exc).__name__}: {exc}"),
+                completed_at=datetime.now(timezone.utc),
+            )
+            repo.audit.append("agent.run.failed", "agent_task", record.id, {"agent_type": agent_type})
             raise
-        task.status, task.fallback = "succeeded", result.fallback
-        task.output = self.redactor.redact(result.output)
-        task.completed_at = datetime.now(timezone.utc)
-        store.save(task)
-        repo.audit.append(
-            "agent.run.completed", "agent_task", task.id, {"agent_type": agent_type, "fallback": result.fallback}
+        updated = repo.agent_tasks.update(
+            record.id, status="succeeded", fallback=result.fallback, output=redactor.scrub(result.output),
+            completed_at=datetime.now(timezone.utc),
         )
-        return task
+        repo.audit.append(
+            "agent.run.completed", "agent_task", record.id, {"agent_type": agent_type, "fallback": result.fallback}
+        )
+        return _as_task(updated)

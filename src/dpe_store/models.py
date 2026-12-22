@@ -201,6 +201,18 @@ class Incident(TenantRecord):
     cleared_at: datetime | None = None
 
 
+class AgentTaskRecord(TenantRecord):
+    """Stored agent call. ``input`` and ``output`` are already redacted by the agent layer."""
+
+    agent_type: str
+    input: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["pending", "succeeded", "failed"] = "pending"
+    output: dict[str, Any] | None = None
+    fallback: bool = False
+    error: str | None = None
+    completed_at: datetime | None = None
+
+
 class UsageRecord(TenantRecord):
     kind: str
     quantity: float = Field(ge=0)

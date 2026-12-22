@@ -3,6 +3,8 @@ from __future__ import annotations
 import pytest
 
 from dpe.secrets import (
+    Redactor,
+    SecretValue,
     redact_sensitive_mapping,
     resolve_secret_value,
     validate_secret_field,
@@ -48,3 +50,32 @@ def test_redact_sensitive_mapping() -> None:
     assert redacted["nested"]["client_key"] == "[REDACTED]"
     assert redacted["nested"]["plain"] == "z"
     assert redacted["safe_field"] == "ok"
+
+
+def test_scrub_text_masks_secret_shaped_text() -> None:
+    redactor = Redactor()
+    key_id = "AKIA" + "A" * 16
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"
+    text = f"api_key=abcd1234 password: 'hunter2xyz' Authorization: Bearer abc.def-123456 {key_id} {pem}"
+    scrubbed = redactor.scrub_text(text)
+    for leaked in ("abcd1234", "hunter2xyz", "abc.def-123456", key_id, "abc\n"):
+        assert leaked not in scrubbed
+    assert scrubbed.count("[REDACTED]") >= 4
+
+
+def test_redact_text_does_not_apply_patterns() -> None:
+    assert Redactor().redact_text("api_key=abcd1234") == "api_key=abcd1234"
+
+
+def test_scrub_masks_nested_values_and_registered_text() -> None:
+    redactor = Redactor(["plain free text"])
+    out = redactor.scrub({"note": "see plain free text", "db_password": "x", "items": [{"a": "token=abcd1234"}]})
+    assert out == {"note": "see [REDACTED]", "db_password": "[REDACTED]", "items": [{"a": "token=[REDACTED]"}]}
+
+
+def test_fork_leaves_the_parent_unchanged() -> None:
+    parent = Redactor(["parent-value"])
+    child = parent.fork([SecretValue("child-value"), "ab"])
+    assert child.redact_text("parent-value child-value ab") == "[REDACTED] [REDACTED] ab"
+    assert parent.redact_text("parent-value child-value") == "[REDACTED] child-value"
+    assert parent._values == {"parent-value"}

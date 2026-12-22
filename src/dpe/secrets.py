@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Mapping, Protocol, runtime_checkable
+from typing import Any, Iterable, Mapping, Protocol, runtime_checkable
 
 SUPPORTED_SECRET_REF_SCHEMES = (
     "aws-secretsmanager://",
@@ -197,21 +197,69 @@ class SecretResolver:
             raise SecretBackendUnavailable(f"secret backend {ref.backend} could not resolve the reference") from None
 
 
-class Redactor:
-    """Masks registered secret values in text and masks sensitive keys in mappings."""
+_SENSITIVE_KEY = r"(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)"
+_PATTERNS = [
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+]
+_KV = re.compile(r"(?i)(\b[\w.-]*" + _SENSITIVE_KEY + r"[\w.-]*[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&]+)")
 
-    def __init__(self) -> None:
+
+class Redactor:
+    """The one redactor. Masks registered secret values in text and sensitive keys in mappings.
+
+    ``redact_text``, ``redact_values`` and ``redact_mapping`` mask registered values only. The agent layer uses
+    ``scrub_text`` and ``scrub``, which also mask secret-shaped text (key=value pairs, bearer tokens, cloud access
+    key ids, private key blocks). Use ``fork`` to bind the values of one job without sharing state.
+    """
+
+    def __init__(self, known_values: Iterable[str] = ()) -> None:
         self._values: set[str] = set()
+        for value in known_values:
+            self.add_known(value)
 
     def register(self, value: SecretValue) -> None:
         raw = value.reveal()
         if raw:
             self._values.add(raw)
 
+    def add_known(self, value: str) -> None:
+        """Register an exact value. Values shorter than 4 characters are ignored (they would mask ordinary text)."""
+        if value and len(value) >= 4:
+            self._values.add(value)
+
+    def fork(self, extra: Iterable[SecretValue | str] = ()) -> Redactor:
+        """Return a new redactor with a copy of the registered values plus ``extra``. The parent never changes."""
+        child = Redactor()
+        child._values = set(self._values)
+        for item in extra:
+            child.add_known(item.reveal() if isinstance(item, SecretValue) else item)
+        return child
+
     def redact_text(self, text: str) -> str:
-        for raw in sorted(self._values, key=len, reverse=True):
+        for raw in sorted(tuple(self._values), key=len, reverse=True):
             text = text.replace(raw, REDACTED)
         return text
+
+    def scrub_text(self, text: str) -> str:
+        """Mask registered values, then secret-shaped text."""
+        text = self.redact_text(text)
+        for pattern in _PATTERNS:
+            text = pattern.sub(REDACTED, text)
+        return _KV.sub(lambda m: m.group(1) + REDACTED, text)
+
+    def scrub(self, value: Any) -> Any:
+        """``scrub_text`` on every string in nested data, and masking of values under sensitive keys."""
+        if isinstance(value, str):
+            return self.scrub_text(value)
+        if isinstance(value, dict):
+            masked = redact_sensitive_mapping(value)
+            return {k: (v if v == REDACTED else self.scrub(v)) for k, v in masked.items()}
+        if isinstance(value, (list, tuple)):
+            return [self.scrub(v) for v in value]
+        return value
 
     def redact_values(self, data: Any) -> Any:
         """Mask registered values anywhere in nested data, leaving keys untouched."""

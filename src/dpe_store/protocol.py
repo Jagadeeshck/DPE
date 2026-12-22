@@ -5,6 +5,7 @@ Rules every implementation follows:
 - A ``TenantRepository`` is bound to one ``TenantContext``. Every read and write is filtered by its tenant.
 - Reading, updating or transitioning a record of another tenant returns ``None``, exactly like a missing id.
 - Every mutation appends one audit event in the same unit of work, with the actor taken from the context.
+  The one exception is ``agent_tasks``, whose events are appended by ``AgentService``.
 - Blueprints are never updated; terminal runs are never changed; audit is append and read only.
 """
 
@@ -14,6 +15,7 @@ from typing import Any, Protocol
 
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.models import (
+    AgentTaskRecord,
     Approval,
     ApprovalDecision,
     ApprovalType,
@@ -190,6 +192,15 @@ class IncidentRepo(Protocol):
     def set_state(self, incident_id: str, state: IncidentState) -> Incident | None: ...
 
 
+class AgentTaskRepo(Protocol):
+    """Agent call records. Mutations append no audit event: ``AgentService`` appends ``agent.run.*`` events for
+    the same resource id (agent-protocol.md invariant 5). Updatable: status, output, fallback, error, completed_at."""
+    def create(self, agent_type: str, input: dict[str, Any]) -> AgentTaskRecord: ...
+    def get(self, task_id: str) -> AgentTaskRecord | None: ...
+    def list(self, agent_type: str | None = None) -> list[AgentTaskRecord]: ...
+    def update(self, task_id: str, **changes: Any) -> AgentTaskRecord | None: ...
+
+
 class AuditRepo(Protocol):
     """Append and read only. There is deliberately no update or delete."""
 
@@ -226,6 +237,7 @@ class TenantRepository(Protocol):
     connections: ConnectionRepo
     accounts: AccountRepo
     incidents: IncidentRepo
+    agent_tasks: AgentTaskRepo
     audit: AuditRepo
     usage: UsageRepo
     quotas: QuotaRepo

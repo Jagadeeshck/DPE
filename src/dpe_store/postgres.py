@@ -27,6 +27,7 @@ from dpe_store.memory import TenantSuspendedError
 from dpe_store.models import (
     RUN_TRANSITIONS,
     TERMINAL_RUN_STATUSES,
+    AgentTaskRecord,
     Approval,
     ApprovalDecision,
     ApprovalType,
@@ -61,7 +62,8 @@ from dpe_store.protocol import (
 
 T = TypeVar("T")
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
-_JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata"})
+_JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
+                          "input", "output"})
 
 
 def normalize_url(url: str) -> str:
@@ -658,6 +660,43 @@ class _IncidentRepo:
             return updated
 
 
+class _AgentTaskRepo:
+    """No audit calls here: ``AgentService`` appends the ``agent.run.*`` events for the same resource id."""
+    UPDATABLE = frozenset({"status", "output", "fallback", "error", "completed_at"})
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, agent_type: str, input: dict[str, Any]) -> AgentTaskRecord:
+        record = AgentTaskRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), agent_type=agent_type,
+                                 input=input)
+        with self.s.write() as conn:
+            self.s.insert(conn, "agent_tasks", record.model_dump())
+        return record
+
+    def get(self, task_id: str) -> AgentTaskRecord | None:
+        with self.s.read() as conn:
+            return self.s.get(conn, "agent_tasks", task_id, AgentTaskRecord)
+
+    def list(self, agent_type: str | None = None) -> list[AgentTaskRecord]:
+        with self.s.read() as conn:
+            if agent_type is None:
+                return self.s.list(conn, "agent_tasks", AgentTaskRecord)
+            return self.s.list(conn, "agent_tasks", AgentTaskRecord, "agent_type = :a", {"a": agent_type})
+
+    def update(self, task_id: str, **changes: Any) -> AgentTaskRecord | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+        with self.s.write() as conn:
+            current = self.s.get(conn, "agent_tasks", task_id, AgentTaskRecord)
+            if current is None:
+                return None
+            if not changes:
+                return current
+            return self.s.update(conn, "agent_tasks", current.id, changes, AgentTaskRecord)
+
+
 class _AuditRepo:
     """Append and read only. There is deliberately no update or delete."""
 
@@ -743,6 +782,7 @@ class PostgresTenantRepository:
         self.connections = _ConnectionRepo(scope)
         self.accounts = _AccountRepo(scope)
         self.incidents = _IncidentRepo(scope)
+        self.agent_tasks = _AgentTaskRepo(scope)
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)

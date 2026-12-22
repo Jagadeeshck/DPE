@@ -42,6 +42,17 @@ def test_rls_hides_other_tenants_without_repository_filters(pg):
     assert _as_app(pg, None, "SELECT * FROM audit_events") == []
 
 
+def test_rls_hides_other_tenants_agent_tasks(pg):
+    a, b = make_ctx(pg, "rls-at-a"), make_ctx(pg, "rls-at-b")
+    task = pg.for_tenant(a).agent_tasks.create("iac", {})
+    pg.for_tenant(b).agent_tasks.create("iac", {})
+    rows = _as_app(pg, a.tenant_id, "SELECT id::text, tenant_id::text FROM agent_tasks")
+    assert rows == [(task.id, a.tenant_id)]
+    assert _as_app(pg, None, "SELECT * FROM agent_tasks") == []
+    with pytest.raises(DBAPIError):
+        _as_app(pg, a.tenant_id, "DELETE FROM agent_tasks")
+
+
 def test_rls_rejects_insert_for_another_tenant(pg):
     a, b = make_ctx(pg, "rls-c"), make_ctx(pg, "rls-d")
     with pytest.raises(DBAPIError):
@@ -129,8 +140,8 @@ def test_migrations_apply_to_an_empty_database_and_reverse(postgres_url):
                 "AND t.is_nullable = 'NO' AND t.table_schema = 'public' AND NOT EXISTS (SELECT 1 FROM pg_indexes i "
                 "WHERE i.tablename = t.table_name AND i.indexdef LIKE '%(tenant_id)%')")).all()
         engine.dispose()
-        assert {"tenants", "audit_events", "deployment_runs", "alembic_version"} <= tables
-        assert {"projects", "audit_events", "memberships", "quotas", "tenants"} <= rls
+        assert {"tenants", "audit_events", "deployment_runs", "agent_tasks", "alembic_version"} <= tables
+        assert {"projects", "audit_events", "memberships", "quotas", "tenants", "agent_tasks"} <= rls
         assert {"audit_events_append_only", "audit_events_no_truncate"} <= triggers
         assert unindexed == []
         downgrade(target, "base")

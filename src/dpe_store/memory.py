@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
 from dpe_store.models import (
     RUN_TRANSITIONS,
     TERMINAL_RUN_STATUSES,
+    AgentTaskRecord,
     Approval,
     ApprovalDecision,
     ApprovalType,
@@ -518,6 +520,43 @@ class _IncidentRepo:
         return self.s.mutate(op)
 
 
+class _AgentTaskRepo:
+    """No audit calls here: ``AgentService`` appends the ``agent.run.*`` events for the same resource id."""
+    TABLE = "agent_tasks"
+    UPDATABLE = frozenset({"status", "output", "fallback", "error", "completed_at"})
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, agent_type: str, input: dict[str, Any]) -> AgentTaskRecord:
+        def op() -> AgentTaskRecord:
+            record = AgentTaskRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                     agent_type=agent_type, input=copy.deepcopy(input))
+            self.s.put(self.TABLE, record)
+            return record
+        return self.s.mutate(op)
+
+    def get(self, task_id: str) -> AgentTaskRecord | None:
+        return self.s.get(self.TABLE, task_id, AgentTaskRecord)
+
+    def list(self, agent_type: str | None = None) -> list[AgentTaskRecord]:
+        return self.s.list(self.TABLE, AgentTaskRecord, lambda t: agent_type is None or t.agent_type == agent_type)
+
+    def update(self, task_id: str, **changes: Any) -> AgentTaskRecord | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+
+        def op() -> AgentTaskRecord | None:
+            record = self.get(task_id)
+            if record is None:
+                return None
+            updated = record.model_copy(update=copy.deepcopy(changes))
+            self.s.put(self.TABLE, updated)
+            return updated
+        return self.s.mutate(op)
+
+
 class _AuditRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
@@ -594,6 +633,7 @@ class InMemoryTenantRepository:
         self.connections = _ConnectionRepo(scope)
         self.accounts = _AccountRepo(scope)
         self.incidents = _IncidentRepo(scope)
+        self.agent_tasks = _AgentTaskRepo(scope)
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)

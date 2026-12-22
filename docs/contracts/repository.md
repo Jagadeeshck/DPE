@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.1.1
+- **Version:** 1.2.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -31,9 +31,21 @@ class TenantRepository(Protocol):
     workspaces: WorkspaceRepo; accounts: AccountRepo   # in addition to the 1.0.0 attributes
 ```
 
+Added in 1.2.0 (additive):
+```python
+class TenantRepository(Protocol):
+    agent_tasks: AgentTaskRepo               # in addition to the 1.1.0 attributes
+class AgentTaskRepo(Protocol):
+    def create(self, agent_type: str, input: dict) -> AgentTaskRecord: ...
+    def get(self, task_id: str) -> AgentTaskRecord | None: ...
+    def list(self, agent_type: str | None = None) -> list[AgentTaskRecord]: ...
+    def update(self, task_id: str, **changes) -> AgentTaskRecord | None: ...   # status, output, fallback, error, completed_at
+```
+`AgentTaskRecord` carries `tenant_id`, `agent_type`, `input`, `status` (`pending`, `succeeded`, `failed`), `output`, `fallback`, `error`, `created_at` and `completed_at`. `input` and `output` hold redacted data only. Unknown keys in `update` raise `ValueError`. Table `agent_tasks` (migration 0003) has `tenant_id NOT NULL`, an index on it, forced RLS, and SELECT, INSERT and UPDATE grants for the application role.
+
 Reference code: `src/dpe_store/protocol.py` (signatures) and `src/dpe_store/memory.py` (`InMemoryRepository`).
 Mutations append their own audit event inside the repository, with actor taken from `ctx` (`ctx.actor_type`,
-`ctx.user_id`), so callers must not append a second event for the same mutation. Writes by a suspended tenant
+`ctx.user_id`), so callers must not append a second event for the same mutation. The one exception is `agent_tasks`: its mutations append no audit event, because `AgentService` appends `agent.run.started`, `agent.run.completed` or `agent.run.failed` for the same resource id (agent-protocol.md invariant 5), and a second event per mutation would duplicate them. Writes by a suspended tenant
 raise `TenantSuspendedError`; `audit.append` is still allowed so rejected attempts can be recorded.
 
 Implementations: `PostgresRepository` and `InMemoryRepository`. Both MUST pass the same repository test suite.
@@ -73,3 +85,4 @@ See `README.md` common rules. Additionally:
 - 1.0.0: initial version.
 - 1.1.0: add `platform`, `workspaces`, `accounts`; repository-side auditing of mutations.
 - 1.1.1: clarifications only. Append-only audit is also enforced against the table owner, RLS covers `tenants`, down scripts are test-only, `UnknownTenantError` for unknown tenants on PostgreSQL, driver is pg8000.
+- 1.2.0: add `agent_tasks` (`AgentTaskRepo`, migration 0003). Its mutations append no audit event of their own; the agent layer appends the `agent.run.*` events.
