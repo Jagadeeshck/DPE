@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, create_engine, text
+from sqlalchemy.exc import DBAPIError
 
 from dpe.secrets import redact_sensitive_mapping
 from dpe.tenancy import Role, TenantContext, TenantStatus
@@ -50,7 +51,13 @@ from dpe_store.models import (
     User,
     Workspace,
 )
-from dpe_store.protocol import ConflictError, ImmutableRecordError, InvalidTransitionError, StoreError
+from dpe_store.protocol import (
+    ConflictError,
+    ImmutableRecordError,
+    InvalidTransitionError,
+    StoreError,
+    UnknownTenantError,
+)
 
 T = TypeVar("T")
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
@@ -58,11 +65,19 @@ _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "o
 
 
 def normalize_url(url: str) -> str:
-    """Select the psycopg 3 driver for plain ``postgresql://`` URLs."""
+    """Select the pg8000 driver for plain ``postgresql://`` and ``postgres://`` URLs."""
     for prefix in ("postgresql://", "postgres://"):
         if url.startswith(prefix):
-            return "postgresql+psycopg://" + url[len(prefix):]
+            return "postgresql+pg8000://" + url[len(prefix):]
     return url
+
+
+def _sqlstate(exc: DBAPIError) -> tuple[str | None, str | None]:
+    """Return ``(SQLSTATE, constraint name)`` of a driver error. pg8000 puts an error-field dict in ``args[0]``."""
+    fields = exc.orig.args[0] if exc.orig is not None and exc.orig.args else None
+    if isinstance(fields, dict):
+        return fields.get("C"), fields.get("n")
+    return None, None
 
 
 def _now() -> datetime:
@@ -122,7 +137,8 @@ def _update(conn: SAConnection, table: str, record_id: str, tenant_id: str, chan
 
 
 class PostgresRepository:
-    """``Repository`` backed by PostgreSQL. ``url`` is a SQLAlchemy or libpq style URL (never logged)."""
+    """``Repository`` backed by PostgreSQL. ``url`` is a SQLAlchemy URL (never logged). A plain ``postgresql://``
+    URL selects the pg8000 driver."""
 
     def __init__(self, url: str, *, app_role: str | None = "dpe_app", platform_role: str | None = "dpe_platform",
                  engine: Engine | None = None) -> None:
@@ -142,12 +158,18 @@ class PostgresRepository:
 
     @contextmanager
     def _session(self, role: str | None, tenant_id: str | None = None) -> Iterator[SAConnection]:
-        with self.engine.begin() as conn:
-            if role is not None:
-                conn.execute(text(f'SET LOCAL ROLE "{role}"'))
-            if tenant_id is not None:
-                conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": tenant_id})
-            yield conn
+        try:
+            with self.engine.begin() as conn:
+                if role is not None:
+                    conn.execute(text(f'SET LOCAL ROLE "{role}"'))
+                if tenant_id is not None:
+                    conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": tenant_id})
+                yield conn
+        except DBAPIError as exc:
+            state, constraint = _sqlstate(exc)
+            if state == "23503" and constraint is not None and constraint.endswith("_tenant_id_fkey"):
+                raise UnknownTenantError("unknown tenant") from None
+            raise
 
 
 class _Scope:

@@ -61,7 +61,7 @@ jobs:
       DPE_API_TOKEN: ci-admin-token
       DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
       # Integration suites skip cleanly when these are unset. Throwaway credentials for ephemeral service containers.
-      DPE_TEST_POSTGRES_URL: postgresql://dpe:dpe-ci-only@localhost:5432/dpe_test
+      DPE_TEST_DATABASE_URL: postgresql+pg8000://dpe:dpe-ci-only@localhost:5432/dpe_test
       DPE_TEST_ELASTICSEARCH_URL: http://localhost:9200
     services:
       postgres:

@@ -1,4 +1,4 @@
-"""Alembic environment. Migrations are forward-only in production; ``downgrade`` exists for local and test use."""
+"""Alembic environment. Migrations are forward-only in production; ``downgrade`` exists for local and test use only."""
 from __future__ import annotations
 
 import os

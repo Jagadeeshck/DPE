@@ -56,6 +56,10 @@ class ConflictError(StoreError):
     """Raised when a uniqueness rule would be broken."""
 
 
+class UnknownTenantError(StoreError):
+    """Raised by ``PostgresRepository`` when a context names a tenant that does not exist (foreign key violation)."""
+
+
 class TenantRepo(Protocol):
     def create(self, name: str, settings: dict[str, Any] | None = None) -> Tenant: ...
 

@@ -12,7 +12,7 @@ Configure these settings in GitHub (Settings, Branches) for both branches. They 
 
 ## CI environment
 
-The `test` job starts PostgreSQL 16 and Elasticsearch 9.6 service containers and sets `DPE_TEST_POSTGRES_URL` and
+The `test` job starts PostgreSQL 16 and Elasticsearch 9.6 service containers and sets `DPE_TEST_DATABASE_URL` and
 `DPE_TEST_ELASTICSEARCH_URL`. Integration suites must skip when these variables are unset. Credentials in the
 workflow are throwaway values for ephemeral containers.
 

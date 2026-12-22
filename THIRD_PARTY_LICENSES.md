@@ -16,7 +16,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | cryptography | >=42.0,<52.0 | Apache-2.0 OR BSD-3-Clause (Ed25519 verification of connector plugin signatures) |
 | SQLAlchemy | >=2.0,<3.0 | MIT (PostgreSQL access for `PostgresRepository`; also required by Alembic) |
 | alembic | >=1.13,<2.0 | MIT (forward-only schema migrations in `migrations/`) |
-| psycopg[binary] | >=3.1,<4.0 | LGPL-3.0-only with OpenSSL exception (PostgreSQL driver, used unmodified as a dynamically linked library) |
+| pg8000 | >=1.31,<2.0 | BSD-3-Clause (PostgreSQL driver for SQLAlchemy, pure Python) |
 | PyJWT[crypto] | >=2.8,<3 | MIT |
 
 ## Python development and test

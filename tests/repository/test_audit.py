@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+import threading
 
 from dpe.tenancy import ActorType
 from dpe_store.audit_chain import GENESIS_HASH
@@ -62,3 +63,26 @@ def test_audit_metadata_is_redacted(repo, ctx_a):
 def test_audit_repo_has_no_update_or_delete(repo, ctx_a):
     audit = repo.for_tenant(ctx_a).audit
     assert not any(hasattr(audit, name) for name in ("update", "delete", "remove", "clear"))
+
+
+def test_concurrent_appends_keep_the_chain_valid(repo, ctx_a):
+    audit = repo.for_tenant(ctx_a).audit
+    barrier = threading.Barrier(8)
+    errors: list[BaseException] = []
+
+    def worker(n: int) -> None:
+        try:
+            barrier.wait()
+            for i in range(5):
+                audit.append("test.concurrent", "thing", f"{n}-{i}")
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert [e.seq for e in audit.list()] == list(range(1, 41))
+    assert audit.first_broken_link() is None

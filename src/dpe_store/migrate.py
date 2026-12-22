@@ -21,4 +21,5 @@ def upgrade(url: str, revision: str = "head") -> None:
 
 
 def downgrade(url: str, revision: str) -> None:
+    """Test and local use only. Never run against a database that holds audit data (docs/contracts/repository.md)."""
     command.downgrade(_config(url), revision)

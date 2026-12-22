@@ -10,6 +10,7 @@ from dpe_store.protocol import (
     Repository,
     StoreError,
     TenantRepository,
+    UnknownTenantError,
 )
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "StoreError",
     "TenantRepository",
     "TenantSuspendedError",
+    "UnknownTenantError",
 ]
 
 
