@@ -1,7 +1,7 @@
 PYTHON ?= python3
 CONFIG ?= config/config.example.yaml
 
-.PHONY: help install install-hooks lint test docker-up docker-down deploy terraform-init terraform-plan terraform-apply clean
+.PHONY: help install install-hooks lint test license-check docker-up docker-down deploy terraform-init terraform-plan terraform-apply clean
 
 help: ## print this help
 	@awk 'BEGIN {FS = ":.*##"} /^[a-zA-Z0-9_-]+:.*##/ {printf "%-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -17,8 +17,10 @@ lint: ## run flake8 + black --check
 	black --check src/dpe/cli.py scripts/deploy.py
 
 test: ## pytest tests/
-	PYTHONPATH=src pytest tests/
+	PYTHONPATH=src pytest tests/ scripts/
 
+license-check: ## fail on dependency licenses outside the allowlist
+	$(PYTHON) scripts/check_licenses.py
 docker-up: ## docker compose up -d
 	docker compose up -d
 

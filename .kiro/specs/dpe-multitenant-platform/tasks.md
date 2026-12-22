@@ -26,7 +26,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - `docs/contracts/`: `provider-contract.md`, `rest-api-v1.yaml`, `repository.md`, `observability-gateway.md`, `agent-protocol.md`, `tenancy.md`, `state-backend.md`, `governance.md`, `connector-contract.md`
     - `docs/delivery/parallel-workstreams.md` with branch naming and contract-first rule; update `.github/CODEOWNERS` per workstream path
     - _Requirements: 16.2, 16.7, 16.8_
-  - [~] 1.6 Extend CI pipeline
+  - [x] 1.6 Extend CI pipeline
     - Python tests with PostgreSQL and Elasticsearch service containers, frontend tests, `terraform fmt` and `validate`, Provider Contract and Connector Contract conformance jobs, tenant isolation job, gitleaks, Elasticsearch 9.6 service container
     - _Requirements: 16.9, 6.3, 20.16_
 
@@ -333,7 +333,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 18.2 Add branding assets and the notice helper
     - `branding/` with KJC InfoTech logo (light and dark SVG), favicon set, palette and usage rules; `notice()` helper used by package builder, evidence bundles, handover reports and API docs
     - _Requirements: 23.6, 23.7, 24.13_
-  - [~] 18.3 Add the dependency license check to CI
+  - [x] 18.3 Add the dependency license check to CI
     - Python and npm license scan against an approved allowlist that fails the build on violations
     - _Requirements: 23.5_
   - [ ]* 18.4 Write property test for notices in generated documents

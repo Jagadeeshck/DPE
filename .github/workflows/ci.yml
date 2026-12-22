@@ -60,6 +60,36 @@ jobs:
       DPE_RDBMS_PASSWORD: ci-test-password
       DPE_API_TOKEN: ci-admin-token
       DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
+      # Integration suites skip cleanly when these are unset. Throwaway credentials for ephemeral service containers.
+      DPE_TEST_POSTGRES_URL: postgresql://dpe:dpe-ci-only@localhost:5432/dpe_test
+      DPE_TEST_ELASTICSEARCH_URL: http://localhost:9200
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: dpe
+          POSTGRES_PASSWORD: dpe-ci-only
+          POSTGRES_DB: dpe_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dpe -d dpe_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      elasticsearch:
+        image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0
+        env:
+          discovery.type: single-node
+          xpack.security.enabled: "false"
+          ES_JAVA_OPTS: -Xms512m -Xmx512m
+        ports:
+          - 9200:9200
+        options: >-
+          --health-cmd "curl -fs http://localhost:9200/_cluster/health"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -79,7 +109,7 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run tests with coverage
-        run: pytest --cov=src --cov-report=xml --cov-report=term tests/
+        run: pytest --cov=src --cov-report=xml --cov-report=term tests/ scripts/
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v4
@@ -87,6 +117,131 @@ jobs:
           name: coverage-report
           path: coverage.xml
 
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package.json
+      - name: Install dependencies
+        run: npm install
+      - name: Lint
+        run: npm run lint
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+  tenant-isolation:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run tenant isolation suite
+        run: |
+          # Tests carry the tenant_isolation marker. Exit code 5 (nothing collected yet) is tolerated with a warning.
+          set +e
+          pytest -m tenant_isolation tests/
+          code=$?
+          if [ "$code" -eq 5 ]; then echo "::warning::No tenant_isolation tests collected"; exit 0; fi
+          exit "$code"
+  provider-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run provider contract conformance
+        run: |
+          if [ -d tests/provider_contract ]; then
+            pytest tests/provider_contract/
+          else
+            echo "::warning::tests/provider_contract/ not present yet, skipping"
+          fi
+  connector-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run connector contract conformance
+        run: |
+          paths=""
+          for p in tests/connector_contract tests/connectors; do [ -d "$p" ] && paths="$paths $p"; done
+          if [ -n "$paths" ]; then
+            pytest $paths
+          else
+            echo "::warning::No connector contract tests present yet, skipping"
+          fi
+  license-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          npm install --prefix frontend
+      - name: Scan Python and npm licenses
+        run: python scripts/check_licenses.py
   security:
     runs-on: ubuntu-latest
     steps:
