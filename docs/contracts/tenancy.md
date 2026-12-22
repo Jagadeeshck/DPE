@@ -1,6 +1,6 @@
 # Tenancy Contract
 
-- **Version:** 1.1.0
+- **Version:** 1.2.0
 - **Producer:** WS1 (`src/dpe_api/`)
 - **Consumers:** all workstreams
 - **Requirements:** 1, 2, 16.7
@@ -72,3 +72,4 @@ See `README.md` common rules. Additionally:
 
 - 1.0.0: initial version.
 - 1.1.0: module location `dpe.tenancy`; `ActorType` and `TenantContext.actor_type`.
+- 1.2.0: legacy `DPE_API_TOKEN`/`DPE_API_USERS` map to the default tenant; platform operator is role `admin` in the default tenant; `tenant_ctx` rejects a query `tenant_id` that differs from the context with 403; OIDC tenant lookup by `oidc_issuer` and `idp_group_roles` in tenant settings.

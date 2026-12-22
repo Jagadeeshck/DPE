@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from dpe.config import DPEConfigError, validate_config
@@ -25,7 +26,9 @@ from dpe_api.models import (
     sanitize_run,
 )
 from dpe_api.policy import PolicyEvaluationResult, PolicySeverity, evaluate_deployment_policy
+from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
+from dpe_store import ConflictError, StoreError, TenantSuspendedError
 
 
 class PolicyEvaluateRequest(BaseModel):
@@ -35,6 +38,23 @@ class PolicyEvaluateRequest(BaseModel):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="DPE API", version="0.1.0")
+    app.include_router(v1_router)
+
+    @app.exception_handler(TenantSuspendedError)
+    async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"detail": "tenant_suspended"})
+
+    @app.exception_handler(ConflictError)
+    async def _conflict(_: Request, exc: ConflictError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @app.exception_handler(StoreError)
+    async def _store_error(_: Request, exc: StoreError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.exception_handler(ValueError)
+    async def _value_error(_: Request, exc: ValueError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
 
     @app.get("/health")
     def health() -> dict[str, str]:

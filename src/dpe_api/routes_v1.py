@@ -1,0 +1,231 @@
+"""Tenant-scoped /v1 routes (docs/contracts/rest-api-v1.yaml). Tenant identity comes only from ``tenant_ctx``."""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
+
+from dpe.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantStatus
+from dpe_api.dependencies import get_repository
+from dpe_api.guards import (
+    Permission,
+    check_body_tenant,
+    not_found,
+    permissions_for,
+    require,
+    tenant_ctx,
+)
+from dpe_store.models import EnvironmentType
+
+router = APIRouter(prefix="/v1")
+
+
+class TenantCreate(BaseModel):
+    name: str = Field(min_length=1)
+    settings: dict[str, Any] = Field(default_factory=dict)
+
+
+class NamedInput(BaseModel):
+    name: str = Field(min_length=1)
+    description: str = ""
+    parent_id: str | None = None
+    labels: dict[str, str] | None = None
+    tenant_id: str | None = None
+
+
+class EnvironmentCreate(BaseModel):
+    name: str = Field(min_length=1)
+    project_id: str
+    region: str | None = None
+    account_id: str | None = None
+    production: bool = False
+    tenant_id: str | None = None
+
+
+def _dump(record: Any, **extra: Any) -> dict[str, Any]:
+    return {**record.model_dump(mode="json"), **extra}
+
+
+def _tenant_body(tenant: Any) -> dict[str, Any]:
+    return _dump(tenant)
+
+
+def _require_platform_operator(ctx: TenantContext = Depends(require(Permission.admin))) -> TenantContext:
+    if ctx.tenant_id != DEFAULT_TENANT_ID:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+    return ctx
+
+
+@router.get("/me")
+def get_me(ctx: TenantContext = Depends(tenant_ctx)) -> dict[str, Any]:
+    return {
+        "tenant_id": ctx.tenant_id,
+        "user_id": ctx.user_id,
+        "role": ctx.role.value,
+        "tenant_status": ctx.tenant_status.value,
+        "permissions": permissions_for(ctx.role),
+    }
+
+
+@router.post("/tenants", status_code=status.HTTP_201_CREATED)
+def create_tenant(payload: TenantCreate, _: TenantContext = Depends(_require_platform_operator),
+                  repo=Depends(get_repository)) -> dict[str, Any]:
+    return _tenant_body(repo.platform.tenants.create(payload.name, payload.settings))
+
+
+@router.post("/tenants/{tenant_id}/suspend")
+def suspend_tenant(tenant_id: str, _: TenantContext = Depends(_require_platform_operator),
+                   repo=Depends(get_repository)) -> dict[str, Any]:
+    tenant = repo.platform.tenants.set_status(tenant_id, TenantStatus.suspended)
+    if tenant is None:
+        raise not_found()
+    return _tenant_body(tenant)
+
+
+# Workspaces ------------------------------------------------------------------------------------------------
+@router.get("/workspaces")
+def list_workspaces(ctx: TenantContext = Depends(require(Permission.read)), repo=Depends(get_repository)):
+    return [_dump(w) for w in repo.for_tenant(ctx).workspaces.list()]
+
+
+@router.post("/workspaces", status_code=status.HTTP_201_CREATED)
+def create_workspace(payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
+                     repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id)
+    return _dump(repo.for_tenant(ctx).workspaces.create(payload.name, payload.description, owner=ctx.user_id))
+
+
+@router.get("/workspaces/{workspace_id}")
+def get_workspace(workspace_id: str, ctx: TenantContext = Depends(require(Permission.read)),
+                  repo=Depends(get_repository)) -> dict[str, Any]:
+    workspace = repo.for_tenant(ctx).workspaces.get(workspace_id)
+    if workspace is None:
+        raise not_found()
+    return _dump(workspace)
+
+
+# The repository has no workspace update or delete yet (WS2). Missing and cross-tenant ids still return 404.
+@router.put("/workspaces/{workspace_id}")
+def update_workspace(workspace_id: str, payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
+                     repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id)
+    if repo.for_tenant(ctx).workspaces.get(workspace_id) is None:
+        raise not_found()
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+
+
+@router.delete("/workspaces/{workspace_id}")
+def delete_workspace(workspace_id: str, ctx: TenantContext = Depends(require(Permission.write)),
+                     repo=Depends(get_repository)) -> Response:
+    if repo.for_tenant(ctx).workspaces.get(workspace_id) is None:
+        raise not_found()
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+
+
+# Projects --------------------------------------------------------------------------------------------------
+@router.get("/projects")
+def list_projects(workspace_id: str | None = None, ctx: TenantContext = Depends(require(Permission.read)),
+                  repo=Depends(get_repository)):
+    return [_dump(p, parent_id=p.workspace_id) for p in repo.for_tenant(ctx).projects.list(workspace_id)]
+
+
+@router.post("/projects", status_code=status.HTTP_201_CREATED)
+def create_project(payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
+                   repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id)
+    project = repo.for_tenant(ctx).projects.create(payload.name, payload.description,
+                                                   workspace_id=payload.parent_id, labels=payload.labels)
+    return _dump(project, parent_id=project.workspace_id)
+
+
+@router.get("/projects/{project_id}")
+def get_project(project_id: str, ctx: TenantContext = Depends(require(Permission.read)),
+                repo=Depends(get_repository)) -> dict[str, Any]:
+    project = repo.for_tenant(ctx).projects.get(project_id)
+    if project is None:
+        raise not_found()
+    return _dump(project, parent_id=project.workspace_id)
+
+
+@router.put("/projects/{project_id}")
+def update_project(project_id: str, payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
+                   repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id)
+    changes: dict[str, Any] = {"name": payload.name}
+    if "description" in payload.model_fields_set:
+        changes["description"] = payload.description
+    if "parent_id" in payload.model_fields_set:
+        changes["workspace_id"] = payload.parent_id
+    if payload.labels is not None:
+        changes["labels"] = payload.labels
+    project = repo.for_tenant(ctx).projects.update(project_id, **changes)
+    if project is None:
+        raise not_found()
+    return _dump(project, parent_id=project.workspace_id)
+
+
+@router.delete("/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_project(project_id: str, ctx: TenantContext = Depends(require(Permission.write)),
+                   repo=Depends(get_repository)) -> Response:
+    if not repo.for_tenant(ctx).projects.delete(project_id):
+        raise not_found()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# Environments ----------------------------------------------------------------------------------------------
+@router.get("/environments")
+def list_environments(project_id: str | None = None, ctx: TenantContext = Depends(require(Permission.read)),
+                      repo=Depends(get_repository)):
+    return [_dump(e) for e in repo.for_tenant(ctx).environments.list(project_id)]
+
+
+@router.post("/environments", status_code=status.HTTP_201_CREATED)
+def create_environment(payload: EnvironmentCreate, ctx: TenantContext = Depends(require(Permission.write)),
+                       repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id)
+    env_type = EnvironmentType.production if payload.production else EnvironmentType.development
+    env = repo.for_tenant(ctx).environments.create(payload.project_id, payload.name, env_type,
+                                                   region=payload.region, account_id=payload.account_id)
+    if env is None:
+        raise not_found()
+    return _dump(env)
+
+
+@router.get("/environments/{environment_id}")
+def get_environment(environment_id: str, ctx: TenantContext = Depends(require(Permission.read)),
+                    repo=Depends(get_repository)) -> dict[str, Any]:
+    env = repo.for_tenant(ctx).environments.get(environment_id)
+    if env is None:
+        raise not_found()
+    return _dump(env)
+
+
+# The repository has no environment update or delete yet (WS2). Missing and cross-tenant ids still return 404.
+@router.put("/environments/{environment_id}")
+def update_environment(environment_id: str, payload: EnvironmentCreate,
+                       ctx: TenantContext = Depends(require(Permission.write)),
+                       repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id)
+    if repo.for_tenant(ctx).environments.get(environment_id) is None:
+        raise not_found()
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+
+
+@router.delete("/environments/{environment_id}")
+def delete_environment(environment_id: str, ctx: TenantContext = Depends(require(Permission.write)),
+                       repo=Depends(get_repository)) -> Response:
+    if repo.for_tenant(ctx).environments.get(environment_id) is None:
+        raise not_found()
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+
+
+# Audit -----------------------------------------------------------------------------------------------------
+@router.get("/audit/events")
+def list_audit_events(resource_type: str | None = None, resource_id: str | None = None, after_seq: int = 0,
+                      ctx: TenantContext = Depends(require(Permission.read)), repo=Depends(get_repository)):
+    events = repo.for_tenant(ctx).audit.list(resource_type, resource_id)
+    return [_dump(e, ts=e.created_at.isoformat()) for e in events if e.seq > after_seq]
+
+
+__all__ = ["router"]

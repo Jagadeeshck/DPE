@@ -1,9 +1,22 @@
 from __future__ import annotations
 
 from dpe import runner as dpe_runner
+from dpe.tenancy import DEFAULT_TENANT_ID
+from dpe_api.authn import (
+    Authenticator,
+    ChainAuthenticator,
+    JwksCache,
+    LegacyEnvAuthenticator,
+    OidcAuthenticator,
+    PyJwtVerifier,
+    TokenAuthenticator,
+)
 from dpe_api.store import FileStore
+from dpe_store import InMemoryRepository
 
 store = FileStore()
+_repository: InMemoryRepository | None = None
+_authenticator: Authenticator | None = None
 
 
 def get_store() -> FileStore:
@@ -12,3 +25,30 @@ def get_store() -> FileStore:
 
 def get_runner():
     return dpe_runner.deploy
+
+
+def get_repository() -> InMemoryRepository:
+    """Process-wide repository for /v1 routes. The default tenant exists from the start."""
+    global _repository
+    if _repository is None:
+        repo = InMemoryRepository()
+        repo.platform.tenants.create("default", tenant_id=DEFAULT_TENANT_ID)
+        _repository = repo
+    return _repository
+
+
+def _jwks_fetch(issuer: str):
+    raise RuntimeError("No JWKS fetcher is configured")
+
+
+def get_authenticator() -> Authenticator:
+    global _authenticator
+    if _authenticator is None:
+        repo = get_repository()
+        verifier = PyJwtVerifier(JwksCache(_jwks_fetch))
+        _authenticator = ChainAuthenticator([
+            TokenAuthenticator(repo),
+            LegacyEnvAuthenticator(repo),
+            OidcAuthenticator(repo, verifier),
+        ])
+    return _authenticator

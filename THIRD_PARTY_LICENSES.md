@@ -17,6 +17,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | SQLAlchemy | >=2.0,<3.0 | MIT (PostgreSQL access for `PostgresRepository`; also required by Alembic) |
 | alembic | >=1.13,<2.0 | MIT (forward-only schema migrations in `migrations/`) |
 | psycopg[binary] | >=3.1,<4.0 | LGPL-3.0-only with OpenSSL exception (PostgreSQL driver, used unmodified as a dynamically linked library) |
+| PyJWT[crypto] | >=2.8,<3 | MIT |
 
 ## Python development and test
 
