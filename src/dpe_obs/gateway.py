@@ -7,11 +7,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Protocol, TypeVar
 
+from pydantic import ValidationError
 from dpe.tenancy import TenantContext
+from dpe_obs.delivery.models import DeliveryEvent, SecurityFinding
 from dpe_obs.health import derive_health
 from dpe_obs.models import (
     GatewayResult, HealthStatus, Incident, LineageGraph, LogPage, MetricSeries, Observation, QualityReport,
-    Query, StreamReport, TENANT_FIELD, TimeRange, TracePage, FieldFilter,
+    Query, SloCounts, StreamReport, TENANT_FIELD, TimeRange, TracePage, FieldFilter,
 )
 from dpe_obs.query import build_search
 from dpe_obs.redact import redact_text
@@ -192,3 +194,40 @@ class ElasticsearchGateway:
             ) for d in docs]
 
         return self._run(ctx, "incidents", query, build)
+
+    # -- delivery, DevSecOps and SLO data ---------------------------------------------------------------------
+    def delivery_events(self, ctx: TenantContext, query: Query) -> GatewayResult[list[DeliveryEvent]]:
+        def build(docs: list[dict[str, Any]]) -> list[DeliveryEvent]:
+            return _parse_documents(docs, DeliveryEvent.from_document)
+        return self._run(ctx, "delivery", query, build)
+
+    def security_findings(self, ctx: TenantContext, query: Query) -> GatewayResult[list[SecurityFinding]]:
+        def build(docs: list[dict[str, Any]]) -> list[SecurityFinding]:
+            return _parse_documents(docs, SecurityFinding.from_document)
+        return self._run(ctx, "security", query, build)
+
+    def slo_counts(self, ctx: TenantContext, slo_id: str, range: TimeRange) -> GatewayResult[SloCounts]:
+        status = self._version_status()
+        if not status.feature_enabled("slo"):
+            return GatewayResult(data=None, observability_status=status.status if status.status != "ok" else "degraded")
+        query = Query(filters=[FieldFilter(field="slo.id", values=[slo_id])], time_range=range, size=1000)
+
+        def build(docs: list[dict[str, Any]]) -> SloCounts:
+            good = total = 0
+            for doc in docs:
+                g, t = _get(doc, "slo.good"), _get(doc, "slo.total")
+                if isinstance(g, int) and isinstance(t, int) and not isinstance(g, bool) and 0 <= g <= t:
+                    good, total = good + g, total + t
+            return SloCounts(slo_id=slo_id, good=good, total=total)
+        return self._run(ctx, "slo", query, build)
+
+
+def _parse_documents(docs: list[dict[str, Any]], parse: Callable[[dict[str, Any]], T]) -> list[T]:
+    """Skip malformed documents instead of failing the whole read."""
+    parsed: list[T] = []
+    for doc in docs:
+        try:
+            parsed.append(parse(doc))
+        except (ValueError, ValidationError, TypeError):
+            continue
+    return parsed

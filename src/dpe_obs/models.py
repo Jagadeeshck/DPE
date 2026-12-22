@@ -111,3 +111,10 @@ class Incident(BaseModel):
     status: str | None = None
     resource_id: str | None = None
     opened_at: datetime | None = None
+
+
+class SloCounts(BaseModel):
+    """Good and total event counts for one SLO over a range, summed from tenant-verified ``slo`` documents."""
+    slo_id: str
+    good: int = 0
+    total: int = 0

@@ -6,13 +6,16 @@ structured (``Query``) and is placed under ``must``. No raw query dictionary is 
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 
 from dpe.tenancy import TenantContext
 from dpe_obs.models import TENANT_FIELD, Query
 
 _TENANT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
-KINDS = ("metrics", "logs", "traces", "lineage", "quality", "streams", "incidents", "delivery", "security")
+KINDS = ("metrics", "logs", "traces", "lineage", "quality", "streams", "incidents", "delivery", "security",
+         "alerts", "anomalies", "slo")
+WRITE_KINDS = ("delivery", "security", "alerts", "anomalies", "slo")
 
 
 class InvalidTenantId(ValueError):
@@ -32,6 +35,14 @@ def index_pattern(ctx: TenantContext, kind: str | None = None) -> str:
     if kind not in KINDS:
         raise ValueError("unknown data kind")
     return f"dataobs-{tenant}-{kind}-*"
+
+
+def write_index(ctx: TenantContext, kind: str, when: datetime) -> str:
+    """Monthly index that ``dpe_obs`` writes to: ``dataobs-{tenant}-{kind}-{YYYY.MM}``. Read patterns match it."""
+    tenant = safe_tenant_id(ctx.tenant_id)
+    if kind not in WRITE_KINDS:
+        raise ValueError("unknown data kind")
+    return f"dataobs-{tenant}-{kind}-{when.year:04d}.{when.month:02d}"
 
 
 def kibana_space_id(ctx: TenantContext) -> str:
