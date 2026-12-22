@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from dpe.secrets import REDACTED, _SENSITIVE_KEY_MARKERS, Redactor
 from dpe.tenancy import ActorType, TenantContext
+from dpe_api.blueprints import error_payloads, get_provider_registry, resolve_provider_id, validate_blueprint
 from dpe_api.dependencies import get_redactor, get_repository, get_runner, get_tenant_state
 from dpe_api.governance.deps import get_governance
 from dpe_api.governance.service import GovernanceService
@@ -28,6 +29,7 @@ class BlueprintCreate(BaseModel):
     environment_id: str
     components: list[dict[str, Any]]
     constraints: dict[str, Any] = {}
+    provider_id: str | None = None
     tenant_id: str | None = None
 
 
@@ -161,12 +163,18 @@ def _active_account_check(tenant_repo: Any, environment: Any, requested_account_
 
 @router.post("/blueprints", status_code=status.HTTP_201_CREATED)
 def create_blueprint(payload: BlueprintCreate, ctx: TenantContext = Depends(require(Permission.write)),
-                     repo=Depends(get_repository), redactor: Redactor = Depends(get_redactor)) -> dict[str, Any]:
+                     repo=Depends(get_repository), redactor: Redactor = Depends(get_redactor),
+                     registry=Depends(get_provider_registry)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     if _plaintext_secret_paths({"components": payload.components, "constraints": payload.constraints}):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail={"rule_id": "PLAINTEXT_SECRET",
                                     "message": "Use a SecretRef mapping instead of a plaintext secret value"})
+    provider_id = resolve_provider_id(repo.for_tenant(ctx), payload.project_id, payload.provider_id)
+    errors = validate_blueprint(payload.components, payload.constraints, provider_id, registry)
+    if errors:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail={"code": "blueprint_invalid", "errors": error_payloads(errors, redactor)})
     blueprint = repo.for_tenant(ctx).blueprints.create_version(payload.project_id, payload.environment_id,
                                                                payload.components, payload.constraints)
     if blueprint is None:

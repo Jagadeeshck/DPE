@@ -10,6 +10,7 @@ from dpe.secrets import redact_sensitive_mapping
 from dpe_api.access import router as access_router
 from dpe_api.audit import create_audit_event
 from dpe_api.auth import AuthenticatedUser, Role, require_role
+from dpe_api.blueprints import router as blueprints_router
 from dpe_api.dependencies import get_runner, get_store, redactor
 from dpe_api.incidents import router as incidents_router
 from dpe_api.governance.routes import router as governance_router
@@ -51,9 +52,13 @@ def create_app() -> FastAPI:
     app.include_router(policies_router)
     app.include_router(quotas_router)
     app.include_router(deployments_router)
+<<<<<<< HEAD
     app.include_router(incidents_router)
     app.include_router(access_router)
     app.include_router(governance_router)
+=======
+    app.include_router(blueprints_router)
+>>>>>>> 416d816 (feat: blueprint validation (task 5.4) with properties 15 and 16)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:

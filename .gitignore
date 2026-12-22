@@ -58,3 +58,4 @@ config/*.yaml
 # Workflow task notes and git worktrees (local only)
 .agents/
 .worktrees/
+.hypothesis/

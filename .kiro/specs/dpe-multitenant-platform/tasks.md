@@ -105,13 +105,13 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [ ]* 5.3 Write property test for resource tagging
     - **Property 14: Resource tagging**
     - **Validates: Requirements 5.8**
-  - [~] 5.4 Implement blueprint model, validation and versioning
+  - [x] 5.4 Implement blueprint model, validation and versioning
     - Environment-scoped immutable versions; schema and contract validation returning all errors; unsupported component and provider error naming both
     - _Requirements: 5.6, 7.1, 7.2_
-  - [ ]* 5.5 Write property test for validation reporting all errors
+  - [x]* 5.5 Write property test for validation reporting all errors
     - **Property 15: Blueprint validation reports all errors**
     - **Validates: Requirements 7.1**
-  - [ ]* 5.6 Write property test for append-only blueprint versions
+  - [x]* 5.6 Write property test for append-only blueprint versions
     - **Property 16: Blueprint versions are append-only**
     - **Validates: Requirements 7.2**
 

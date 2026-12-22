@@ -381,19 +381,22 @@ class _BlueprintRepo:
             latest = self.latest(environment_id)
             blueprint = Blueprint(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), project_id=project_id,
                                   environment_id=environment_id, version=(latest.version + 1) if latest else 1,
-                                  components=components, constraints=constraints or {}, created_by=self.s.ctx.user_id)
+                                  components=copy.deepcopy(components),
+                                  constraints=copy.deepcopy(constraints) if constraints else {},
+                                  created_by=self.s.ctx.user_id)
             self.s.put(self.TABLE, blueprint)
             self.s.audit("blueprint.version_created", "blueprint", blueprint.id,
                          {"environment_id": environment_id, "version": blueprint.version})
-            return blueprint
+            return blueprint.model_copy(deep=True)
         return self.s.mutate(op)
 
     def get(self, blueprint_id: str) -> Blueprint | None:
-        return self.s.get(self.TABLE, blueprint_id, Blueprint)
+        blueprint = self.s.get(self.TABLE, blueprint_id, Blueprint)
+        return blueprint.model_copy(deep=True) if blueprint is not None else None
 
     def versions(self, environment_id: str) -> list[Blueprint]:
         rows = self.s.list(self.TABLE, Blueprint, lambda b: b.environment_id == environment_id)
-        return sorted(rows, key=lambda b: b.version)
+        return [b.model_copy(deep=True) for b in sorted(rows, key=lambda b: b.version)]
 
     def get_version(self, environment_id: str, version: int) -> Blueprint | None:
         return next((b for b in self.versions(environment_id) if b.version == version), None)
