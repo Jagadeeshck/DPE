@@ -55,6 +55,7 @@ from dpe_store.models import (
     PromotionPathRecord,
     Quota,
     RunAction,
+    ReviewTask,
     RunLogRecord,
     RunStatus,
     SecretRef,
@@ -92,8 +93,13 @@ _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
                            "input", "output", "scope", "policy_results", "plan_preview", "approvals", "granted_scope",
                            "statements", "manifest", "config", "events", "blueprint_diff", "admin_ref", "fields",
-                           "allowed_windows", "ordered_environment_ids", "environment_ids", "details", "content",
-                           "summary"})
+                           "allowed_windows", "ordered_environment_ids", "environment_ids", "details", "content"})
+# Column names that are jsonb only in some tables. ``summary`` is jsonb in drift_findings but text in remediations.
+_TABLE_JSON_COLUMNS: dict[str, frozenset[str]] = {"drift_findings": frozenset({"summary"})}
+
+
+def _is_json(table: str, key: str) -> bool:
+    return key in _JSON_COLUMNS or key in _TABLE_JSON_COLUMNS.get(table, frozenset())
 
 
 def normalize_url(url: str) -> str:
@@ -140,30 +146,30 @@ def _build(cls: type[T], row: Any) -> T:
     return cls(**{k: _convert(v) for k, v in row._mapping.items()})  # type: ignore[call-arg]
 
 
-def _values(values: dict[str, Any]) -> dict[str, Any]:
+def _values(table: str, values: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key, value in values.items():
         if isinstance(value, Enum):
             value = value.value
-        if key in _JSON_COLUMNS and value is not None:
+        if _is_json(table, key) and value is not None:
             value = json.dumps(value, default=str)
         out[key] = value
     return out
 
 
-def _placeholder(key: str) -> str:
-    return f"CAST(:{key} AS jsonb)" if key in _JSON_COLUMNS else f":{key}"
+def _placeholder(table: str, key: str) -> str:
+    return f"CAST(:{key} AS jsonb)" if _is_json(table, key) else f":{key}"
 
 
 def _insert(conn: SAConnection, table: str, values: dict[str, Any]) -> None:
     cols = ", ".join(f'"{k}"' for k in values)
-    marks = ", ".join(_placeholder(k) for k in values)
-    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({marks})"), _values(values))
+    marks = ", ".join(_placeholder(table, k) for k in values)
+    conn.execute(text(f"INSERT INTO {table} ({cols}) VALUES ({marks})"), _values(table, values))
 
 
 def _update(conn: SAConnection, table: str, record_id: str, tenant_id: str, changes: dict[str, Any], cls: type[T]) -> T:
-    sets = ", ".join(f'"{k}" = {_placeholder(k)}' for k in changes)
-    params = {**_values(changes), "_id": record_id, "_t": tenant_id}
+    sets = ", ".join(f'"{k}" = {_placeholder(table, k)}' for k in changes)
+    params = {**_values(table, changes), "_id": record_id, "_t": tenant_id}
     row = conn.execute(text(f"UPDATE {table} SET {sets} WHERE id = :_id AND tenant_id = :_t RETURNING *"), params)
     return _build(cls, row.one())
 
@@ -822,6 +828,56 @@ class _StateBackendRepo:
         if redact_sensitive_mapping(config) != config:
             raise ValueError("state backend config must not contain secrets")
         strategy = StateBackendStrategy(strategy)
+        with self.s.write() as conn:
+            env = self.s.get(conn, "environments", environment_id, Environment)
+            if env is None:
+                return None
+            if env.account_id is None:
+                raise ConflictError("environment has no bound account")
+            if self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": env.id}):
+                raise ConflictError("environment already has a state backend")
+            record = StateBackendRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                        environment_id=env.id, account_id=env.account_id, strategy=strategy,
+                                        config=config)
+            self.s.insert(conn, "state_backends", {**record.model_dump(), "strategy": strategy.value,
+                                                   "status": record.status.value})
+            self.s.audit(conn, "state_backend.created", "state_backend", record.id,
+                         {"environment_id": env.id, "strategy": strategy.value})
+            return record
+
+    def get(self, backend_id: str) -> StateBackendRecord | None:
+        with self.s.read() as conn:
+            return self.s.get(conn, "state_backends", backend_id, StateBackendRecord)
+
+    def get_for_environment(self, environment_id: str) -> StateBackendRecord | None:
+        eid = _uid(environment_id)
+        if eid is None:
+            return None
+        with self.s.read() as conn:
+            rows = self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": eid})
+            return rows[0] if rows else None
+
+    def list(self) -> list[StateBackendRecord]:
+        with self.s.read() as conn:
+            return self.s.list(conn, "state_backends", StateBackendRecord)
+
+    def set_status(self, backend_id: str, status: StateBackendStatus,
+                   verified_at: datetime | None = None) -> StateBackendRecord | None:
+        status = StateBackendStatus(status)
+        with self.s.write() as conn:
+            current = self.s.get(conn, "state_backends", backend_id, StateBackendRecord)
+            if current is None:
+                return None
+            if verified_at is not None:
+                verified = verified_at
+            else:
+                verified = _now() if status == StateBackendStatus.active else current.verified_at
+            updated = self.s.update(conn, "state_backends", current.id,
+                                    {"status": status.value, "verified_at": verified}, StateBackendRecord)
+            self.s.audit(conn, "state_backend.status_changed", "state_backend", backend_id, {"status": status.value})
+            return updated
+
+
 def _ids_exist(s: _Scope, conn: SAConnection, table: str, cls: type[T], ids: list[str]) -> bool:
     return all(s.get(conn, table, i, cls) is not None for i in ids)
 
@@ -1189,49 +1245,26 @@ class _DriftFindingRepo:
             env = self.s.get(conn, "environments", environment_id, Environment)
             if env is None:
                 return None
-            if env.account_id is None:
-                raise ConflictError("environment has no bound account")
-            if self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": env.id}):
-                raise ConflictError("environment already has a state backend")
-            record = StateBackendRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
-                                        environment_id=env.id, account_id=env.account_id, strategy=strategy,
-                                        config=config)
-            self.s.insert(conn, "state_backends", {**record.model_dump(), "strategy": strategy.value,
-                                                   "status": record.status.value})
-            self.s.audit(conn, "state_backend.created", "state_backend", record.id,
-                         {"environment_id": env.id, "strategy": strategy.value})
+            if run_id is not None and self.s.get(conn, "deployment_runs", run_id, DeploymentRun) is None:
+                return None
+            if incident_id is not None and self.s.get(conn, "incidents", incident_id, Incident) is None:
+                return None
+            now = _now()
+            record = DriftFindingRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=now,
+                                        environment_id=env.id, run_id=run_id, summary=summary, detected_at=now,
+                                        incident_id=incident_id)
+            self.s.insert(conn, "drift_findings", record.model_dump())
+            self.s.audit(conn, "drift_finding.created", "drift_finding", record.id, {"environment_id": env.id})
             return record
 
-    def get(self, backend_id: str) -> StateBackendRecord | None:
+    def list(self, environment_id: str | None = None) -> list[DriftFindingRecord]:
         with self.s.read() as conn:
-            return self.s.get(conn, "state_backends", backend_id, StateBackendRecord)
-
-    def get_for_environment(self, environment_id: str) -> StateBackendRecord | None:
-        eid = _uid(environment_id)
-        if eid is None:
-            return None
-        with self.s.read() as conn:
-            rows = self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": eid})
-            return rows[0] if rows else None
-
-    def list(self) -> list[StateBackendRecord]:
-        with self.s.read() as conn:
-            return self.s.list(conn, "state_backends", StateBackendRecord)
-    def set_status(self, backend_id: str, status: StateBackendStatus,
-                   verified_at: datetime | None = None) -> StateBackendRecord | None:
-        status = StateBackendStatus(status)
-        with self.s.write() as conn:
-            current = self.s.get(conn, "state_backends", backend_id, StateBackendRecord)
-            if current is None:
-                return None
-            if verified_at is not None:
-                verified = verified_at
-            else:
-                verified = _now() if status == StateBackendStatus.active else current.verified_at
-            updated = self.s.update(conn, "state_backends", current.id,
-                                    {"status": status.value, "verified_at": verified}, StateBackendRecord)
-            self.s.audit(conn, "state_backend.status_changed", "state_backend", backend_id, {"status": status.value})
-            return updated
+            if environment_id is None:
+                return self.s.list(conn, "drift_findings", DriftFindingRecord)
+            eid = _uid(environment_id)
+            if eid is None:
+                return []
+            return self.s.list(conn, "drift_findings", DriftFindingRecord, "environment_id = :e", {"e": eid})
 
 
 class _RunLogRepo:
@@ -1266,28 +1299,6 @@ class _RunLogRepo:
                                      f"ORDER BY seq{suffix}"),
                                 {"t": self.s.tenant_id, "r": rid, "a": after_seq}).all()
             return [_build(RunLogRecord, r) for r in rows]
-
-
-            if run_id is not None and self.s.get(conn, "deployment_runs", run_id, DeploymentRun) is None:
-                return None
-            if incident_id is not None and self.s.get(conn, "incidents", incident_id, Incident) is None:
-                return None
-            now = _now()
-            record = DriftFindingRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=now,
-                                        environment_id=env.id, run_id=run_id, summary=summary, detected_at=now,
-                                        incident_id=incident_id)
-            self.s.insert(conn, "drift_findings", record.model_dump())
-            self.s.audit(conn, "drift_finding.created", "drift_finding", record.id, {"environment_id": env.id})
-            return record
-
-    def list(self, environment_id: str | None = None) -> list[DriftFindingRecord]:
-        with self.s.read() as conn:
-            if environment_id is None:
-                return self.s.list(conn, "drift_findings", DriftFindingRecord)
-            eid = _uid(environment_id)
-            if eid is None:
-                return []
-            return self.s.list(conn, "drift_findings", DriftFindingRecord, "environment_id = :e", {"e": eid})
 
 
 class _AuditRepo:
