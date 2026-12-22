@@ -150,3 +150,19 @@ def test_migrations_apply_to_an_empty_database_and_reverse(postgres_url):
         with admin.connect() as conn:
             conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
         admin.dispose()
+
+
+@pytest.mark.parametrize("table, privilege, allowed", [
+    ("workspaces", "UPDATE", True),
+    ("workspaces", "DELETE", True),
+    ("environments", "UPDATE", True),
+    ("environments", "DELETE", True),
+    ("blueprints", "UPDATE", False),
+    ("blueprints", "DELETE", False),
+    ("audit_events", "DELETE", False),
+    ("deployment_runs", "DELETE", False),
+])
+def test_workspace_and_environment_grants_are_exactly_those_of_migration_0004(pg, table, privilege, allowed):
+    with pg.engine.connect() as conn:
+        got = conn.execute(text("SELECT has_table_privilege('dpe_app', :t, :p)"), {"t": table, "p": privilege}).scalar()
+    assert got is allowed

@@ -1,6 +1,6 @@
 # Governance Contract
 
-- **Version:** 1.0.1
+- **Version:** 1.0.2
 - **Producer:** WS1 (`src/dpe_api/governance/`)
 - **Consumers:** WS3 (enforces gate result before apply), WS7 (change windows suppress alerts, drift incidents, Night_Shift standing approvals), WS9
 - **Requirements:** 10, 18, 19, 20, 16.7
@@ -75,4 +75,5 @@ See `README.md` common rules. Additionally:
 
 - `can_apply` compares the supplied `blueprint_version` with the plan run's recorded version. It does not detect a newer blueprint version created after the plan; the run executes the planned blueprint record.
 - Approval requires a stored policy evaluation for the plan run; a missing evaluation blocks approval (`policy_evaluation_missing`).
-- `apply` and `destroy` check the `concurrent_runs` quota. The check is not atomic until the PostgreSQL repository.
+- `plan`, `apply` and `destroy` enforce the `concurrent_runs` quota atomically with the run insert (`runs.create(..., enforce_quota=True)`) in both repositories. The route also runs an early `check_quota` so a 429 comes before the account 409.
+- 1.0.2: clarification only. Quota enforcement for runs is atomic in both repositories.

@@ -60,7 +60,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - `require(permission)`, separation of duties, suspended-tenant write block, tenant id mismatch rejection
     - _Requirements: 1.7, 1.8, 2.2, 2.3, 2.4_
   - [x] 3.3 Implement tenant, workspace, project and environment routes under `/v1` with legacy aliases
-    - _Partial: Follow-up: workspace and environment PUT/DELETE return 501 until the WS2 repository supports them. The default tenant cannot be suspended; a separate platform-operator role is a follow-up._
+    - _Partial: workspace and environment PUT/DELETE are implemented (cleanup wave 1). Remaining: tenant token provisioning, a JWKS fetcher for OIDC and a separate platform-operator role. The default tenant cannot be suspended._
     - Default tenant when none configured; legacy `/projects`, `/deployments` routes keep working; append audit event on each mutation
     - _Requirements: 1.1, 1.5, 3.3, 21.1, 21.2_
   - [ ]* 3.4 Write property test for tenant context derivation
@@ -372,6 +372,22 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
 
 - [~] 21. Final checkpoint
   - Ensure all tests pass, ask the user if questions arise.
+
+## Follow-ups (cleanup wave 1)
+Done on branch `cleanup/wave1-followups`:
+- Postgres driver switched from psycopg to pg8000; migrations 0002 (tenants RLS, audit append-only triggers), 0003 (`agent_tasks`) and 0004 (workspace and environment grants).
+- Agent tasks persist through the repository; one shared `Redactor`; per-run secrets bound with a `ContextVar`.
+- PyJWT installed, so the three `PyJwtVerifier` tests run.
+- Quota enforcement is atomic with the create in both repositories (`enforce_quota=True`).
+- Workspace and environment `PUT` and `DELETE` work and no longer return 501.
+
+Open on purpose:
+- Tenant token provisioning.
+- JWKS fetching for OIDC.
+- A separate platform-operator role.
+- The connection verifier read call.
+
+Observation, not fixed here: `quota_used("agent_calls")` sums usage kind `agent.call`, but `AgentService` records `agent_call`, so the `agent_calls` quota never counts agent runs.
 
 ## Notes
 

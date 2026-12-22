@@ -16,7 +16,6 @@ from dpe_api.guards import (
     require,
     tenant_ctx,
 )
-from dpe_api.quotas import check_quota
 from dpe_store.models import EnvironmentType
 
 router = APIRouter(prefix="/v1")
@@ -108,22 +107,25 @@ def get_workspace(workspace_id: str, ctx: TenantContext = Depends(require(Permis
     return _dump(workspace)
 
 
-# The repository has no workspace update or delete yet (WS2). Missing and cross-tenant ids still return 404.
 @router.put("/workspaces/{workspace_id}")
 def update_workspace(workspace_id: str, payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
                      repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
-    if repo.for_tenant(ctx).workspaces.get(workspace_id) is None:
+    changes: dict[str, Any] = {"name": payload.name}
+    if "description" in payload.model_fields_set:
+        changes["description"] = payload.description
+    workspace = repo.for_tenant(ctx).workspaces.update(workspace_id, **changes)
+    if workspace is None:
         raise not_found()
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+    return _dump(workspace)
 
 
-@router.delete("/workspaces/{workspace_id}")
+@router.delete("/workspaces/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_workspace(workspace_id: str, ctx: TenantContext = Depends(require(Permission.write)),
                      repo=Depends(get_repository)) -> Response:
-    if repo.for_tenant(ctx).workspaces.get(workspace_id) is None:
+    if not repo.for_tenant(ctx).workspaces.delete(workspace_id):
         raise not_found()
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # Projects --------------------------------------------------------------------------------------------------
@@ -137,10 +139,8 @@ def list_projects(workspace_id: str | None = None, ctx: TenantContext = Depends(
 def create_project(payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
                    repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
-    tenant_repo = repo.for_tenant(ctx)
-    check_quota(tenant_repo, "projects")
-    project = tenant_repo.projects.create(payload.name, payload.description,
-                                          workspace_id=payload.parent_id, labels=payload.labels)
+    project = repo.for_tenant(ctx).projects.create(payload.name, payload.description, workspace_id=payload.parent_id,
+                                                   labels=payload.labels, enforce_quota=True)
     return _dump(project, parent_id=project.workspace_id)
 
 
@@ -190,10 +190,8 @@ def create_environment(payload: EnvironmentCreate, ctx: TenantContext = Depends(
                        repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     env_type = EnvironmentType.production if payload.production else EnvironmentType.development
-    tenant_repo = repo.for_tenant(ctx)
-    check_quota(tenant_repo, "environments")
-    env = tenant_repo.environments.create(payload.project_id, payload.name, env_type,
-                                          region=payload.region, account_id=payload.account_id)
+    env = repo.for_tenant(ctx).environments.create(payload.project_id, payload.name, env_type, region=payload.region,
+                                                   account_id=payload.account_id, enforce_quota=True)
     if env is None:
         raise not_found()
     return _dump(env)
@@ -208,23 +206,30 @@ def get_environment(environment_id: str, ctx: TenantContext = Depends(require(Pe
     return _dump(env)
 
 
-# The repository has no environment update or delete yet (WS2). Missing and cross-tenant ids still return 404.
 @router.put("/environments/{environment_id}")
 def update_environment(environment_id: str, payload: EnvironmentCreate,
                        ctx: TenantContext = Depends(require(Permission.write)),
                        repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
-    if repo.for_tenant(ctx).environments.get(environment_id) is None:
+    # project_id and account_id in the body are ignored: an environment keeps its project, and accounts bind
+    # through the bind_account path.
+    changes: dict[str, Any] = {"name": payload.name}
+    if "region" in payload.model_fields_set:
+        changes["region"] = payload.region
+    if "production" in payload.model_fields_set:
+        changes["type"] = EnvironmentType.production if payload.production else EnvironmentType.development
+    env = repo.for_tenant(ctx).environments.update(environment_id, **changes)
+    if env is None:
         raise not_found()
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+    return _dump(env)
 
 
-@router.delete("/environments/{environment_id}")
+@router.delete("/environments/{environment_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_environment(environment_id: str, ctx: TenantContext = Depends(require(Permission.write)),
                        repo=Depends(get_repository)) -> Response:
-    if repo.for_tenant(ctx).environments.get(environment_id) is None:
+    if not repo.for_tenant(ctx).environments.delete(environment_id):
         raise not_found()
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="not_supported")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # Audit -----------------------------------------------------------------------------------------------------

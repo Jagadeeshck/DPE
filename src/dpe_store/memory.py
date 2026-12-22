@@ -41,7 +41,13 @@ from dpe_store.models import (
     User,
     Workspace,
 )
-from dpe_store.protocol import ConflictError, ImmutableRecordError, InvalidTransitionError, StoreError
+from dpe_store.protocol import (
+    ConflictError,
+    ImmutableRecordError,
+    InvalidTransitionError,
+    QuotaExceededError,
+    StoreError,
+)
 
 T = TypeVar("T", bound=TenantRecord)
 
@@ -126,6 +132,12 @@ class _Scope:
         chain.append(event)
         return event
 
+    def enforce_quota(self, name: str, used: Callable[[], int]) -> None:
+        """Raise QuotaExceededError when ``used()`` has reached the tenant's limit. Call inside ``mutate``."""
+        quota = next((q for q in self.list("quotas", Quota) if q.name == name), None)
+        if quota is not None and used() >= quota.limit:
+            raise QuotaExceededError(name, quota.limit)
+
     def mutate(self, fn: Callable[[], Any]) -> Any:
         with self.data.lock:
             self.check_writable()
@@ -134,6 +146,7 @@ class _Scope:
 
 class _WorkspaceRepo:
     TABLE = "workspaces"
+    UPDATABLE = frozenset({"name", "description"})
 
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
@@ -153,6 +166,32 @@ class _WorkspaceRepo:
     def list(self) -> list[Workspace]:
         return self.s.list(self.TABLE, Workspace)
 
+    def update(self, workspace_id: str, **changes: Any) -> Workspace | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+
+        def op() -> Workspace | None:
+            ws = self.get(workspace_id)
+            if ws is None:
+                return None
+            updated = ws.model_copy(update=changes)
+            self.s.put(self.TABLE, updated)
+            self.s.audit("workspace.updated", "workspace", workspace_id, {"fields": sorted(changes)})
+            return updated
+        return self.s.mutate(op)
+
+    def delete(self, workspace_id: str) -> bool:
+        def op() -> bool:
+            if self.get(workspace_id) is None:
+                return False
+            if self.s.list("projects", Project, lambda p: p.workspace_id == workspace_id):
+                raise ConflictError("workspace has projects")
+            del self.s.data.table(self.TABLE)[workspace_id]
+            self.s.audit("workspace.deleted", "workspace", workspace_id)
+            return True
+        return self.s.mutate(op)
+
 
 class _ProjectRepo:
     TABLE = "projects"
@@ -162,8 +201,11 @@ class _ProjectRepo:
         self.s = scope
 
     def create(self, name: str, description: str = "", workspace_id: str | None = None,
-               provider_id: str | None = None, labels: dict[str, str] | None = None) -> Project:
+               provider_id: str | None = None, labels: dict[str, str] | None = None,
+               *, enforce_quota: bool = False) -> Project:
         def op() -> Project:
+            if enforce_quota:
+                self.s.enforce_quota("projects", self.count)
             if workspace_id is not None and self.s.get("workspaces", workspace_id, Workspace) is None:
                 raise StoreError("workspace not found")
             now = _now()
@@ -215,13 +257,17 @@ class _ProjectRepo:
 
 class _EnvironmentRepo:
     TABLE = "environments"
+    UPDATABLE = frozenset({"name", "type", "region"})
 
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
     def create(self, project_id: str, name: str, type: EnvironmentType = EnvironmentType.development,
-               region: str | None = None, account_id: str | None = None) -> Environment | None:
+               region: str | None = None, account_id: str | None = None,
+               *, enforce_quota: bool = False) -> Environment | None:
         def op() -> Environment | None:
+            if enforce_quota:
+                self.s.enforce_quota("environments", lambda: len(self.list()))
             if self.s.get("projects", project_id, Project) is None:
                 return None
             if account_id is not None and self.s.get("accounts", account_id, TenantAccount) is None:
@@ -240,6 +286,37 @@ class _EnvironmentRepo:
 
     def list(self, project_id: str | None = None) -> list[Environment]:
         return self.s.list(self.TABLE, Environment, lambda e: project_id is None or e.project_id == project_id)
+
+    def update(self, environment_id: str, **changes: Any) -> Environment | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+
+        def op() -> Environment | None:
+            env = self.get(environment_id)
+            if env is None:
+                return None
+            new_name = changes.get("name", env.name)
+            if any(e.name == new_name and e.id != environment_id for e in self.list(env.project_id)):
+                raise ConflictError("environment name already used in project")
+            updated = env.model_copy(update=changes)
+            self.s.put(self.TABLE, updated)
+            self.s.audit("environment.updated", "environment", environment_id, {"fields": sorted(changes)})
+            return updated
+        return self.s.mutate(op)
+
+    def delete(self, environment_id: str) -> bool:
+        def op() -> bool:
+            if self.get(environment_id) is None:
+                return False
+            has_blueprints = self.s.list("blueprints", Blueprint, lambda b: b.environment_id == environment_id)
+            has_runs = self.s.list("runs", DeploymentRun, lambda r: r.environment_id == environment_id)
+            if has_blueprints or has_runs:
+                raise ConflictError("environment has blueprints or runs")
+            del self.s.data.table(self.TABLE)[environment_id]
+            self.s.audit("environment.deleted", "environment", environment_id)
+            return True
+        return self.s.mutate(op)
 
     def bind_account(self, environment_id: str, account_id: str) -> Environment | None:
         def op() -> Environment | None:
@@ -300,8 +377,11 @@ class _RunRepo:
         self.s = scope
 
     def create(self, blueprint_id: str, action: RunAction, plan_run_id: str | None = None,
-               incident_id: str | None = None) -> DeploymentRun | None:
+               incident_id: str | None = None, *, enforce_quota: bool = False) -> DeploymentRun | None:
         def op() -> DeploymentRun | None:
+            if enforce_quota:
+                active = (RunStatus.queued, RunStatus.running)
+                self.s.enforce_quota("concurrent_runs", lambda: len(self.list_active(active)))
             blueprint = self.s.get("blueprints", blueprint_id, Blueprint)
             if blueprint is None:
                 return None
@@ -322,6 +402,9 @@ class _RunRepo:
 
     def get(self, run_id: str) -> DeploymentRun | None:
         return self.s.get(self.TABLE, run_id, DeploymentRun)
+
+    def list_active(self, statuses: tuple[RunStatus, ...]) -> list[DeploymentRun]:
+        return self.s.list(self.TABLE, DeploymentRun, lambda r: r.status in statuses)
 
     def list(self, environment_id: str | None = None, status: RunStatus | None = None) -> list[DeploymentRun]:
         return self.s.list(self.TABLE, DeploymentRun, lambda r: (environment_id is None or r.environment_id ==

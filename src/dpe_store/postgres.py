@@ -56,6 +56,7 @@ from dpe_store.protocol import (
     ConflictError,
     ImmutableRecordError,
     InvalidTransitionError,
+    QuotaExceededError,
     StoreError,
     UnknownTenantError,
 )
@@ -198,6 +199,19 @@ class _Scope:
                 raise TenantSuspendedError("tenant_suspended")
             yield conn
 
+    def enforce_quota(self, conn: SAConnection, name: str, table: str, where: str = "",
+                      params: dict[str, Any] | None = None) -> None:
+        """Raise QuotaExceededError when the tenant's rows in ``table`` reached its quota. Caller holds the lock."""
+        limit = conn.execute(text('SELECT "limit" FROM quotas WHERE tenant_id = :t AND name = :n'),
+                             {"t": self.tenant_id, "n": name}).scalar()
+        if limit is None:
+            return
+        clause = f" AND {where}" if where else ""
+        used = conn.execute(text(f"SELECT count(*) FROM {table} WHERE tenant_id = :t{clause}"),
+                            {"t": self.tenant_id, **(params or {})}).scalar_one()
+        if used >= limit:
+            raise QuotaExceededError(name, limit)
+
     def lock(self, conn: SAConnection) -> None:
         conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:t, 0))"), {"t": self.tenant_id})
 
@@ -250,6 +264,8 @@ class _Scope:
 
 
 class _WorkspaceRepo:
+    UPDATABLE = frozenset({"name", "description"})
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
@@ -269,6 +285,28 @@ class _WorkspaceRepo:
         with self.s.read() as conn:
             return self.s.list(conn, "workspaces", Workspace)
 
+    def update(self, workspace_id: str, **changes: Any) -> Workspace | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+        with self.s.write() as conn:
+            if self.s.get(conn, "workspaces", workspace_id, Workspace) is None:
+                return None
+            updated = self.s.update(conn, "workspaces", _uid(workspace_id) or "", changes, Workspace)
+            self.s.audit(conn, "workspace.updated", "workspace", workspace_id, {"fields": sorted(changes)})
+            return updated
+
+    def delete(self, workspace_id: str) -> bool:
+        with self.s.write() as conn:
+            if self.s.get(conn, "workspaces", workspace_id, Workspace) is None:
+                return False
+            if self.s.list(conn, "projects", Project, "workspace_id = :w", {"w": _uid(workspace_id)}):
+                raise ConflictError("workspace has projects")
+            conn.execute(text("DELETE FROM workspaces WHERE id = :id AND tenant_id = :t"),
+                         {"id": _uid(workspace_id), "t": self.s.tenant_id})
+            self.s.audit(conn, "workspace.deleted", "workspace", workspace_id)
+            return True
+
 
 class _ProjectRepo:
     UPDATABLE = frozenset({"name", "description", "workspace_id", "provider_id", "labels"})
@@ -277,8 +315,11 @@ class _ProjectRepo:
         self.s = scope
 
     def create(self, name: str, description: str = "", workspace_id: str | None = None,
-               provider_id: str | None = None, labels: dict[str, str] | None = None) -> Project:
+               provider_id: str | None = None, labels: dict[str, str] | None = None,
+               *, enforce_quota: bool = False) -> Project:
         with self.s.write() as conn:
+            if enforce_quota:
+                self.s.enforce_quota(conn, "projects", "projects")
             if workspace_id is not None and self.s.get(conn, "workspaces", workspace_id, Workspace) is None:
                 raise StoreError("workspace not found")
             now = _now()
@@ -335,12 +376,17 @@ class _ProjectRepo:
 
 
 class _EnvironmentRepo:
+    UPDATABLE = frozenset({"name", "type", "region"})
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
     def create(self, project_id: str, name: str, type: EnvironmentType = EnvironmentType.development,
-               region: str | None = None, account_id: str | None = None) -> Environment | None:
+               region: str | None = None, account_id: str | None = None,
+               *, enforce_quota: bool = False) -> Environment | None:
         with self.s.write() as conn:
+            if enforce_quota:
+                self.s.enforce_quota(conn, "environments", "environments")
             if self.s.get(conn, "projects", project_id, Project) is None:
                 return None
             if account_id is not None and self.s.get(conn, "accounts", account_id, TenantAccount) is None:
@@ -366,6 +412,37 @@ class _EnvironmentRepo:
             if pid is None:
                 return self.s.list(conn, "environments", Environment)
             return self.s.list(conn, "environments", Environment, "project_id = :p", {"p": pid})
+
+    def update(self, environment_id: str, **changes: Any) -> Environment | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+        with self.s.write() as conn:
+            env = self.s.get(conn, "environments", environment_id, Environment)
+            if env is None:
+                return None
+            new_name = changes.get("name", env.name)
+            if any(e.id != env.id for e in self.s.list(conn, "environments", Environment,
+                                                       "project_id = :p AND name = :n",
+                                                       {"p": env.project_id, "n": new_name})):
+                raise ConflictError("environment name already used in project")
+            updated = self.s.update(conn, "environments", env.id, changes, Environment)
+            self.s.audit(conn, "environment.updated", "environment", environment_id, {"fields": sorted(changes)})
+            return updated
+
+    def delete(self, environment_id: str) -> bool:
+        with self.s.write() as conn:
+            env = self.s.get(conn, "environments", environment_id, Environment)
+            if env is None:
+                return False
+            params = {"e": env.id}
+            if (self.s.list(conn, "blueprints", Blueprint, "environment_id = :e", params)
+                    or self.s.list(conn, "deployment_runs", DeploymentRun, "environment_id = :e", params)):
+                raise ConflictError("environment has blueprints or runs")
+            conn.execute(text("DELETE FROM environments WHERE id = :id AND tenant_id = :t"),
+                         {"id": env.id, "t": self.s.tenant_id})
+            self.s.audit(conn, "environment.deleted", "environment", environment_id)
+            return True
 
     def bind_account(self, environment_id: str, account_id: str) -> Environment | None:
         with self.s.write() as conn:
@@ -432,8 +509,10 @@ class _RunRepo:
         self.s = scope
 
     def create(self, blueprint_id: str, action: RunAction, plan_run_id: str | None = None,
-               incident_id: str | None = None) -> DeploymentRun | None:
+               incident_id: str | None = None, *, enforce_quota: bool = False) -> DeploymentRun | None:
         with self.s.write() as conn:
+            if enforce_quota:
+                self.s.enforce_quota(conn, "concurrent_runs", "deployment_runs", "status IN ('queued', 'running')")
             blueprint = self.s.get(conn, "blueprints", blueprint_id, Blueprint)
             if blueprint is None:
                 return None

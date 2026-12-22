@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.1.0
+  version: 1.1.1
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.1.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.1.1. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -16,6 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
+    - 1.1.1: workspace and environment `PUT` and `DELETE` are implemented (no longer 501) and document `409` for rule conflicts. Environment `PUT` ignores `project_id` and `account_id` in the body and changes `type` only when `production` is sent.
     - 1.1.0: optional `type` on `Decision`, optional `account_id` on `PlanRequest`, `PUT /v1/quotas`, `totals` on `Usage`.
     - 1.0.0: initial version.
     Copyright (c) KJC InfoTech Limited. Proprietary.
@@ -131,6 +132,7 @@ paths:
         "200": {$ref: "#/components/responses/Named"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
     delete:
       tags: [projects]
       operationId: deleteWorkspace
@@ -138,6 +140,7 @@ paths:
         "204": {description: Deleted}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
   /v1/projects:
     get:
       tags: [projects]
@@ -243,6 +246,9 @@ paths:
     put:
       tags: [environments]
       operationId: updateEnvironment
+      description: >
+        Changes `name`, `region` (when present) and `type` (only when `production` is present).
+        `project_id` and `account_id` in the body are ignored.
       requestBody:
         required: true
         content:
@@ -256,6 +262,7 @@ paths:
               schema: {$ref: "#/components/schemas/Environment"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
     delete:
       tags: [environments]
       operationId: deleteEnvironment
@@ -263,6 +270,7 @@ paths:
         "204": {description: Deleted}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
   /v1/environments/{id}/state-backend:
     parameters: [{$ref: "#/components/parameters/Id"}]
     put:

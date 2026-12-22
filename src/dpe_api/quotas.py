@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_repository
 from dpe_api.guards import Permission, check_body_tenant, require
+from dpe_store import QuotaExceededError as QuotaExceeded
 from dpe_store.models import RunStatus
 
 QUOTA_NAMES = ("projects", "environments", "concurrent_runs", "agent_calls")
@@ -20,13 +21,6 @@ COST_TABLE: dict[str, float] = {
     "object_storage": 50.0, "storage": 50.0, "compute": 250.0, "spark": 400.0, "observability": 150.0,
 }
 DEFAULT_COMPONENT_COST = 100.0
-
-
-class QuotaExceeded(Exception):
-    def __init__(self, name: str, limit: int) -> None:
-        super().__init__(f"quota {name} exceeded (limit {limit})")
-        self.name = name
-        self.limit = limit
 
 
 class QuotaInput(BaseModel):
@@ -49,7 +43,10 @@ def quota_used(tenant_repo: Any, name: str) -> int:
 
 
 def check_quota(tenant_repo: Any, name: str) -> None:
-    """Raise QuotaExceeded when one more unit of ``name`` would pass the tenant's limit. No quota set = unlimited."""
+    """Early, non-authoritative check: raise QuotaExceeded when ``name`` is at the tenant's limit. No quota = unlimited.
+
+    The authoritative check is ``create(..., enforce_quota=True)`` on the repository, atomic with the insert. Routes
+    call this only where a 429 must come before another error."""
     quota = tenant_repo.quotas.get(name)
     if quota is not None and quota_used(tenant_repo, name) >= quota.limit:
         raise QuotaExceeded(name, quota.limit)

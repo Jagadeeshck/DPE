@@ -2,8 +2,17 @@ from __future__ import annotations
 
 import pytest
 
-from dpe_store import ConflictError, ImmutableRecordError, InvalidTransitionError
-from dpe_store.models import ApprovalDecision, ApprovalType, ConnectionStatus, RunAction, RunStatus, SecretRef
+from dpe.tenancy import TenantStatus
+from dpe_store import ConflictError, ImmutableRecordError, InvalidTransitionError, TenantSuspendedError
+from dpe_store.models import (
+    ApprovalDecision,
+    ApprovalType,
+    ConnectionStatus,
+    EnvironmentType,
+    RunAction,
+    RunStatus,
+    SecretRef,
+)
 
 
 def _run(repo, ctx, env):
@@ -97,3 +106,82 @@ def test_quota_set_is_an_upsert(repo, ctx_a):
     first = t.quotas.set("projects", 5)
     second = t.quotas.set("projects", 10)
     assert first.id == second.id and t.quotas.get("projects").limit == 10 and len(t.quotas.list()) == 1
+
+
+def _actions(t, resource_id):
+    return [e.action for e in t.audit.list(resource_id=resource_id)]
+
+
+def test_workspace_update_and_delete_append_audit(repo, ctx_a):
+    t = repo.for_tenant(ctx_a)
+    ws = t.workspaces.create("old", "d")
+    updated = t.workspaces.update(ws.id, name="new", description="changed")
+    assert (updated.name, updated.description) == ("new", "changed") and t.workspaces.get(ws.id) == updated
+    assert t.workspaces.delete(ws.id) is True
+    assert t.workspaces.get(ws.id) is None and t.workspaces.delete(ws.id) is False
+    assert _actions(t, ws.id) == ["workspace.created", "workspace.updated", "workspace.deleted"]
+    assert t.audit.first_broken_link() is None
+
+
+def test_workspace_with_projects_cannot_be_deleted_and_rejects_unknown_fields(repo, ctx_a):
+    t = repo.for_tenant(ctx_a)
+    ws = t.workspaces.create("ws")
+    t.projects.create("p", workspace_id=ws.id)
+    with pytest.raises(ConflictError, match="workspace has projects"):
+        t.workspaces.delete(ws.id)
+    with pytest.raises(ValueError):
+        t.workspaces.update(ws.id, owner="someone")
+    assert t.workspaces.get(ws.id) == ws
+
+
+def test_environment_update_and_delete_append_audit(repo, ctx_a, env_a):
+    t = repo.for_tenant(ctx_a)
+    updated = t.environments.update(env_a.id, name="prod", type=EnvironmentType.production, region="eu-west-1")
+    assert (updated.name, updated.type, updated.region) == ("prod", EnvironmentType.production, "eu-west-1")
+    assert t.environments.get(env_a.id) == updated
+    assert t.environments.delete(env_a.id) is True
+    assert t.environments.get(env_a.id) is None and t.environments.delete(env_a.id) is False
+    assert _actions(t, env_a.id) == ["environment.created", "environment.updated", "environment.deleted"]
+
+
+def test_environment_rename_to_a_taken_name_conflicts_but_keeping_the_name_is_fine(repo, ctx_a, env_a):
+    t = repo.for_tenant(ctx_a)
+    other = t.environments.create(env_a.project_id, "stage")
+    with pytest.raises(ConflictError, match="environment name already used in project"):
+        t.environments.update(other.id, name=env_a.name)
+    assert t.environments.update(other.id, name="stage", region="us-east-1").region == "us-east-1"
+    assert t.environments.get(other.id).name == "stage"
+    with pytest.raises(ValueError):
+        t.environments.update(other.id, project_id="x")
+
+
+def test_environment_with_blueprints_or_runs_cannot_be_deleted(repo, ctx_a, env_a):
+    t = repo.for_tenant(ctx_a)
+    t.blueprints.create_version(env_a.project_id, env_a.id, [])
+    with pytest.raises(ConflictError, match="environment has blueprints or runs"):
+        t.environments.delete(env_a.id)
+    assert t.environments.get(env_a.id) == env_a
+
+
+def test_cross_tenant_workspace_and_environment_changes_look_like_missing(repo, ctx_a, ctx_b, env_a):
+    t = repo.for_tenant(ctx_a)
+    ws = t.workspaces.create("ws")
+    other = repo.for_tenant(ctx_b)
+    assert other.workspaces.update(ws.id, name="stolen") is None and other.workspaces.delete(ws.id) is False
+    assert other.environments.update(env_a.id, name="stolen") is None and other.environments.delete(env_a.id) is False
+    assert t.workspaces.get(ws.id) == ws and t.environments.get(env_a.id) == env_a
+    assert other.audit.list() == []
+
+
+def test_suspended_tenant_cannot_update_or_delete_workspaces_and_environments(repo, ctx_a, env_a):
+    t = repo.for_tenant(ctx_a)
+    ws = t.workspaces.create("ws")
+    repo.platform.tenants.set_status(ctx_a.tenant_id, TenantStatus.suspended)
+    with pytest.raises(TenantSuspendedError):
+        t.workspaces.update(ws.id, name="x")
+    with pytest.raises(TenantSuspendedError):
+        t.workspaces.delete(ws.id)
+    with pytest.raises(TenantSuspendedError):
+        t.environments.update(env_a.id, name="x")
+    with pytest.raises(TenantSuspendedError):
+        t.environments.delete(env_a.id)
