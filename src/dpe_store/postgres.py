@@ -90,7 +90,6 @@ from dpe_store.protocol import (
 T = TypeVar("T")
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
-_JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
                            "input", "output", "scope", "policy_results", "plan_preview", "approvals", "granted_scope",
                            "statements", "manifest", "config", "events", "blueprint_diff", "admin_ref", "fields",
                            "allowed_windows", "ordered_environment_ids", "environment_ids", "details", "content",
