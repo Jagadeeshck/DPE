@@ -1,0 +1,675 @@
+"""In-memory implementation of the repository contract. Used by tests and local development mode."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import Any, TypeVar
+from uuid import uuid4
+
+from dpe.secrets import redact_sensitive_mapping
+from dpe.tenancy import Role, TenantContext, TenantStatus
+from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
+from dpe_store.models import (
+    RUN_TRANSITIONS,
+    TERMINAL_RUN_STATUSES,
+    Approval,
+    ApprovalDecision,
+    ApprovalType,
+    AuditEvent,
+    Blueprint,
+    Connection,
+    ConnectionStatus,
+    DeploymentRun,
+    Environment,
+    EnvironmentType,
+    Incident,
+    IncidentState,
+    Membership,
+    Project,
+    Quota,
+    RunAction,
+    RunStatus,
+    SecretRef,
+    Tenant,
+    TenantAccount,
+    TenantRecord,
+    UsageRecord,
+    User,
+    Workspace,
+)
+from dpe_store.protocol import ConflictError, ImmutableRecordError, InvalidTransitionError, StoreError
+
+T = TypeVar("T", bound=TenantRecord)
+
+
+class TenantSuspendedError(StoreError):
+    """Raised when a suspended tenant attempts a write."""
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _new_id() -> str:
+    return str(uuid4())
+
+
+class _Data:
+    """Shared storage for all tenants. Only reachable through tenant-bound views."""
+
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.tenants: dict[str, Tenant] = {}
+        self.users: dict[str, User] = {}
+        self.memberships: dict[str, Membership] = {}
+        self.tables: dict[str, dict[str, TenantRecord]] = {}
+        self.audit: dict[str, list[AuditEvent]] = {}
+
+    def table(self, name: str) -> dict[str, TenantRecord]:
+        return self.tables.setdefault(name, {})
+
+
+class _Scope:
+    """Tenant-bound helper: every lookup and write goes through the tenant filter here."""
+
+    def __init__(self, data: _Data, ctx: TenantContext) -> None:
+        self.data = data
+        self.ctx = ctx
+
+    @property
+    def tenant_id(self) -> str:
+        return self.ctx.tenant_id
+
+    def get(self, table: str, record_id: str, cls: type[T]) -> T | None:
+        record = self.data.table(table).get(record_id)
+        if record is None or record.tenant_id != self.tenant_id or not isinstance(record, cls):
+            return None
+        return record
+
+    def list(self, table: str, cls: type[T], predicate: Callable[[T], bool] | None = None) -> list[T]:
+        rows = [r for r in self.data.table(table).values() if r.tenant_id == self.tenant_id and isinstance(r, cls)]
+        rows = [r for r in rows if predicate is None or predicate(r)]
+        return sorted(rows, key=lambda r: (r.created_at, r.id))
+
+    def put(self, table: str, record: TenantRecord) -> None:
+        if record.tenant_id != self.tenant_id:
+            raise StoreError("record tenant does not match context")
+        self.data.table(table)[record.id] = record
+
+    def check_writable(self) -> None:
+        tenant = self.data.tenants.get(self.tenant_id)
+        if self.ctx.is_suspended or (tenant is not None and tenant.status == TenantStatus.suspended):
+            raise TenantSuspendedError("tenant_suspended")
+
+    def audit(self, action: str, resource_type: str, resource_id: str, metadata: dict[str, Any] | None = None
+              ) -> AuditEvent:
+        chain = self.data.audit.setdefault(self.tenant_id, [])
+        prev_hash = chain[-1].hash if chain else GENESIS_HASH
+        fields: dict[str, Any] = {
+            "id": _new_id(),
+            "tenant_id": self.tenant_id,
+            "seq": len(chain) + 1,
+            "created_at": _now(),
+            "actor_type": self.ctx.actor_type,
+            "actor_id": self.ctx.user_id,
+            "action": action,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "metadata": redact_sensitive_mapping(metadata or {}),
+        }
+        draft = AuditEvent(**fields, prev_hash=prev_hash, hash=GENESIS_HASH)
+        event = draft.model_copy(update={"hash": compute_hash(prev_hash, draft.model_dump(mode="json"))})
+        chain.append(event)
+        return event
+
+    def mutate(self, fn: Callable[[], Any]) -> Any:
+        with self.data.lock:
+            self.check_writable()
+            return fn()
+
+
+class _WorkspaceRepo:
+    TABLE = "workspaces"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, name: str, description: str = "", owner: str | None = None) -> Workspace:
+        def op() -> Workspace:
+            ws = Workspace(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), name=name,
+                           description=description, owner=owner)
+            self.s.put(self.TABLE, ws)
+            self.s.audit("workspace.created", "workspace", ws.id, {"name": name})
+            return ws
+        return self.s.mutate(op)
+
+    def get(self, workspace_id: str) -> Workspace | None:
+        return self.s.get(self.TABLE, workspace_id, Workspace)
+
+    def list(self) -> list[Workspace]:
+        return self.s.list(self.TABLE, Workspace)
+
+
+class _ProjectRepo:
+    TABLE = "projects"
+    UPDATABLE = frozenset({"name", "description", "workspace_id", "provider_id", "labels"})
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, name: str, description: str = "", workspace_id: str | None = None,
+               provider_id: str | None = None, labels: dict[str, str] | None = None) -> Project:
+        def op() -> Project:
+            if workspace_id is not None and self.s.get("workspaces", workspace_id, Workspace) is None:
+                raise StoreError("workspace not found")
+            now = _now()
+            project = Project(id=_new_id(), tenant_id=self.s.tenant_id, created_at=now, updated_at=now, name=name,
+                              description=description, workspace_id=workspace_id, provider_id=provider_id,
+                              labels=labels or {})
+            self.s.put(self.TABLE, project)
+            self.s.audit("project.created", "project", project.id, {"name": name})
+            return project
+        return self.s.mutate(op)
+
+    def get(self, project_id: str) -> Project | None:
+        return self.s.get(self.TABLE, project_id, Project)
+
+    def list(self, workspace_id: str | None = None) -> list[Project]:
+        return self.s.list(self.TABLE, Project, lambda p: workspace_id is None or p.workspace_id == workspace_id)
+
+    def update(self, project_id: str, **changes: Any) -> Project | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+
+        def op() -> Project | None:
+            project = self.get(project_id)
+            if project is None:
+                return None
+            if changes.get("workspace_id") and self.s.get("workspaces", changes["workspace_id"], Workspace) is None:
+                raise StoreError("workspace not found")
+            updated = project.model_copy(update={**changes, "updated_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("project.updated", "project", project_id, {"fields": sorted(changes)})
+            return updated
+        return self.s.mutate(op)
+
+    def delete(self, project_id: str) -> bool:
+        def op() -> bool:
+            if self.get(project_id) is None:
+                return False
+            if self.s.list("environments", Environment, lambda e: e.project_id == project_id):
+                raise ConflictError("project has environments")
+            del self.s.data.table(self.TABLE)[project_id]
+            self.s.audit("project.deleted", "project", project_id)
+            return True
+        return self.s.mutate(op)
+
+    def count(self) -> int:
+        return len(self.list())
+
+
+class _EnvironmentRepo:
+    TABLE = "environments"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, project_id: str, name: str, type: EnvironmentType = EnvironmentType.development,
+               region: str | None = None, account_id: str | None = None) -> Environment | None:
+        def op() -> Environment | None:
+            if self.s.get("projects", project_id, Project) is None:
+                return None
+            if account_id is not None and self.s.get("accounts", account_id, TenantAccount) is None:
+                return None
+            if any(e.name == name for e in self.list(project_id)):
+                raise ConflictError("environment name already used in project")
+            env = Environment(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), project_id=project_id,
+                              name=name, type=type, region=region, account_id=account_id)
+            self.s.put(self.TABLE, env)
+            self.s.audit("environment.created", "environment", env.id, {"project_id": project_id, "name": name})
+            return env
+        return self.s.mutate(op)
+
+    def get(self, environment_id: str) -> Environment | None:
+        return self.s.get(self.TABLE, environment_id, Environment)
+
+    def list(self, project_id: str | None = None) -> list[Environment]:
+        return self.s.list(self.TABLE, Environment, lambda e: project_id is None or e.project_id == project_id)
+
+    def bind_account(self, environment_id: str, account_id: str) -> Environment | None:
+        def op() -> Environment | None:
+            env = self.get(environment_id)
+            if env is None or self.s.get("accounts", account_id, TenantAccount) is None:
+                return None
+            if env.account_id is not None and env.account_id != account_id:
+                raise ConflictError("environment is already bound to another account")
+            updated = env.model_copy(update={"account_id": account_id})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("environment.account_bound", "environment", environment_id, {"account_id": account_id})
+            return updated
+        return self.s.mutate(op)
+
+
+class _BlueprintRepo:
+    TABLE = "blueprints"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create_version(self, project_id: str, environment_id: str, components: list[dict[str, Any]],
+                       constraints: dict[str, Any] | None = None) -> Blueprint | None:
+        def op() -> Blueprint | None:
+            env = self.s.get("environments", environment_id, Environment)
+            if env is None or env.project_id != project_id:
+                return None
+            latest = self.latest(environment_id)
+            blueprint = Blueprint(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), project_id=project_id,
+                                  environment_id=environment_id, version=(latest.version + 1) if latest else 1,
+                                  components=components, constraints=constraints or {}, created_by=self.s.ctx.user_id)
+            self.s.put(self.TABLE, blueprint)
+            self.s.audit("blueprint.version_created", "blueprint", blueprint.id,
+                         {"environment_id": environment_id, "version": blueprint.version})
+            return blueprint
+        return self.s.mutate(op)
+
+    def get(self, blueprint_id: str) -> Blueprint | None:
+        return self.s.get(self.TABLE, blueprint_id, Blueprint)
+
+    def versions(self, environment_id: str) -> list[Blueprint]:
+        rows = self.s.list(self.TABLE, Blueprint, lambda b: b.environment_id == environment_id)
+        return sorted(rows, key=lambda b: b.version)
+
+    def get_version(self, environment_id: str, version: int) -> Blueprint | None:
+        return next((b for b in self.versions(environment_id) if b.version == version), None)
+
+    def latest(self, environment_id: str) -> Blueprint | None:
+        versions = self.versions(environment_id)
+        return versions[-1] if versions else None
+
+
+class _RunRepo:
+    TABLE = "runs"
+    UPDATABLE = frozenset({"outputs", "error", "incident_id"})
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, blueprint_id: str, action: RunAction, plan_run_id: str | None = None,
+               incident_id: str | None = None) -> DeploymentRun | None:
+        def op() -> DeploymentRun | None:
+            blueprint = self.s.get("blueprints", blueprint_id, Blueprint)
+            if blueprint is None:
+                return None
+            if plan_run_id is not None and self.get(plan_run_id) is None:
+                return None
+            if incident_id is not None and self.s.get("incidents", incident_id, Incident) is None:
+                return None
+            now = _now()
+            run = DeploymentRun(id=_new_id(), tenant_id=self.s.tenant_id, created_at=now, updated_at=now,
+                                project_id=blueprint.project_id, environment_id=blueprint.environment_id,
+                                blueprint_id=blueprint.id, blueprint_version=blueprint.version, action=action,
+                                plan_run_id=plan_run_id, incident_id=incident_id, requested_by=self.s.ctx.user_id)
+            self.s.put(self.TABLE, run)
+            self.s.audit(f"run.{action.value}_requested", "deployment_run", run.id,
+                         {"blueprint_id": blueprint.id, "blueprint_version": blueprint.version})
+            return run
+        return self.s.mutate(op)
+
+    def get(self, run_id: str) -> DeploymentRun | None:
+        return self.s.get(self.TABLE, run_id, DeploymentRun)
+
+    def list(self, environment_id: str | None = None, status: RunStatus | None = None) -> list[DeploymentRun]:
+        return self.s.list(self.TABLE, DeploymentRun, lambda r: (environment_id is None or r.environment_id ==
+                                                                 environment_id) and (status is None or r.status ==
+                                                                                      status))
+
+    def transition(self, run_id: str, status: RunStatus, error: str | None = None,
+                   outputs: dict[str, Any] | None = None) -> DeploymentRun | None:
+        def op() -> DeploymentRun | None:
+            run = self.get(run_id)
+            if run is None:
+                return None
+            if run.status in TERMINAL_RUN_STATUSES:
+                raise ImmutableRecordError("terminal runs are immutable")
+            if status not in RUN_TRANSITIONS[run.status]:
+                raise InvalidTransitionError(f"{run.status.value} -> {status.value} is not allowed")
+            changes: dict[str, Any] = {"status": status, "updated_at": _now()}
+            if status == RunStatus.running:
+                changes["attempts"] = run.attempts + 1
+            if error is not None:
+                changes["error"] = error
+            if outputs is not None:
+                changes["outputs"] = outputs
+            updated = run.model_copy(update=changes)
+            self.s.put(self.TABLE, updated)
+            self.s.audit("run.status_changed", "deployment_run", run_id,
+                         {"from": run.status.value, "to": status.value})
+            return updated
+        return self.s.mutate(op)
+
+    def update(self, run_id: str, **changes: Any) -> DeploymentRun | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+
+        def op() -> DeploymentRun | None:
+            run = self.get(run_id)
+            if run is None:
+                return None
+            if run.status in TERMINAL_RUN_STATUSES:
+                raise ImmutableRecordError("terminal runs are immutable")
+            updated = run.model_copy(update={**changes, "updated_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("run.updated", "deployment_run", run_id, {"fields": sorted(changes)})
+            return updated
+        return self.s.mutate(op)
+
+
+class _ApprovalRepo:
+    TABLE = "approvals"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, run_id: str, type: ApprovalType) -> Approval | None:
+        def op() -> Approval | None:
+            if self.s.get("runs", run_id, DeploymentRun) is None:
+                return None
+            approval = Approval(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), run_id=run_id, type=type)
+            self.s.put(self.TABLE, approval)
+            self.s.audit("approval.requested", "approval", approval.id, {"run_id": run_id, "type": type.value})
+            return approval
+        return self.s.mutate(op)
+
+    def get(self, approval_id: str) -> Approval | None:
+        return self.s.get(self.TABLE, approval_id, Approval)
+
+    def list(self, run_id: str | None = None) -> list[Approval]:
+        return self.s.list(self.TABLE, Approval, lambda a: run_id is None or a.run_id == run_id)
+
+    def decide(self, approval_id: str, decision: ApprovalDecision, comment: str = "") -> Approval | None:
+        if decision == ApprovalDecision.pending:
+            raise ValueError("decision must be approved or rejected")
+
+        def op() -> Approval | None:
+            approval = self.get(approval_id)
+            if approval is None:
+                return None
+            if approval.decision != ApprovalDecision.pending:
+                raise ImmutableRecordError("approval already decided")
+            updated = approval.model_copy(update={"decision": decision, "approver": self.s.ctx.user_id,
+                                                  "comment": comment, "decided_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit(f"approval.{decision.value}", "approval", approval_id, {"run_id": approval.run_id})
+            return updated
+        return self.s.mutate(op)
+
+
+class _ConnectionRepo:
+    TABLE = "connections"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, provider_id: str, name: str, secret_ref: SecretRef,
+               metadata: dict[str, str] | None = None) -> Connection:
+        if secret_ref.scope != self.s.tenant_id:
+            raise StoreError("secret reference scope does not match tenant")
+
+        def op() -> Connection:
+            conn = Connection(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), provider_id=provider_id,
+                              name=name, secret_ref=secret_ref, metadata=metadata or {})
+            self.s.put(self.TABLE, conn)
+            self.s.audit("connection.created", "connection", conn.id, {"provider_id": provider_id, "name": name})
+            return conn
+        return self.s.mutate(op)
+
+    def get(self, connection_id: str) -> Connection | None:
+        return self.s.get(self.TABLE, connection_id, Connection)
+
+    def list(self) -> list[Connection]:
+        return self.s.list(self.TABLE, Connection)
+
+    def set_status(self, connection_id: str, status: ConnectionStatus) -> Connection | None:
+        def op() -> Connection | None:
+            conn = self.get(connection_id)
+            if conn is None:
+                return None
+            verified = _now() if status == ConnectionStatus.active else conn.verified_at
+            updated = conn.model_copy(update={"status": status, "verified_at": verified})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("connection.status_changed", "connection", connection_id, {"status": status.value})
+            return updated
+        return self.s.mutate(op)
+
+
+class _AccountRepo:
+    TABLE = "accounts"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, provider_id: str, external_id: str, connection_id: str) -> TenantAccount | None:
+        def op() -> TenantAccount | None:
+            conn = self.s.get("connections", connection_id, Connection)
+            if conn is None or conn.provider_id != provider_id:
+                return None
+            account = TenantAccount(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                    provider_id=provider_id, external_id=external_id, connection_id=connection_id)
+            self.s.put(self.TABLE, account)
+            self.s.audit("account.registered", "tenant_account", account.id, {"provider_id": provider_id})
+            return account
+        return self.s.mutate(op)
+
+    def get(self, account_id: str) -> TenantAccount | None:
+        return self.s.get(self.TABLE, account_id, TenantAccount)
+
+    def list(self) -> list[TenantAccount]:
+        return self.s.list(self.TABLE, TenantAccount)
+
+    def set_status(self, account_id: str, status: ConnectionStatus) -> TenantAccount | None:
+        def op() -> TenantAccount | None:
+            account = self.get(account_id)
+            if account is None:
+                return None
+            verified = _now() if status == ConnectionStatus.active else account.verified_at
+            updated = account.model_copy(update={"status": status, "verified_at": verified})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("account.status_changed", "tenant_account", account_id, {"status": status.value})
+            return updated
+        return self.s.mutate(op)
+
+
+class _IncidentRepo:
+    TABLE = "incidents"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, severity: str, title: str, resource_id: str | None = None,
+               source_ref: str | None = None) -> Incident:
+        def op() -> Incident:
+            incident = Incident(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), severity=severity,
+                                title=title, resource_id=resource_id, source_ref=source_ref)
+            self.s.put(self.TABLE, incident)
+            self.s.audit("incident.opened", "incident", incident.id, {"severity": severity})
+            return incident
+        return self.s.mutate(op)
+
+    def get(self, incident_id: str) -> Incident | None:
+        return self.s.get(self.TABLE, incident_id, Incident)
+
+    def list(self, state: IncidentState | None = None) -> list[Incident]:
+        return self.s.list(self.TABLE, Incident, lambda i: state is None or i.state == state)
+
+    def set_state(self, incident_id: str, state: IncidentState) -> Incident | None:
+        def op() -> Incident | None:
+            incident = self.get(incident_id)
+            if incident is None:
+                return None
+            cleared = _now() if state == IncidentState.resolved else incident.cleared_at
+            updated = incident.model_copy(update={"state": state, "cleared_at": cleared})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("incident.state_changed", "incident", incident_id, {"state": state.value})
+            return updated
+        return self.s.mutate(op)
+
+
+class _AuditRepo:
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def append(self, action: str, resource_type: str, resource_id: str,
+               metadata: dict[str, Any] | None = None) -> AuditEvent:
+        # Audit writes are allowed for suspended tenants so that rejected attempts can still be recorded.
+        with self.s.data.lock:
+            return self.s.audit(action, resource_type, resource_id, metadata)
+
+    def list(self, resource_type: str | None = None, resource_id: str | None = None) -> list[AuditEvent]:
+        with self.s.data.lock:
+            events = list(self.s.data.audit.get(self.s.tenant_id, []))
+        return [e for e in events if (resource_type is None or e.resource_type == resource_type)
+                and (resource_id is None or e.resource_id == resource_id)]
+
+    def first_broken_link(self) -> int | None:
+        with self.s.data.lock:
+            return first_broken_link(self.s.data.audit.get(self.s.tenant_id, []))
+
+
+class _UsageRepo:
+    TABLE = "usage"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def record(self, kind: str, quantity: float, resource_id: str | None = None) -> UsageRecord:
+        def op() -> UsageRecord:
+            rec = UsageRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), kind=kind,
+                              quantity=quantity, resource_id=resource_id)
+            self.s.put(self.TABLE, rec)
+            self.s.audit("usage.recorded", "usage_record", rec.id, {"kind": kind, "quantity": quantity})
+            return rec
+        return self.s.mutate(op)
+
+    def list(self, kind: str | None = None) -> list[UsageRecord]:
+        return self.s.list(self.TABLE, UsageRecord, lambda u: kind is None or u.kind == kind)
+
+
+class _QuotaRepo:
+    TABLE = "quotas"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def set(self, name: str, limit: int) -> Quota:
+        def op() -> Quota:
+            existing = self.get(name)
+            quota = Quota(id=existing.id if existing else _new_id(), tenant_id=self.s.tenant_id,
+                          created_at=existing.created_at if existing else _now(), name=name, limit=limit)
+            self.s.put(self.TABLE, quota)
+            self.s.audit("quota.set", "quota", quota.id, {"name": name, "limit": limit})
+            return quota
+        return self.s.mutate(op)
+
+    def get(self, name: str) -> Quota | None:
+        return next((q for q in self.list() if q.name == name), None)
+
+    def list(self) -> list[Quota]:
+        return self.s.list(self.TABLE, Quota)
+
+
+class InMemoryTenantRepository:
+    def __init__(self, data: _Data, ctx: TenantContext) -> None:
+        scope = _Scope(data, ctx)
+        self.ctx = ctx
+        self.workspaces = _WorkspaceRepo(scope)
+        self.projects = _ProjectRepo(scope)
+        self.environments = _EnvironmentRepo(scope)
+        self.blueprints = _BlueprintRepo(scope)
+        self.runs = _RunRepo(scope)
+        self.approvals = _ApprovalRepo(scope)
+        self.connections = _ConnectionRepo(scope)
+        self.accounts = _AccountRepo(scope)
+        self.incidents = _IncidentRepo(scope)
+        self.audit = _AuditRepo(scope)
+        self.usage = _UsageRepo(scope)
+        self.quotas = _QuotaRepo(scope)
+
+
+class _TenantAdminRepo:
+    def __init__(self, data: _Data) -> None:
+        self.d = data
+
+    def create(self, name: str, settings: dict[str, Any] | None = None, tenant_id: str | None = None) -> Tenant:
+        with self.d.lock:
+            tid = tenant_id or _new_id()
+            if tid in self.d.tenants:
+                raise ConflictError("tenant already exists")
+            tenant = Tenant(id=tid, created_at=_now(), name=name, settings=settings or {})
+            self.d.tenants[tid] = tenant
+            return tenant
+
+    def get(self, tenant_id: str) -> Tenant | None:
+        return self.d.tenants.get(tenant_id)
+
+    def list(self) -> list[Tenant]:
+        return sorted(self.d.tenants.values(), key=lambda t: (t.created_at, t.id))
+
+    def set_status(self, tenant_id: str, status: TenantStatus) -> Tenant | None:
+        with self.d.lock:
+            tenant = self.d.tenants.get(tenant_id)
+            if tenant is None:
+                return None
+            updated = tenant.model_copy(update={"status": status})
+            self.d.tenants[tenant_id] = updated
+            return updated
+
+
+class _UserAdminRepo:
+    def __init__(self, data: _Data) -> None:
+        self.d = data
+
+    def create(self, email: str, display_name: str = "", idp_subject: str | None = None) -> User:
+        with self.d.lock:
+            if any(u.email == email for u in self.d.users.values()):
+                raise ConflictError("user already exists")
+            user = User(id=_new_id(), created_at=_now(), email=email, display_name=display_name,
+                        idp_subject=idp_subject)
+            self.d.users[user.id] = user
+            return user
+
+    def get(self, user_id: str) -> User | None:
+        return self.d.users.get(user_id)
+
+    def add_membership(self, tenant_id: str, user_id: str, role: Role) -> Membership:
+        with self.d.lock:
+            if tenant_id not in self.d.tenants or user_id not in self.d.users:
+                raise StoreError("unknown tenant or user")
+            if any(m.tenant_id == tenant_id and m.user_id == user_id for m in self.d.memberships.values()):
+                raise ConflictError("membership already exists")
+            membership = Membership(id=_new_id(), tenant_id=tenant_id, created_at=_now(), user_id=user_id, role=role)
+            self.d.memberships[membership.id] = membership
+            return membership
+
+    def memberships(self, user_id: str) -> list[Membership]:
+        return [m for m in self.d.memberships.values() if m.user_id == user_id]
+
+
+class InMemoryPlatformRepository:
+    def __init__(self, data: _Data) -> None:
+        self.tenants = _TenantAdminRepo(data)
+        self.users = _UserAdminRepo(data)
+
+
+class InMemoryRepository:
+    """Repository whose state lives in process memory."""
+
+    def __init__(self) -> None:
+        self._data = _Data()
+        self.platform = InMemoryPlatformRepository(self._data)
+
+    def for_tenant(self, ctx: TenantContext) -> InMemoryTenantRepository:
+        return InMemoryTenantRepository(self._data, ctx)

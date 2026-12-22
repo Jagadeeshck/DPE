@@ -2,6 +2,8 @@
 
 Thank you for your interest in contributing to the **Data Platforms Engine**! This document explains how to get set up, the branching strategy, and what to expect from the review process.
 
+DPE is proprietary software owned by KJC InfoTech Limited (see `LICENSE`). Contributions are accepted only from people authorized by KJC InfoTech Limited, and all contributed work becomes the property of KJC InfoTech Limited. Viewing the source does not grant a right to use it. New dependencies must carry a license on the approved allowlist and be recorded in `THIRD_PARTY_LICENSES.md`.
+
 ## Table of contents
 
 - [Development setup](#development-setup)

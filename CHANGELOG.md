@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - Unreleased
 
+### Changed
+- License changed from MIT to a proprietary license. DPE is now proprietary software owned by
+  KJC InfoTech Limited, aligned with DataObs. Added `NOTICE` and `THIRD_PARTY_LICENSES.md`, and declared
+  the license and owner in `pyproject.toml` and `frontend/package.json`.
+  Copies of earlier versions received under the MIT license keep that license. Legal counsel should
+  confirm the change before the next public release.
+
 ### Added
 - Multi-cloud Terraform foundations for AWS, GCP, and Azure provider modules.
 - FastAPI control-plane API with project, validation, policy, deployment, and audit endpoints.

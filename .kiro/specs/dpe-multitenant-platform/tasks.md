@@ -1,0 +1,393 @@
+# Implementation Plan: DPE Multi-Tenant Platform
+
+## Overview
+
+Backend, worker, agents and tooling are implemented in Python 3.10+, the frontend in TypeScript/React, and infrastructure in Terraform. Property tests use Hypothesis with at least 100 examples each. Tasks are grouped by workstream so that one Coding Agent can own each group. Each task names its workstream owner in brackets. Tasks marked with `*` are optional tests that can be skipped for a faster first release.
+
+## Tasks
+
+- [ ] 1. Kiro delivery assets, contracts and CI foundation [WS10]
+  - [x] 1.1 Create steering files in `.kiro/steering/`
+    - Always-included: `product.md`, `tech.md`, `structure.md`, `multitenancy.md`, `security-and-secrets.md`, `testing.md`
+    - Conditional: `provider-contract.md`, `dataobs-integration.md`, `frontend.md`, `connectors.md`, `branding.md` (KJC InfoTech identity and license notice rules); manual: `parallel-delivery.md`
+    - Capture current-state analysis, tenancy rules, secret rules and the plan, approve, apply sequence
+    - _Requirements: 16.4_
+  - [x] 1.2 Create Kiro skills for recurring work
+    - `add-provider-adapter`, `add-connector`, `add-component-type`, `add-tenant-scoped-endpoint`, `add-dataobs-monitor`, `write-db-migration`
+    - _Requirements: 16.5_
+  - [x] 1.3 Create one Coding Agent definition per workstream in `.kiro/agents/`
+    - Eleven agents: control-plane, store, worker, aws-adapter, gcp-adapter, azure-adapter, observability, agents, frontend, connectors, quality-delivery
+    - Each lists owned paths, forbidden paths, consumed contracts, skills and test commands
+    - _Requirements: 16.1, 16.2, 16.3_
+  - [x] 1.4 Create Kiro hooks in `.kiro/hooks/`
+    - Run targeted tests on file save, block writes outside the active agent's owned paths, run secret scan before commit, flag Terraform changes without tenant tags
+    - _Requirements: 16.6_
+  - [x] 1.5 Write versioned contract documents and delivery process
+    - `docs/contracts/`: `provider-contract.md`, `rest-api-v1.yaml`, `repository.md`, `observability-gateway.md`, `agent-protocol.md`, `tenancy.md`, `state-backend.md`, `governance.md`, `connector-contract.md`
+    - `docs/delivery/parallel-workstreams.md` with branch naming and contract-first rule; update `.github/CODEOWNERS` per workstream path
+    - _Requirements: 16.2, 16.7, 16.8_
+  - [~] 1.6 Extend CI pipeline
+    - Python tests with PostgreSQL and Elasticsearch service containers, frontend tests, `terraform fmt` and `validate`, Provider Contract and Connector Contract conformance jobs, tenant isolation job, gitleaks, Elasticsearch 9.6 service container
+    - _Requirements: 16.9, 6.3, 20.16_
+
+- [ ] 2. Persistent state and repository layer [WS2]
+  - [x] 2.1 Define domain models, `Repository` protocol and `InMemoryRepository`
+    - Tenant, user, membership, workspace, project, environment, blueprint, run, approval, connection, account, audit, usage, quota entities
+    - Tenant-bound `for_tenant(ctx)` access; cross-tenant get returns `None`; audit repository is append and read only
+    - _Requirements: 1.3, 1.4, 3.1, 3.4_
+  - [~] 2.2 Implement `PostgresRepository`, Alembic migrations and row-level security
+    - Forward-only migrations, `tenant_id` NOT NULL and indexed on every tenant table, RLS policies using `app.tenant_id`, audit hash chain, database role without UPDATE or DELETE on audit
+    - _Requirements: 1.3, 3.1, 3.2, 3.3, 3.4, 3.7_
+  - [ ]* 2.3 Write property test for cross-tenant isolation of reads
+    - **Property 1: Cross-tenant isolation of reads**
+    - **Validates: Requirements 1.4, 3.6, 4.8, 14.5**
+  - [ ]* 2.4 Write property test for persistence round trip
+    - **Property 8: Persistence round trip**
+    - **Validates: Requirements 3.1**
+  - [ ]* 2.5 Write property test for audit of every mutation
+    - **Property 9: Every mutation is audited**
+    - **Validates: Requirements 3.3, 10.2, 20.13**
+  - [ ]* 2.6 Write property test for terminal run immutability
+    - **Property 10: Terminal runs are immutable**
+    - **Validates: Requirements 3.5**
+
+- [ ] 3. Authentication, authorization and tenancy in the control plane [WS1]
+  - [~] 3.1 Implement `TenantContext` and authenticators
+    - `OidcAuthenticator` with JWKS cache and group-to-role mapping, `TokenAuthenticator` with hashed tokens, legacy env token mapping to default tenant
+    - _Requirements: 1.2, 2.1, 2.5, 2.6, 2.7, 21.2_
+  - [~] 3.2 Implement permission matrix and request guards
+    - `require(permission)`, separation of duties, suspended-tenant write block, tenant id mismatch rejection
+    - _Requirements: 1.7, 1.8, 2.2, 2.3, 2.4_
+  - [~] 3.3 Implement tenant, workspace, project and environment routes under `/v1` with legacy aliases
+    - Default tenant when none configured; legacy `/projects`, `/deployments` routes keep working; append audit event on each mutation
+    - _Requirements: 1.1, 1.5, 3.3, 21.1, 21.2_
+  - [ ]* 3.4 Write property test for tenant context derivation
+    - **Property 2: Tenant context comes only from the credential**
+    - **Validates: Requirements 1.2, 1.7**
+  - [ ]* 3.5 Write property test for suspended tenants
+    - **Property 3: Suspended tenants cannot write**
+    - **Validates: Requirements 1.8**
+  - [ ]* 3.6 Write property test for role permissions
+    - **Property 5: Role permissions and separation of duties**
+    - **Validates: Requirements 2.2, 2.3, 2.4**
+  - [ ]* 3.7 Write property test for invalid credentials
+    - **Property 6: Invalid credentials are rejected**
+    - **Validates: Requirements 2.5**
+  - [ ]* 3.8 Write property test for identity provider group mapping
+    - **Property 7: Identity provider group mapping**
+    - **Validates: Requirements 2.6**
+
+- [ ] 4. Secrets, connections and tenant accounts [WS1, WS3]
+  - [~] 4.1 Implement `SecretResolver`, `SecretValue` and `Redactor`
+    - Backends: AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, `env` (dev only); tenant-scoped references; redaction of logs, errors and outputs
+    - _Requirements: 4.4, 4.5, 4.6, 4.7_
+  - [~] 4.2 Implement connection and tenant account routes
+    - Store only secret references; read-only verification before activation; supply-only accounts (no account creation); one account per environment; reject mismatched account on runs
+    - _Requirements: 4.1, 4.2, 4.3, 4.8, 17.1, 17.2, 17.10_
+  - [ ]* 4.3 Write property test for secret non-disclosure
+    - **Property 11: Secrets never leave the system**
+    - **Validates: Requirements 4.1, 4.4, 4.6, 8.9, 10.3, 10.4, 13.7, 19.2**
+  - [ ]* 4.4 Write property test for tenant-bound secret resolution
+    - **Property 12: Secret resolution is bound to tenant and mode**
+    - **Validates: Requirements 4.5, 4.7**
+
+- [ ] 5. Provider contract, registry and blueprints [WS1, WS4-6]
+  - [~] 5.1 Implement `ProviderAdapter` protocol, `ProviderRegistry` and conformance suite
+    - Capability declaration, schema validation, render tagging, private network defaults, secret-free outputs; `GET /v1/providers`
+    - _Requirements: 5.1, 5.4, 5.5, 6.1, 6.3, 6.4_
+  - [ ]* 5.2 Write property test for provider resolution and capability checking
+    - **Property 13: Provider resolution and capability checking**
+    - **Validates: Requirements 5.4, 5.6, 6.1**
+  - [ ]* 5.3 Write property test for resource tagging
+    - **Property 14: Resource tagging**
+    - **Validates: Requirements 5.8**
+  - [~] 5.4 Implement blueprint model, validation and versioning
+    - Environment-scoped immutable versions; schema and contract validation returning all errors; unsupported component and provider error naming both
+    - _Requirements: 5.6, 7.1, 7.2_
+  - [ ]* 5.5 Write property test for validation reporting all errors
+    - **Property 15: Blueprint validation reports all errors**
+    - **Validates: Requirements 7.1**
+  - [ ]* 5.6 Write property test for append-only blueprint versions
+    - **Property 16: Blueprint versions are append-only**
+    - **Validates: Requirements 7.2**
+
+- [ ] 6. Policy engine and deployment lifecycle [WS1]
+  - [~] 6.1 Implement policy engine with default and tenant policies
+    - Blocking and advisory severities, rule ids and remediation messages, evaluation stored per run
+    - _Requirements: 7.3, 7.4, 7.5, 7.6_
+  - [~] 6.2 Implement `can_apply` guard and plan, approve, apply, destroy, cancel routes
+    - Approval type and plan reference checks, blueprint version match, separate destroy approval, outputs with sensitive values redacted
+    - _Requirements: 8.1, 8.2, 8.3, 8.9, 8.10, 21.3_
+  - [ ]* 6.3 Write property test for policy gating of approval
+    - **Property 17: Policy gating of approval**
+    - **Validates: Requirements 7.3, 7.4, 7.5, 7.6**
+  - [ ]* 6.4 Write property test for the apply guard
+    - **Property 18: Apply guard**
+    - **Validates: Requirements 8.2, 8.3, 8.10, 13.4, 17.3**
+
+- [~] 7. Checkpoint: core control plane
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [ ] 8. State backends and worker [WS3]
+  - [~] 8.1 Implement `StateBackend` strategies
+    - `tenant_account` (role assumption, state and lock in tenant account), `tfc_workspace` (tenant HCP Terraform workspace), `platform_managed` (dev and PoC only); `verify` checks access, lock and encryption; bootstrap module for tenant accounts
+    - _Requirements: 17.3, 17.4, 17.5, 17.6, 17.7_
+  - [~] 8.2 Implement job queue and isolated job runner
+    - `SKIP LOCKED` claim, heartbeat, subprocess isolation, retries with backoff, cancel, interrupted-job recovery, redacted structured logs
+    - _Requirements: 1.5, 8.4, 8.5, 8.6, 8.7, 15.5, 15.6_
+  - [~] 8.3 Implement path and state key derivation and pre-run checks
+    - Per tenant, project and environment working directory and state key; refuse jobs when account mismatches, backend inactive, or lock unavailable; single-account credentials per job
+    - _Requirements: 1.6, 17.8, 17.9, 17.11_
+  - [ ]* 8.4 Write property test for work and state location injectivity
+    - **Property 4: Work and state locations are injective per tenant, project, environment**
+    - **Validates: Requirements 1.5, 1.6**
+  - [ ]* 8.5 Write property test for the retry bound
+    - **Property 19: Retry bound**
+    - **Validates: Requirements 8.6**
+  - [ ]* 8.6 Write property test for run log round trip
+    - **Property 20: Run logs round trip**
+    - **Validates: Requirements 8.7**
+  - [ ]* 8.7 Write property test for account and backend binding
+    - **Property 30: Account and backend binding**
+    - **Validates: Requirements 17.2, 17.9, 17.10, 17.11**
+  - [ ]* 8.8 Write property test for state backend activation
+    - **Property 31: State backend activation and mode restriction**
+    - **Validates: Requirements 17.6, 17.7**
+
+- [ ] 9. Provider adapters and Terraform modules [WS4, WS5, WS6]
+  - [~] 9.1 AWS adapter
+    - Refactor `terraform/aws` into per-component modules; implement adapter, tags, private networking defaults, S3 and DynamoDB or lockfile state bootstrap; pass conformance suite
+    - _Requirements: 5.2, 5.3, 5.7, 5.8_
+  - [~] 9.2 GCP adapter
+    - Refactor `terraform/gcp` into per-component modules; implement adapter, labels, private networking defaults, GCS state bootstrap; pass conformance suite
+    - _Requirements: 5.2, 5.3, 5.7, 5.8_
+  - [~] 9.3 Azure adapter with parity
+    - Add VNet, subnets, NSGs, private endpoints and observability; per-component modules; Blob state bootstrap; capability matrix equal to AWS and GCP; pass conformance suite
+    - _Requirements: 5.2, 5.3, 5.7, 5.8, 5.9_
+
+- [ ] 10. Governance and route to live [WS1]
+  - [~] 10.1 Implement governance profiles, promotion path, change requests and gate
+    - Pure `GovernanceGate.evaluate`, N distinct approvers, windows, freezes, break-glass with review tasks, default profile with production floor
+    - _Requirements: 18.1, 18.2, 18.3, 18.4, 18.5, 18.6, 18.7, 18.9, 18.10, 18.14_
+  - [~] 10.2 Implement ServiceNow integration and implementation package
+    - `TicketClient` (create, get, update), tenant state and field mappings, ticket gate, package builder with JSON, import-set CSV and Markdown output, download when unconfigured
+    - _Requirements: 18.8, 18.15, 18.16, 18.17, 18.18, 18.19, 18.20, 18.21_
+  - [~] 10.3 Implement evidence bundles and drift detection
+    - Bundle with checksum and export; scheduled refresh-only plan job; drift findings; production drift creates an incident and notification
+    - _Requirements: 18.11, 18.12, 18.13_
+  - [ ]* 10.4 Write property test for governance gate completeness
+    - **Property 26: Governance gate completeness**
+    - **Validates: Requirements 18.3, 18.5, 18.6, 18.7, 18.8**
+  - [ ]* 10.5 Write property test for break-glass requirements
+    - **Property 27: Break-glass requirements**
+    - **Validates: Requirements 18.9, 18.10**
+  - [ ]* 10.6 Write property test for the production approval floor
+    - **Property 28: Production approval floor**
+    - **Validates: Requirements 18.14**
+  - [ ]* 10.7 Write property test for evidence bundle integrity
+    - **Property 29: Evidence bundle integrity**
+    - **Validates: Requirements 18.11**
+  - [ ]* 10.8 Write property test for the ServiceNow ticket gate
+    - **Property 33: ServiceNow ticket gate**
+    - **Validates: Requirements 18.15, 18.16, 18.20**
+  - [ ]* 10.9 Write property test for implementation package round trip
+    - **Property 34: Implementation package completeness and round trip**
+    - **Validates: Requirements 18.17, 18.19**
+
+- [ ] 11. Observability, delivery and SRE operations [WS7]
+  - [~] 11.1 Implement collector rendering, registration and run telemetry
+    - Extend `otel-config.yml.j2` with tenant attributes; register resources in DataObs after apply; default monitors catalog; dedicated mode IaC component; OTel spans for run state changes; observability opt-out audited
+    - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7_
+  - [~] 11.2 Implement Observability Gateway and health derivation
+    - Tenant-scoped query builder with fixed tenant filter and index pattern, Kibana space per tenant, timeouts and circuit breaker, degraded status, `derive_health` with evidence
+    - _Requirements: 1.9, 9.8, 9.9, 9.10, 12.5, 12.8_
+  - [~] 11.3 Implement delivery and DevSecOps ingestion
+    - Signed webhooks and normalizers for GitHub Actions, GitLab CI, Jenkins and Azure DevOps; SARIF, CycloneDX, image and secret scan importers; `compute_dora`; `correlate`; no-data results
+    - _Requirements: 19.1, 19.2, 19.3, 19.4, 19.5, 19.6, 19.7, 19.8, 19.9, 19.10, 19.11, 19.12_
+  - [~] 11.4 Implement SRE operations
+    - Alert rules, ML anomaly jobs, SLO and burn rate, Cases via gateway; `AlertCorrelator` with change-window suppression; on-call schedules; standing approvals; Night_Shift scheduler; runbook catalog; handover reports
+    - _Requirements: 20.1, 20.2, 20.3, 20.4, 20.5, 20.6, 20.7, 20.8, 20.9, 20.10, 20.11, 20.12, 20.14, 20.15_
+  - [ ]* 11.5 Write property test for tenant-bound collector configuration
+    - **Property 22: Collector configuration is tenant-bound**
+    - **Validates: Requirements 9.1**
+  - [ ]* 11.6 Write property test for tenant-scoped gateway queries
+    - **Property 23: Gateway queries are tenant-scoped**
+    - **Validates: Requirements 1.9, 9.8, 19.10, 20.15**
+  - [ ]* 11.7 Write property test for health derivation
+    - **Property 24: Health derivation never invents health**
+    - **Validates: Requirements 12.5, 12.8, 19.11**
+  - [ ]* 11.8 Write property test for DORA metrics
+    - **Property 35: DORA metrics are consistent with events**
+    - **Validates: Requirements 19.5, 19.11**
+  - [ ]* 11.9 Write property test for delivery correlation
+    - **Property 36: Delivery correlation window**
+    - **Validates: Requirements 19.8**
+  - [ ]* 11.10 Write property test for webhook signatures
+    - **Property 37: Webhook signature verification**
+    - **Validates: Requirements 19.12**
+  - [ ]* 11.11 Write property test for SLO calculations
+    - **Property 38: SLO calculations**
+    - **Validates: Requirements 20.2, 20.3**
+  - [ ]* 11.12 Write property test for alert grouping
+    - **Property 39: Alert grouping conserves alerts**
+    - **Validates: Requirements 20.5, 20.6, 20.7**
+  - [ ]* 11.13 Write property test for standing approval scope
+    - **Property 40: Standing approval scope**
+    - **Validates: Requirements 20.9, 20.10, 20.11**
+  - [ ]* 11.14 Write property test for handover reports
+    - **Property 41: Handover report completeness**
+    - **Validates: Requirements 20.12**
+  - [ ]* 11.15 Write property test for on-call resolution
+    - **Property 42: On-call resolution**
+    - **Validates: Requirements 20.14**
+
+- [ ] 12. Incidents, remediation and agents [WS1, WS8]
+  - [~] 12.1 Implement incident intake and remediation flow
+    - Signed DataObs webhook mapped to tenant; incident list; remediation creates a normal change request; link run to incident; notification channels without secrets; day-2 operations as blueprint changes
+    - _Requirements: 13.1, 13.3, 13.4, 13.5, 13.7, 13.8_
+  - [~] 12.2 Extend the agent layer
+    - Persist agent tasks, audit every call, `LLMProvider` abstraction with redaction and deterministic fallback, `IncidentAnalysisAgent`, `RemediationAgent`, permission allowlist read, generate, validate
+    - _Requirements: 8.8, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 12.7, 13.2_
+  - [ ]* 12.3 Write property test that agents cannot apply
+    - **Property 21: Agents cannot apply**
+    - **Validates: Requirements 8.8, 10.6**
+  - [ ]* 12.4 Write property test for grounded analysis and remediation
+    - **Property 25: Analysis and remediation outputs are grounded**
+    - **Validates: Requirements 10.7, 12.7, 13.2**
+
+- [ ] 13. Quotas and usage [WS1]
+  - [~] 13.1 Implement quotas, usage records and cost estimates
+    - Per-tenant quotas on projects, environments, concurrent runs and agent calls; usage records; estimate attached to plans; tenant-scoped usage endpoint
+    - _Requirements: 14.1, 14.2, 14.3, 14.4, 14.5_
+  - [ ]* 13.2 Write property test for quota enforcement
+    - **Property 32: Quota enforcement**
+    - **Validates: Requirements 14.1, 14.2**
+
+- [~] 14. Checkpoint: backend feature complete
+  - Ensure all tests pass, ask the user if questions arise.
+
+- [ ] 15. Frontend console [WS9]
+  - [~] 15.1 Add auth, tenant context, generated API client and role guards
+    - OIDC login, tenant switcher, client generated from `rest-api-v1.yaml`, mock client retained, permission-driven route guards
+    - _Requirements: 11.5, 8.1_
+  - [~] 15.2 Extend the build wizard
+    - Provider list from registry, capability-filtered components, environment and account step, state backend step, policy, cost and security panels, approval screen, live run status and logs
+    - _Requirements: 6.4, 6.5, 11.1, 11.2, 11.3, 11.4_
+  - [~] 15.3 Build the monitor module
+    - Resource inventory, resource detail with metrics, logs, traces, incidents and runs, streams, pipelines, data quality, lineage, shared time range, unknown and no-data states, evidence display, per-tenant refresh with pause when hidden, registration of existing infrastructure
+    - _Requirements: 9.9, 12.1, 12.2, 12.3, 12.4, 12.5, 12.6, 12.8, 12.9_
+  - [~] 15.4 Build delivery and SRE views
+    - Deployment state and errors, pipelines, DORA, security findings and gates, SLOs and burn rate, anomalies, Alert_Zero metrics, on-call, standing approvals, handover reports
+    - _Requirements: 19.1, 19.2, 19.4, 19.5, 19.7, 19.9, 19.11, 20.2, 20.4, 20.7, 20.12_
+  - [~] 15.5 Build the fix flow
+    - Incident detail, analysis with evidence links, remediation proposals, linked change request flow and cleared status
+    - _Requirements: 12.7, 13.2, 13.3, 13.6, 11.8_
+  - [~] 15.6 Build governance and admin screens
+    - Governance profiles, promotion path, change requests with evidence, implementation package download and ServiceNow ticket creation, freezes, break-glass, drift findings, users and roles, connections, accounts, policies, quotas, channels, observability mode
+    - _Requirements: 11.6, 18.1, 18.2, 18.4, 18.9, 18.11, 18.12, 18.17, 18.18, 18.19_
+  - [~] 15.7 Write frontend tests
+    - Component, route, role-rendering and accessibility tests (WCAG 2.1 AA for wizard, approval, monitoring and incident screens)
+    - _Requirements: 11.5, 11.7_
+
+- [ ] 16. Packaging, compatibility and end-to-end verification [WS10]
+  - [~] 16.1 Build images, Helm chart and health endpoints
+    - Images tagged by semantic version and Git SHA for API, frontend and worker; Helm chart against external PostgreSQL; liveness and readiness endpoints
+    - _Requirements: 15.1, 15.2, 15.3_
+  - [~] 16.2 Add control plane OpenTelemetry metrics, traces and logs
+    - Structured logs with redaction; traces and metrics for the API and worker
+    - _Requirements: 15.4, 9.7_
+  - [~] 16.3 Keep the CLI deploy path and legacy API compatible
+    - `dpe` CLI uses the same adapters and state backend interface; existing tests pass or are updated only where requirements change them
+    - _Requirements: 21.1, 21.3, 21.4, 21.5_
+  - [~] 16.4 Write end-to-end tests
+    - Plan, approve, apply on a mock provider; promotion to production with ServiceNow gate; incident to remediation; tenant isolation across two tenants; night shift with standing approval; Snowflake access request through approval, grant, use and revoke on a fake Snowflake
+    - _Requirements: 8.2, 13.3, 18.3, 18.15, 20.9, 22.7, 22.9_
+
+- [ ] 17. External platform connectors [WS11]
+  - [~] 17.1 Implement `Connector` contract, registry and plugin loader
+    - Capability declaration, `plan_grant`, `apply_grant`, `revoke_grant`, `health`, `usage_telemetry`; registry keyed by platform id; plugin manifest schema, signature verification and sandboxed execution in the worker
+    - _Requirements: 22.1, 22.17, 22.18, 22.20_
+  - [~] 17.2 Implement the Snowflake connector
+    - Key-pair and OAuth auth via secret references; dedicated role per request; privilege mapping for read and write; scope-limited grants; previewable SQL; revoke drops role and grants; `ACCOUNT_USAGE` telemetry; Private Link settings; conformance tests with a fake Snowflake
+    - _Requirements: 22.2, 22.8, 22.9, 22.10, 22.16_
+  - [~] 17.3 Implement access request lifecycle and governance
+    - Request submission, policy evaluation, tenant approver and data owner approvals, separation of duties, governed grant job, resource registration, expiry, scheduled access reviews with revoke on timeout, production write rule, notifications, audit events, `/v1/access-requests` and `/v1/connectors` routes
+    - _Requirements: 22.3, 22.4, 22.5, 22.6, 22.7, 22.11, 22.12, 22.13, 22.14, 22.15_
+  - [ ]* 17.4 Write property test for approved and bounded grants
+    - **Property 43: Access grants are approved and bounded**
+    - **Validates: Requirements 22.5, 22.6, 22.8, 22.13**
+  - [ ]* 17.5 Write property test for access grant lifecycle
+    - **Property 44: Access grant lifecycle**
+    - **Validates: Requirements 22.9, 22.14, 22.15**
+  - [ ]* 17.6 Write property test for plugin validation
+    - **Property 45: Plugin manifest and signature validation**
+    - **Validates: Requirements 22.17, 22.18**
+  - [ ]* 17.7 Write property test for connector registry
+    - **Property 46: Connector registry round trip**
+    - **Validates: Requirements 22.1, 22.20**
+
+- [ ] 18. Licensing, ownership and branding assets [WS10]
+  - [x] 18.1 Replace the license and add ownership files
+    - Proprietary `LICENSE` owned by KJC InfoTech Limited (aligned with DataObs wording), `NOTICE`, `THIRD_PARTY_LICENSES.md`, license and owner in `pyproject.toml` and `frontend/package.json`, README license section, CHANGELOG entry, `SECURITY.md` and CONTRIBUTING updates
+    - _Requirements: 23.1, 23.2, 23.3, 23.4_
+  - [x] 18.2 Add branding assets and the notice helper
+    - `branding/` with KJC InfoTech logo (light and dark SVG), favicon set, palette and usage rules; `notice()` helper used by package builder, evidence bundles, handover reports and API docs
+    - _Requirements: 23.6, 23.7, 24.13_
+  - [~] 18.3 Add the dependency license check to CI
+    - Python and npm license scan against an approved allowlist that fails the build on violations
+    - _Requirements: 23.5_
+  - [ ]* 18.4 Write property test for notices in generated documents
+    - **Property 48: Copyright notice in generated documents**
+    - **Validates: Requirements 23.7**
+
+- [ ] 19. UI design system and branded experience [WS9]
+  - [~] 19.1 Build the design system and branded app shell
+    - Tokens, light and dark themes with persisted choice, reduced motion support, shared components, app shell with KJC InfoTech logo, tenant badge, footer notice, sign-in page, about dialog, favicon and title
+    - _Requirements: 24.1, 24.2, 24.3, 24.8, 24.10, 24.12, 23.6_
+  - [~] 19.2 Build the command center, topology diagram, states and command palette
+    - Command center home, interactive Blueprint topology with health overlays, loading, empty, error and no-data states, command palette, responsive layouts
+    - _Requirements: 24.4, 24.5, 24.6, 24.7_
+  - [~] 19.3 Build the connector catalog and access request screens
+    - Connector catalog, guided access request with SQL preview, approval screen, active grants, review tasks, revoke, plugin management
+    - _Requirements: 22.19_
+  - [~] 19.4 Add UI quality checks
+    - Storybook, visual regression for both themes, axe contrast checks, Lighthouse budget for first meaningful paint under 2 seconds
+    - _Requirements: 24.9, 24.11_
+
+- [ ] 20. Elasticsearch 9.6 version gate [WS7]
+  - [~] 20.1 Implement the Elasticsearch version check
+    - Detect cluster and Kibana version, mark unsupported below 9.6, disable dependent SRE features, show status in console
+    - _Requirements: 20.16, 20.17_
+  - [ ]* 20.2 Write property test for the version gate
+    - **Property 47: Elasticsearch version gate**
+    - **Validates: Requirements 20.16, 20.17**
+
+- [~] 21. Final checkpoint
+  - Ensure all tests pass, ask the user if questions arise.
+
+## Notes
+
+- Tasks in the same wave of the dependency graph have no dependencies on each other, so different Coding Agents can run them in parallel.
+- The frontend (task 15) builds against the mock client and the contract in `docs/contracts/rest-api-v1.yaml`, so it can start before the backend is complete.
+- Each property test carries the tag `Feature: dpe-multitenant-platform, Property N` and runs at least 100 examples.
+- Adding Snowflake-like platforms later needs a new connector and a conformance run. Adding VMware or other targets later needs a new adapter, Terraform modules and a conformance run, and no change to the control plane or frontend.
+
+## Task Dependency Graph
+
+```json
+{
+  "waves": [
+    { "id": 0, "tasks": ["1.1", "1.2", "1.3", "1.4", "1.5", "18.1", "18.2"] },
+    { "id": 1, "tasks": ["1.6", "2.1", "4.1", "5.1", "15.1", "19.1"] },
+    { "id": 2, "tasks": ["2.2", "2.3", "2.6", "3.1", "4.3", "4.4", "5.4", "8.1", "15.2", "15.3", "15.4", "15.5", "15.6", "17.1", "18.3"] },
+    { "id": 3, "tasks": ["2.4", "3.2", "5.2", "5.5", "5.6", "6.1", "8.2", "9.1", "9.2", "9.3", "11.1", "11.2", "15.7", "17.6", "17.7", "19.2", "19.3"] },
+    { "id": 4, "tasks": ["3.3", "3.4", "3.5", "3.6", "3.7", "3.8", "4.2", "5.3", "6.2", "8.3", "8.5", "8.6", "11.3", "11.4", "11.5", "11.6", "11.7", "16.2", "17.2", "19.4", "20.1"] },
+    { "id": 5, "tasks": ["2.5", "6.3", "6.4", "8.4", "8.7", "8.8", "10.1", "11.8", "11.9", "11.10", "11.11", "11.12", "11.14", "11.15", "12.1", "12.2", "13.1", "16.1", "16.3", "20.2"] },
+    { "id": 6, "tasks": ["7", "10.2", "10.3", "10.4", "10.5", "10.6", "11.13", "12.3", "12.4", "13.2", "17.3"] },
+    { "id": 7, "tasks": ["10.7", "10.8", "10.9", "17.4", "17.5", "18.4"] },
+    { "id": 8, "tasks": ["14"] },
+    { "id": 9, "tasks": ["16.4"] },
+    { "id": 10, "tasks": ["21"] }
+  ]
+}
+```

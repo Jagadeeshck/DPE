@@ -1,0 +1,461 @@
+{
+  "pbtResults": {},
+  "executionHistory": {
+    "1.1 Create steering files in `.kiro/steering/`": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939498515
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939530920
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939801464
+      }
+    ],
+    "1.2 Create Kiro skills for recurring work": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939498714
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939533653
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939802620
+      }
+    ],
+    "1.3 Create one Coding Agent definition per workstream in `.kiro/agents/`": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939499637
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939537881
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939803692
+      }
+    ],
+    "1.4 Create Kiro hooks in `.kiro/hooks/`": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939499925
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939541100
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939805424
+      }
+    ],
+    "1.5 Write versioned contract documents and delivery process": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939500259
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939545969
+      },
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939806786
+      }
+    ],
+    "1.6 Extend CI pipeline": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939500588
+      }
+    ],
+    "2.1 Define domain models, `Repository` protocol and `InMemoryRepository`": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939500999
+      }
+    ],
+    "2.2 Implement `PostgresRepository`, Alembic migrations and row-level security": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939501347
+      }
+    ],
+    "3.1 Implement `TenantContext` and authenticators": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939501756
+      }
+    ],
+    "3.2 Implement permission matrix and request guards": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939502082
+      }
+    ],
+    "3.3 Implement tenant, workspace, project and environment routes under `/v1` with legacy aliases": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939502490
+      }
+    ],
+    "4.1 Implement `SecretResolver`, `SecretValue` and `Redactor`": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939502887
+      }
+    ],
+    "4.2 Implement connection and tenant account routes": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939503133
+      }
+    ],
+    "5.1 Implement `ProviderAdapter` protocol, `ProviderRegistry` and conformance suite": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939503586
+      }
+    ],
+    "5.4 Implement blueprint model, validation and versioning": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939504377
+      }
+    ],
+    "6.1 Implement policy engine with default and tenant policies": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939505033
+      }
+    ],
+    "6.2 Implement `can_apply` guard and plan, approve, apply, destroy, cancel routes": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939505719
+      }
+    ],
+    "7. Checkpoint: core control plane": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939506305
+      }
+    ],
+    "8.1 Implement `StateBackend` strategies": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939506829
+      }
+    ],
+    "8.2 Implement job queue and isolated job runner": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939507095
+      }
+    ],
+    "8.3 Implement path and state key derivation and pre-run checks": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939507481
+      }
+    ],
+    "9.1 AWS adapter": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939507775
+      }
+    ],
+    "9.2 GCP adapter": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939508054
+      }
+    ],
+    "9.3 Azure adapter with parity": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939508378
+      }
+    ],
+    "10.1 Implement governance profiles, promotion path, change requests and gate": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939508719
+      }
+    ],
+    "10.2 Implement ServiceNow integration and implementation package": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939509137
+      }
+    ],
+    "10.3 Implement evidence bundles and drift detection": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939509589
+      }
+    ],
+    "11.1 Implement collector rendering, registration and run telemetry": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939510351
+      }
+    ],
+    "11.2 Implement Observability Gateway and health derivation": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939510736
+      }
+    ],
+    "11.3 Implement delivery and DevSecOps ingestion": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939511106
+      }
+    ],
+    "11.4 Implement SRE operations": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939511361
+      }
+    ],
+    "12.1 Implement incident intake and remediation flow": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939511703
+      }
+    ],
+    "12.2 Extend the agent layer": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939511998
+      }
+    ],
+    "13.1 Implement quotas, usage records and cost estimates": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939512400
+      }
+    ],
+    "14. Checkpoint: backend feature complete": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939512713
+      }
+    ],
+    "15.1 Add auth, tenant context, generated API client and role guards": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939513003
+      }
+    ],
+    "15.2 Extend the build wizard": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939513352
+      }
+    ],
+    "15.3 Build the monitor module": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939513675
+      }
+    ],
+    "15.4 Build delivery and SRE views": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939513982
+      }
+    ],
+    "15.5 Build the fix flow": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939514366
+      }
+    ],
+    "15.6 Build governance and admin screens": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939514747
+      }
+    ],
+    "15.7 Write frontend tests": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939515100
+      }
+    ],
+    "16.1 Build images, Helm chart and health endpoints": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939515569
+      }
+    ],
+    "16.2 Add control plane OpenTelemetry metrics, traces and logs": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939515861
+      }
+    ],
+    "16.3 Keep the CLI deploy path and legacy API compatible": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939516182
+      }
+    ],
+    "16.4 Write end-to-end tests": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939516484
+      }
+    ],
+    "17.1 Implement `Connector` contract, registry and plugin loader": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939516785
+      }
+    ],
+    "17.2 Implement the Snowflake connector": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939517189
+      }
+    ],
+    "17.3 Implement access request lifecycle and governance": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939517465
+      }
+    ],
+    "18.1 Replace the license and add ownership files": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939517721
+      }
+    ],
+    "18.2 Add branding assets and the notice helper": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939518114
+      }
+    ],
+    "18.3 Add the dependency license check to CI": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939518332
+      }
+    ],
+    "19.1 Build the design system and branded app shell": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939518653
+      }
+    ],
+    "19.2 Build the command center, topology diagram, states and command palette": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939518884
+      }
+    ],
+    "19.3 Build the connector catalog and access request screens": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939519205
+      }
+    ],
+    "19.4 Add UI quality checks": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939519494
+      }
+    ],
+    "20.1 Implement the Elasticsearch version check": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939519850
+      }
+    ],
+    "21. Final checkpoint": [
+      {
+        "executionId": "353db703-6b40-4241-ac99-0e29718233b5",
+        "chatSessionId": "sess_8066f459-356f-4f6b-80a8-46a7e16eed57",
+        "timestamp": 1797939520339
+      }
+    ]
+  }
+}

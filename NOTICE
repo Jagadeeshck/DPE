@@ -1,0 +1,19 @@
+DPE (Data Platforms Engine)
+Copyright (c) 2026 KJC InfoTech Limited. All rights reserved.
+
+DPE is proprietary software owned by KJC InfoTech Limited. See LICENSE.
+
+This product includes or depends on third-party software components that are
+distributed under their own licenses. Those components are not covered by the
+DPE license. A list of direct dependencies and their licenses is maintained in
+THIRD_PARTY_LICENSES.md.
+
+DPE integrates with, but does not include, the following products, which are
+governed by their own terms:
+- Elasticsearch and Kibana (Elastic N.V.)
+- Terraform (HashiCorp) and OpenTofu (Linux Foundation)
+- Snowflake (Snowflake Inc.)
+- ServiceNow (ServiceNow, Inc.)
+- DataObs (KJC InfoTech Limited, separately licensed)
+
+All trademarks are the property of their respective owners.

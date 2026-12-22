@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="56" viewBox="0 0 240 56" role="img" aria-labelledby="kjc-logo-title">
+  <title id="kjc-logo-title">KJC InfoTech</title>
+  <defs>
+    <linearGradient id="kjc-mark-light" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1D4ED8"/>
+      <stop offset="1" stop-color="#0E7490"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="48" height="48" rx="12" fill="url(#kjc-mark-light)"/>
+  <text x="28" y="36" text-anchor="middle" font-family="Inter, 'Segoe UI', Roboto, Arial, sans-serif" font-size="19" font-weight="800" letter-spacing="-0.5" fill="#FFFFFF">KJC</text>
+  <text x="64" y="30" font-family="Inter, 'Segoe UI', Roboto, Arial, sans-serif" font-size="22" font-weight="700" letter-spacing="-0.3" fill="#0F172A">KJC <tspan fill="#1D4ED8">InfoTech</tspan></text>
+  <text x="64" y="46" font-family="Inter, 'Segoe UI', Roboto, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.6" fill="#475569">LIMITED</text>
+</svg>

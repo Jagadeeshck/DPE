@@ -8,6 +8,9 @@ dynamic = ["version"]
 description = "Data Platforms Engine"
 readme = "README.md"
 requires-python = ">=3.10"
+license = {text = "LicenseRef-Proprietary"}
+authors = [{name = "KJC InfoTech Limited"}]
+classifiers = ["License :: Other/Proprietary License", "Private :: Do Not Upload"]
 dependencies = [
   "PyYAML>=6.0,<7.0",
   "fastapi>=0.110,<1.0",

@@ -1,0 +1,74 @@
+# Tenancy Contract
+
+- **Version:** 1.1.0
+- **Producer:** WS1 (`src/dpe_api/`)
+- **Consumers:** all workstreams
+- **Requirements:** 1, 2, 16.7
+
+## Interface
+
+```python
+class Role(str, Enum):
+    viewer = "viewer"; builder = "builder"; approver = "approver"; admin = "admin"
+
+class TenantStatus(str, Enum):
+    active = "active"; suspended = "suspended"
+
+@dataclass(frozen=True)
+class TenantContext:
+    tenant_id: str
+    user_id: str
+    role: Role
+    tenant_status: TenantStatus
+
+class Authenticator(Protocol):
+    def authenticate(self, authorization: str | None) -> TenantContext: ...
+```
+
+Module: `dpe.tenancy` (base package, so store, worker, providers and API can import it without circular imports).
+Added in 1.1.0: `ActorType` (`user`, `agent`, `system`) and `TenantContext.actor_type` (default `user`), used for audit.
+The default tenant id is `dpe.tenancy.DEFAULT_TENANT_ID`.
+
+Implementations: `OidcAuthenticator` (JWT validated against the tenant issuer, group claims mapped to roles), `TokenAuthenticator` (static tokens stored hashed). Legacy `DPE_API_TOKEN` and `DPE_API_USERS` map to a default tenant.
+
+FastAPI dependencies: `tenant_ctx` (the only source of tenant identity), `require(permission)`, `require_write`.
+
+## Invariants
+
+1. The tenant context comes only from the credential. Routes never read `tenant_id` from a body, query or header as an authority. A path or body `tenant_id` that differs from the context returns 403.
+2. Missing, malformed, expired or unknown credentials return 401 with no detail about which check failed. No tenant data is returned.
+3. Role permissions follow one static role-to-permission matrix. `approve` needs role approver or admin. When the tenant setting `separation_of_duties` is on, the approver MUST differ from `requested_by`.
+4. A suspended tenant gets 403 `tenant_suspended` for every non-GET method. GET remains allowed.
+5. A resource of another tenant returns 404 with a body identical to a missing resource.
+6. IdP group mapping yields the highest-privilege mapped role. No mapped group means no access.
+7. Derived keys are injective per tenant:
+   - working directory `/work/{tenant}/{project}/{environment}/{run}`
+   - state key `tenants/{tenant}/projects/{project}/envs/{environment}`
+   - DataObs index pattern `dataobs-{tenant}-*`
+   - Kibana space per tenant
+   No derived key for one triple is a prefix of the key of another.
+8. Resource attributes on telemetry are `dpe.tenant`, `dpe.project`, `dpe.environment`, `dpe.component`.
+9. Every audit event carries the tenant id and the actor from the context.
+10. Where no tenant is configured, the platform runs with one default tenant.
+
+## Permission matrix (v1)
+
+| Permission | viewer | builder | approver | admin |
+|---|---|---|---|---|
+| read | yes | yes | yes | yes |
+| write (blueprints, plan, access request, incident analysis) | no | yes | yes | yes |
+| approve (apply, destroy, access requests, standing approvals) | no | no | yes | yes |
+| admin (users, connections, accounts, policies, governance profiles, integrations, break-glass) | no | no | no | yes |
+
+## Change rules
+
+See `README.md` common rules. Additionally:
+
+- Adding a role or permission is minor only if the existing matrix cells stay unchanged.
+- Any change that grants a role more access than before needs approval from the security reviewer in CODEOWNERS and is recorded in the change log.
+- Changing a derived key format is major, because it moves state and data.
+
+## Change log
+
+- 1.0.0: initial version.
+- 1.1.0: module location `dpe.tenancy`; `ActorType` and `TenantContext.actor_type`.

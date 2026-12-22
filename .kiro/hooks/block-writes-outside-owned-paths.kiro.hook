@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "Block writes outside owned paths",
+  "description": "Before any write, check the target path against the active agent's owned paths and refuse if it is outside them.",
+  "version": "1",
+  "when": {
+    "type": "preToolUse",
+    "toolTypes": ["write"]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "Before writing, compare the target path with the owned paths listed in the active agent definition under .kiro/agents/ (and its forbidden paths). If the path is not owned by the active agent, or is forbidden, do NOT write: stop and report the path and the owning agent so the work can be handed off. If no agent is active, allow the write."
+  }
+}

@@ -1,5 +1,7 @@
 # Security Policy
 
+DPE is proprietary software owned by KJC InfoTech Limited. Security reports are handled by KJC InfoTech Limited.
+
 ## Supported versions
 
 | Version / Branch | Supported |

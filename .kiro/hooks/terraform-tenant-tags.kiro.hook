@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "Check Terraform tenant tags",
+  "description": "When a Terraform file is saved, flag it if it lacks the dpe_tenant, dpe_project or dpe_environment tags.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": ["**/*.tf"]
+  },
+  "then": {
+    "type": "runCommand",
+    "command": "python3 scripts/check_tf_tags.py"
+  }
+}

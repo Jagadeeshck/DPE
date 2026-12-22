@@ -2,32 +2,94 @@
 # Each line is a file pattern followed by one or more owners.
 # The last matching pattern takes precedence.
 # Docs: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+#
+# Per-workstream ownership. See docs/delivery/parallel-workstreams.md.
+# Team handles are placeholders. Create the teams in the KJC-InfoTech organization
+# (or replace the handles) before enabling "Require review from Code Owners".
+#
+#   WS1  @KJC-InfoTech/ws-control-plane      WS7  @KJC-InfoTech/ws-observability
+#   WS2  @KJC-InfoTech/ws-store              WS8  @KJC-InfoTech/ws-agents
+#   WS3  @KJC-InfoTech/ws-worker             WS9  @KJC-InfoTech/ws-frontend
+#   WS4  @KJC-InfoTech/ws-aws-adapter        WS10 @KJC-InfoTech/ws-quality-delivery
+#   WS5  @KJC-InfoTech/ws-gcp-adapter        WS11 @KJC-InfoTech/ws-connectors
+#   WS6  @KJC-InfoTech/ws-azure-adapter
 
-# Global fallback — all files
-* @Jagadeeshck
+# Global fallback (paths not owned by a workstream)
+* @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
 
-# Terraform infrastructure
-/terraform/           @Jagadeeshck
+# Existing areas not yet assigned to a workstream
+/ansible/             @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/puppet/              @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/src/dpe/             @Jagadeeshck @KJC-InfoTech/ws-control-plane
+/tests/               @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/docs/                @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
 
-# CI/CD workflows
-/.github/workflows/   @Jagadeeshck
+# WS1 Control plane, tenancy and governance
+/src/dpe_api/                 @KJC-InfoTech/ws-control-plane
 
-# Python core source
-/src/                 @Jagadeeshck
+# WS2 State and migrations
+/src/dpe_store/               @KJC-InfoTech/ws-store
+/migrations/                  @KJC-InfoTech/ws-store
 
-# Tests
-/tests/               @Jagadeeshck
+# WS3 Worker and state backends
+/src/dpe_worker/              @KJC-InfoTech/ws-worker
+/src/dpe_state/               @KJC-InfoTech/ws-worker
+/src/dpe/runner.py            @KJC-InfoTech/ws-worker
 
-# Configuration management
-/ansible/             @Jagadeeshck
-/puppet/              @Jagadeeshck
+# WS4 AWS adapter
+/src/dpe_providers/aws/       @KJC-InfoTech/ws-aws-adapter
+/terraform/aws/               @KJC-InfoTech/ws-aws-adapter
 
-# Frontend
-/frontend/            @Jagadeeshck
+# WS5 GCP adapter
+/src/dpe_providers/gcp/       @KJC-InfoTech/ws-gcp-adapter
+/terraform/gcp/               @KJC-InfoTech/ws-gcp-adapter
 
-# Docs
-/docs/                @Jagadeeshck
+# WS6 Azure adapter
+/src/dpe_providers/azure/     @KJC-InfoTech/ws-azure-adapter
+/terraform/azure/             @KJC-InfoTech/ws-azure-adapter
 
-# Security-sensitive files — always require explicit review
-/.github/workflows/cd.yml   @Jagadeeshck
-/.gitleaks.toml             @Jagadeeshck
+# Provider registry and shared adapter code (WS1 owns the registry)
+/src/dpe_providers/*.py       @KJC-InfoTech/ws-control-plane
+
+# WS7 Observability, delivery and SRE
+/src/dpe_obs/                 @KJC-InfoTech/ws-observability
+/ansible/roles/otel/          @KJC-InfoTech/ws-observability
+/helm/dataobs-embed/          @KJC-InfoTech/ws-observability
+
+# WS8 Agents
+/src/dpe_agents/              @KJC-InfoTech/ws-agents
+
+# WS9 Frontend
+/frontend/                    @KJC-InfoTech/ws-frontend
+
+# WS11 External connectors
+/src/dpe_connectors/          @KJC-InfoTech/ws-connectors
+
+# WS10 Quality, delivery, licensing and branding
+/branding/                    @KJC-InfoTech/ws-quality-delivery
+/LICENSE                      @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/NOTICE                       @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/THIRD_PARTY_LICENSES.md      @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/.github/                     @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/tests/e2e/                   @KJC-InfoTech/ws-quality-delivery
+/tests/provider_contract/     @KJC-InfoTech/ws-quality-delivery
+/tests/connector_contract/    @KJC-InfoTech/ws-quality-delivery
+/helm/dpe/                    @KJC-InfoTech/ws-quality-delivery
+/Dockerfile                   @KJC-InfoTech/ws-quality-delivery
+/docs/delivery/               @KJC-InfoTech/ws-quality-delivery
+
+# Contracts: WS10 is custodian. The producer and consumers co-own each contract (README lists them).
+/docs/contracts/                          @KJC-InfoTech/ws-quality-delivery
+/docs/contracts/provider-contract.md      @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-control-plane @KJC-InfoTech/ws-aws-adapter @KJC-InfoTech/ws-gcp-adapter @KJC-InfoTech/ws-azure-adapter
+/docs/contracts/rest-api-v1.yaml          @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-control-plane @KJC-InfoTech/ws-frontend
+/docs/contracts/repository.md             @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-store
+/docs/contracts/observability-gateway.md  @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-observability
+/docs/contracts/agent-protocol.md         @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-agents
+/docs/contracts/tenancy.md                @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-control-plane
+/docs/contracts/state-backend.md          @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-worker
+/docs/contracts/governance.md             @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-control-plane
+/docs/contracts/connector-contract.md     @KJC-InfoTech/ws-quality-delivery @KJC-InfoTech/ws-connectors
+
+# Security-sensitive files: always require explicit review
+/.github/workflows/cd.yml     @Jagadeeshck @KJC-InfoTech/ws-quality-delivery
+/.gitleaks.toml               @Jagadeeshck @KJC-InfoTech/ws-quality-delivery

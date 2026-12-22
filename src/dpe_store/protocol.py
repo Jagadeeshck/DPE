@@ -1,0 +1,233 @@
+"""Repository protocols (docs/contracts/repository.md, version 1.0.0).
+
+Rules every implementation follows:
+
+- A ``TenantRepository`` is bound to one ``TenantContext``. Every read and write is filtered by its tenant.
+- Reading, updating or transitioning a record of another tenant returns ``None``, exactly like a missing id.
+- Every mutation appends one audit event in the same unit of work, with the actor taken from the context.
+- Blueprints are never updated; terminal runs are never changed; audit is append and read only.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from dpe.tenancy import Role, TenantContext, TenantStatus
+from dpe_store.models import (
+    Approval,
+    ApprovalDecision,
+    ApprovalType,
+    AuditEvent,
+    Blueprint,
+    Connection,
+    ConnectionStatus,
+    DeploymentRun,
+    Environment,
+    EnvironmentType,
+    Incident,
+    IncidentState,
+    Membership,
+    Project,
+    Quota,
+    RunAction,
+    RunStatus,
+    SecretRef,
+    Tenant,
+    TenantAccount,
+    UsageRecord,
+    User,
+    Workspace,
+)
+
+
+class StoreError(Exception):
+    """Base class for repository rule violations."""
+
+
+class ImmutableRecordError(StoreError):
+    """Raised when a change targets a record that must not change (terminal run, decided approval)."""
+
+
+class InvalidTransitionError(StoreError):
+    """Raised when a run state transition is not allowed by the deployment lifecycle."""
+
+
+class ConflictError(StoreError):
+    """Raised when a uniqueness rule would be broken."""
+
+
+class TenantRepo(Protocol):
+    def create(self, name: str, settings: dict[str, Any] | None = None) -> Tenant: ...
+
+    def get(self, tenant_id: str) -> Tenant | None: ...
+
+    def list(self) -> list[Tenant]: ...
+
+    def set_status(self, tenant_id: str, status: TenantStatus) -> Tenant | None: ...
+
+
+class UserRepo(Protocol):
+    def create(self, email: str, display_name: str = "", idp_subject: str | None = None) -> User: ...
+
+    def get(self, user_id: str) -> User | None: ...
+
+    def add_membership(self, tenant_id: str, user_id: str, role: Role) -> Membership: ...
+
+    def memberships(self, user_id: str) -> list[Membership]: ...
+
+
+class PlatformRepository(Protocol):
+    """Platform-administration access. Used only by platform admin routes and authenticators."""
+
+    tenants: TenantRepo
+    users: UserRepo
+
+
+class WorkspaceRepo(Protocol):
+    def create(self, name: str, description: str = "", owner: str | None = None) -> Workspace: ...
+
+    def get(self, workspace_id: str) -> Workspace | None: ...
+
+    def list(self) -> list[Workspace]: ...
+
+
+class ProjectRepo(Protocol):
+    def create(self, name: str, description: str = "", workspace_id: str | None = None,
+               provider_id: str | None = None, labels: dict[str, str] | None = None) -> Project: ...
+
+    def get(self, project_id: str) -> Project | None: ...
+
+    def list(self, workspace_id: str | None = None) -> list[Project]: ...
+
+    def update(self, project_id: str, **changes: Any) -> Project | None: ...
+
+    def delete(self, project_id: str) -> bool: ...
+
+    def count(self) -> int: ...
+
+
+class EnvironmentRepo(Protocol):
+    def create(self, project_id: str, name: str, type: EnvironmentType = EnvironmentType.development,
+               region: str | None = None, account_id: str | None = None) -> Environment | None: ...
+
+    def get(self, environment_id: str) -> Environment | None: ...
+
+    def list(self, project_id: str | None = None) -> list[Environment]: ...
+
+    def bind_account(self, environment_id: str, account_id: str) -> Environment | None: ...
+
+
+class BlueprintRepo(Protocol):
+    def create_version(self, project_id: str, environment_id: str, components: list[dict[str, Any]],
+                       constraints: dict[str, Any] | None = None) -> Blueprint | None: ...
+
+    def get(self, blueprint_id: str) -> Blueprint | None: ...
+
+    def get_version(self, environment_id: str, version: int) -> Blueprint | None: ...
+
+    def latest(self, environment_id: str) -> Blueprint | None: ...
+
+    def versions(self, environment_id: str) -> list[Blueprint]: ...
+
+
+class RunRepo(Protocol):
+    def create(self, blueprint_id: str, action: RunAction, plan_run_id: str | None = None,
+               incident_id: str | None = None) -> DeploymentRun | None: ...
+
+    def get(self, run_id: str) -> DeploymentRun | None: ...
+
+    def list(self, environment_id: str | None = None, status: RunStatus | None = None) -> list[DeploymentRun]: ...
+
+    def transition(self, run_id: str, status: RunStatus, error: str | None = None,
+                   outputs: dict[str, Any] | None = None) -> DeploymentRun | None: ...
+
+    def update(self, run_id: str, **changes: Any) -> DeploymentRun | None: ...
+
+
+class ApprovalRepo(Protocol):
+    def create(self, run_id: str, type: ApprovalType) -> Approval | None: ...
+
+    def get(self, approval_id: str) -> Approval | None: ...
+
+    def list(self, run_id: str | None = None) -> list[Approval]: ...
+
+    def decide(self, approval_id: str, decision: ApprovalDecision, comment: str = "") -> Approval | None: ...
+
+
+class ConnectionRepo(Protocol):
+    def create(self, provider_id: str, name: str, secret_ref: SecretRef,
+               metadata: dict[str, str] | None = None) -> Connection: ...
+
+    def get(self, connection_id: str) -> Connection | None: ...
+
+    def list(self) -> list[Connection]: ...
+
+    def set_status(self, connection_id: str, status: ConnectionStatus) -> Connection | None: ...
+
+
+class AccountRepo(Protocol):
+    def create(self, provider_id: str, external_id: str, connection_id: str) -> TenantAccount | None: ...
+
+    def get(self, account_id: str) -> TenantAccount | None: ...
+
+    def list(self) -> list[TenantAccount]: ...
+
+    def set_status(self, account_id: str, status: ConnectionStatus) -> TenantAccount | None: ...
+
+
+class IncidentRepo(Protocol):
+    def create(self, severity: str, title: str, resource_id: str | None = None,
+               source_ref: str | None = None) -> Incident: ...
+
+    def get(self, incident_id: str) -> Incident | None: ...
+
+    def list(self, state: IncidentState | None = None) -> list[Incident]: ...
+
+    def set_state(self, incident_id: str, state: IncidentState) -> Incident | None: ...
+
+
+class AuditRepo(Protocol):
+    """Append and read only. There is deliberately no update or delete."""
+
+    def append(self, action: str, resource_type: str, resource_id: str,
+               metadata: dict[str, Any] | None = None) -> AuditEvent: ...
+
+    def list(self, resource_type: str | None = None, resource_id: str | None = None) -> list[AuditEvent]: ...
+
+    def first_broken_link(self) -> int | None: ...
+
+
+class UsageRepo(Protocol):
+    def record(self, kind: str, quantity: float, resource_id: str | None = None) -> UsageRecord: ...
+
+    def list(self, kind: str | None = None) -> list[UsageRecord]: ...
+
+
+class QuotaRepo(Protocol):
+    def set(self, name: str, limit: int) -> Quota: ...
+
+    def get(self, name: str) -> Quota | None: ...
+
+    def list(self) -> list[Quota]: ...
+
+
+class TenantRepository(Protocol):
+    ctx: TenantContext
+    workspaces: WorkspaceRepo
+    projects: ProjectRepo
+    environments: EnvironmentRepo
+    blueprints: BlueprintRepo
+    runs: RunRepo
+    approvals: ApprovalRepo
+    connections: ConnectionRepo
+    accounts: AccountRepo
+    incidents: IncidentRepo
+    audit: AuditRepo
+    usage: UsageRepo
+    quotas: QuotaRepo
+
+
+class Repository(Protocol):
+    platform: PlatformRepository
+
+    def for_tenant(self, ctx: TenantContext) -> TenantRepository: ...

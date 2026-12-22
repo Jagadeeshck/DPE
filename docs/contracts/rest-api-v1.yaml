@@ -1,0 +1,1988 @@
+openapi: 3.1.0
+info:
+  title: DPE Control Plane API
+  version: 1.0.0
+  summary: Tenant-scoped REST API v1 of the DPE control plane.
+  description: |
+    Contract version 1.0.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+
+    Invariants:
+    - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
+    - A resource owned by another tenant returns 404 with a body identical to a missing resource.
+    - A suspended tenant gets 403 `tenant_suspended` on every non-GET method.
+    - Error bodies are redacted. No secret values appear in any request or response, only `SecretRef`.
+    - Apply requires a matching approved Approval and the same Blueprint version as the plan.
+
+    Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
+
+    Copyright (c) KJC InfoTech Limited. Proprietary.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-KJC-Proprietary
+  contact:
+    name: KJC InfoTech Limited
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+tags:
+  - name: tenants
+  - name: projects
+  - name: environments
+  - name: providers
+  - name: connections
+  - name: blueprints
+  - name: policies
+  - name: accounts
+  - name: deployments
+  - name: governance
+  - name: change-requests
+  - name: integrations
+  - name: delivery
+  - name: sre
+  - name: observability
+  - name: incidents
+  - name: connectors
+  - name: access-requests
+  - name: agents
+  - name: audit
+  - name: usage
+  - name: webhooks
+  - name: me
+paths:
+  /v1/me:
+    get:
+      tags: [me]
+      operationId: getMe
+      summary: Current tenant context and permission matrix for the caller
+      responses:
+        "200":
+          description: Context
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Me"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /v1/tenants:
+    post:
+      tags: [tenants]
+      operationId: createTenant
+      summary: Create a tenant (platform admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TenantCreate"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Tenant"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/tenants/{id}/suspend:
+    post:
+      tags: [tenants]
+      operationId: suspendTenant
+      summary: Suspend a tenant (platform admin only)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Suspended
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Tenant"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/workspaces:
+    get:
+      tags: [projects]
+      operationId: listWorkspaces
+      responses:
+        "200": {$ref: "#/components/responses/NamedList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [projects]
+      operationId: createWorkspace
+      requestBody: {$ref: "#/components/requestBodies/Named"}
+      responses:
+        "201": {$ref: "#/components/responses/Named"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/workspaces/{id}:
+    parameters: [{$ref: "#/components/parameters/Id"}]
+    get:
+      tags: [projects]
+      operationId: getWorkspace
+      responses:
+        "200": {$ref: "#/components/responses/Named"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    put:
+      tags: [projects]
+      operationId: updateWorkspace
+      requestBody: {$ref: "#/components/requestBodies/Named"}
+      responses:
+        "200": {$ref: "#/components/responses/Named"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [projects]
+      operationId: deleteWorkspace
+      responses:
+        "204": {description: Deleted}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      responses:
+        "200": {$ref: "#/components/responses/NamedList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [projects]
+      operationId: createProject
+      requestBody: {$ref: "#/components/requestBodies/Named"}
+      responses:
+        "201": {$ref: "#/components/responses/Named"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
+  /v1/projects/{id}:
+    parameters: [{$ref: "#/components/parameters/Id"}]
+    get:
+      tags: [projects]
+      operationId: getProject
+      responses:
+        "200": {$ref: "#/components/responses/Named"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    put:
+      tags: [projects]
+      operationId: updateProject
+      requestBody: {$ref: "#/components/requestBodies/Named"}
+      responses:
+        "200": {$ref: "#/components/responses/Named"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      responses:
+        "204": {description: Deleted}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/projects/{id}/promotion-path:
+    parameters: [{$ref: "#/components/parameters/Id"}]
+    get:
+      tags: [governance]
+      operationId: getPromotionPath
+      responses:
+        "200":
+          description: Ordered environments
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PromotionPath"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    put:
+      tags: [governance]
+      operationId: putPromotionPath
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PromotionPath"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PromotionPath"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/environments:
+    get:
+      tags: [environments]
+      operationId: listEnvironments
+      responses:
+        "200": {$ref: "#/components/responses/NamedList"}
+    post:
+      tags: [environments]
+      operationId: createEnvironment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EnvironmentCreate"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Environment"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/environments/{id}:
+    parameters: [{$ref: "#/components/parameters/Id"}]
+    get:
+      tags: [environments]
+      operationId: getEnvironment
+      responses:
+        "200":
+          description: Environment
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Environment"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    put:
+      tags: [environments]
+      operationId: updateEnvironment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EnvironmentCreate"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Environment"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [environments]
+      operationId: deleteEnvironment
+      responses:
+        "204": {description: Deleted}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/environments/{id}/state-backend:
+    parameters: [{$ref: "#/components/parameters/Id"}]
+    put:
+      tags: [accounts]
+      operationId: putStateBackend
+      summary: Bind a state backend to an environment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StateBackendInput"}
+      responses:
+        "200":
+          description: Bound (status pending until verified)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StateBackend"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/providers:
+    get:
+      tags: [providers]
+      operationId: listProviders
+      summary: Registry listing with capabilities
+      responses:
+        "200":
+          description: Providers
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ProviderInfo"}
+  /v1/connections:
+    post:
+      tags: [connections]
+      operationId: createConnection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ConnectionInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Connection"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/connections/{id}/verify:
+    post:
+      tags: [connections]
+      operationId: verifyConnection
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Check result
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Check"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/accounts:
+    post:
+      tags: [accounts]
+      operationId: createAccount
+      summary: Register a customer-supplied Tenant_Account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AccountInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Account"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/accounts/{id}/verify:
+    post:
+      tags: [accounts]
+      operationId: verifyAccount
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Check result
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Check"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/state-backends/{id}/verify:
+    post:
+      tags: [accounts]
+      operationId: verifyStateBackend
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Access, lock and encryption results
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Check"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/blueprints:
+    post:
+      tags: [blueprints]
+      operationId: createBlueprintVersion
+      summary: Save a new Blueprint version (rows are never updated)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BlueprintInput"}
+      responses:
+        "201":
+          description: New version
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Blueprint"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/blueprints/validate:
+    post:
+      tags: [blueprints]
+      operationId: validateBlueprint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BlueprintInput"}
+      responses:
+        "200":
+          description: Valid
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ValidationResult"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/blueprints/{id}/versions:
+    get:
+      tags: [blueprints]
+      operationId: listBlueprintVersions
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Versions
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Blueprint"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/policies:
+    get:
+      tags: [policies]
+      operationId: listPolicies
+      responses:
+        "200":
+          description: Policies
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Policy"}
+    put:
+      tags: [policies]
+      operationId: putPolicies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: "#/components/schemas/Policy"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Policy"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/policies/evaluate:
+    post:
+      tags: [policies]
+      operationId: evaluatePolicies
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BlueprintInput"}
+      responses:
+        "200":
+          description: Results
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/PolicyResult"}
+  /v1/deployments/plan:
+    post:
+      tags: [deployments]
+      operationId: planDeployment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PlanRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Run"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
+  /v1/deployments/apply:
+    post:
+      tags: [deployments]
+      operationId: applyDeployment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApplyRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Run"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/deployments/destroy:
+    post:
+      tags: [deployments]
+      operationId: destroyDeployment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApplyRequest"}
+      responses:
+        "202": {$ref: "#/components/responses/Run"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/deployments/{id}:
+    get:
+      tags: [deployments]
+      operationId: getDeployment
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {$ref: "#/components/responses/Run"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/deployments/{id}/approve:
+    post:
+      tags: [deployments]
+      operationId: approveDeployment
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Decision"}
+      responses:
+        "200":
+          description: Approval recorded
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/deployments/{id}/reject:
+    post:
+      tags: [deployments]
+      operationId: rejectDeployment
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Decision"}
+      responses:
+        "200":
+          description: Rejection recorded
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/deployments/{id}/cancel:
+    post:
+      tags: [deployments]
+      operationId: cancelDeployment
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {$ref: "#/components/responses/Run"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/deployments/{id}/logs:
+    get:
+      tags: [deployments]
+      operationId: getDeploymentLogs
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+        - {name: after_seq, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        "200":
+          description: Redacted log lines
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/RunLog"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/governance/profiles/{environment_id}:
+    parameters:
+      - {name: environment_id, in: path, required: true, schema: {type: string}}
+    get:
+      tags: [governance]
+      operationId: getGovernanceProfile
+      responses:
+        "200":
+          description: Profile
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GovernanceProfile"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    put:
+      tags: [governance]
+      operationId: putGovernanceProfile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/GovernanceProfile"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/GovernanceProfile"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/freezes:
+    post:
+      tags: [governance]
+      operationId: createFreeze
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Freeze"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Freeze"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /v1/change-requests:
+    post:
+      tags: [change-requests]
+      operationId: createChangeRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ChangeRequestInput"}
+      responses:
+        "201": {$ref: "#/components/responses/ChangeRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/change-requests/{id}:
+    get:
+      tags: [change-requests]
+      operationId: getChangeRequest
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {$ref: "#/components/responses/ChangeRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/change-requests/{id}/break-glass:
+    post:
+      tags: [change-requests]
+      operationId: breakGlass
+      summary: Emergency change (admin approval and reason required)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 1}
+      responses:
+        "200": {$ref: "#/components/responses/ChangeRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/change-requests/{id}/evidence:
+    get:
+      tags: [change-requests]
+      operationId: getEvidence
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Evidence bundle with checksum
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/EvidenceBundle"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/change-requests/{id}/package:
+    parameters: [{$ref: "#/components/parameters/Id"}]
+    post:
+      tags: [change-requests]
+      operationId: buildImplementationPackage
+      responses:
+        "201":
+          description: Package built
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImplementationPackage"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+    get:
+      tags: [change-requests]
+      operationId: getImplementationPackage
+      parameters:
+        - {name: format, in: query, schema: {type: string, enum: [json, csv, md], default: json}}
+      responses:
+        "200":
+          description: Package in the requested format
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ImplementationPackage"}
+            text/csv:
+              schema: {type: string}
+            text/markdown:
+              schema: {type: string}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/change-requests/{id}/ticket:
+    post:
+      tags: [change-requests]
+      operationId: createChangeTicket
+      summary: Create the ServiceNow change ticket or attach an imported reference
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ticket_ref: {type: string, description: Existing ticket number to attach instead of creating}
+      responses:
+        "200": {$ref: "#/components/responses/ChangeRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/integrations/servicenow:
+    put:
+      tags: [integrations]
+      operationId: putServiceNowIntegration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ServiceNowIntegration"}
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceNowIntegration"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/integrations/connectors/{platform}:
+    put:
+      tags: [connectors]
+      operationId: putConnectorIntegration
+      summary: Set the connector admin credential reference (admin only)
+      parameters:
+        - {name: platform, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [admin_ref]
+              properties:
+                admin_ref: {$ref: "#/components/schemas/SecretRef"}
+                config: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Check"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/connectors:
+    get:
+      tags: [connectors]
+      operationId: listConnectors
+      responses:
+        "200":
+          description: Connector catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/ConnectorInfo"}
+  /v1/connector-plugins:
+    post:
+      tags: [connectors]
+      operationId: installConnectorPlugin
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [package, signature]
+              properties:
+                package: {type: string, format: binary}
+                signature: {type: string, format: binary}
+      responses:
+        "201":
+          description: Installed
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ConnectorPlugin"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/access-requests:
+    get:
+      tags: [access-requests]
+      operationId: listAccessRequests
+      responses:
+        "200":
+          description: Access requests of the tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/AccessRequest"}
+    post:
+      tags: [access-requests]
+      operationId: createAccessRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AccessRequestInput"}
+      responses:
+        "201": {$ref: "#/components/responses/AccessRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/access-requests/{id}:
+    get:
+      tags: [access-requests]
+      operationId: getAccessRequest
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {$ref: "#/components/responses/AccessRequest"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/access-requests/{id}/approve:
+    post:
+      tags: [access-requests]
+      operationId: approveAccessRequest
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Decision"}
+      responses:
+        "200": {$ref: "#/components/responses/AccessRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/access-requests/{id}/reject:
+    post:
+      tags: [access-requests]
+      operationId: rejectAccessRequest
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Decision"}
+      responses:
+        "200": {$ref: "#/components/responses/AccessRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/access-requests/{id}/revoke:
+    post:
+      tags: [access-requests]
+      operationId: revokeAccessRequest
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200": {$ref: "#/components/responses/AccessRequest"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/access-grants:
+    get:
+      tags: [access-requests]
+      operationId: listAccessGrants
+      responses:
+        "200":
+          description: Grants of the tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/AccessGrant"}
+  /v1/observability/resources:
+    get:
+      tags: [observability]
+      operationId: listObservedResources
+      parameters: [{$ref: "#/components/parameters/EnvironmentFilter"}]
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/health:
+    get:
+      tags: [observability]
+      operationId: getHealth
+      parameters:
+        - {name: resource_id, in: query, schema: {type: array, items: {type: string}}}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/metrics:
+    get:
+      tags: [observability]
+      operationId: getMetrics
+      parameters:
+        - {name: resource_id, in: query, required: true, schema: {type: string}}
+        - {name: metric, in: query, required: true, schema: {type: string}}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/logs:
+    get:
+      tags: [observability]
+      operationId: getLogs
+      parameters:
+        - {name: resource_id, in: query, required: true, schema: {type: string}}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/traces:
+    get:
+      tags: [observability]
+      operationId: getTraces
+      parameters:
+        - {name: resource_id, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/lineage:
+    get:
+      tags: [observability]
+      operationId: getLineage
+      parameters:
+        - {name: resource_id, in: query, schema: {type: string}}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/quality:
+    get:
+      tags: [observability]
+      operationId: getQuality
+      parameters:
+        - {name: resource_id, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/observability/streams:
+    get:
+      tags: [observability]
+      operationId: getStreams
+      parameters:
+        - {name: resource_id, in: query, schema: {type: string}}
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200": {$ref: "#/components/responses/Gateway"}
+  /v1/incidents:
+    get:
+      tags: [incidents]
+      operationId: listIncidents
+      parameters:
+        - {name: state, in: query, schema: {type: string, enum: [open, acknowledged, cleared, resolved]}}
+      responses:
+        "200":
+          description: Incidents of the tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Incident"}
+  /v1/incidents/{id}/analyze:
+    post:
+      tags: [incidents]
+      operationId: analyzeIncident
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Analysis with evidence references
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentResult"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/incidents/{id}/remediations:
+    post:
+      tags: [incidents]
+      operationId: proposeRemediations
+      summary: Propose remediation actions as Blueprint diffs. Nothing is applied.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Proposals
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/RemediationAction"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/slos:
+    get:
+      tags: [sre]
+      operationId: listSlos
+      responses:
+        "200":
+          description: SLOs with attainment, error budget and burn rate
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Slo"}
+    put:
+      tags: [sre]
+      operationId: putSlos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: "#/components/schemas/Slo"}
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Slo"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/alert-rules:
+    get:
+      tags: [sre]
+      operationId: listAlertRules
+      responses:
+        "200": {$ref: "#/components/responses/ObjectList"}
+    put:
+      tags: [sre]
+      operationId: putAlertRules
+      requestBody: {$ref: "#/components/requestBodies/ObjectList"}
+      responses:
+        "200": {$ref: "#/components/responses/ObjectList"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/anomaly-jobs:
+    get:
+      tags: [sre]
+      operationId: listAnomalyJobs
+      responses:
+        "200": {$ref: "#/components/responses/ObjectList"}
+    put:
+      tags: [sre]
+      operationId: putAnomalyJobs
+      requestBody: {$ref: "#/components/requestBodies/ObjectList"}
+      responses:
+        "200": {$ref: "#/components/responses/ObjectList"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/alerts/zero-metrics:
+    get:
+      tags: [sre]
+      operationId: getAlertZeroMetrics
+      parameters:
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200":
+          description: Alert_Zero metrics
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AlertZeroMetrics"}
+  /v1/oncall/schedules:
+    put:
+      tags: [sre]
+      operationId: putOncallSchedules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: {$ref: "#/components/schemas/OncallSchedule"}
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/OncallSchedule"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /v1/standing-approvals:
+    post:
+      tags: [sre]
+      operationId: createStandingApproval
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StandingApprovalInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/StandingApproval"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/nightshift/handovers:
+    get:
+      tags: [sre]
+      operationId: listHandovers
+      responses:
+        "200":
+          description: Handover reports
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/HandoverReport"}
+  /v1/delivery/runs:
+    get:
+      tags: [delivery]
+      operationId: listDeliveryRuns
+      responses:
+        "200": {$ref: "#/components/responses/ObjectList"}
+  /v1/delivery/dora:
+    get:
+      tags: [delivery]
+      operationId: getDora
+      parameters:
+        - {$ref: "#/components/parameters/From"}
+        - {$ref: "#/components/parameters/To"}
+      responses:
+        "200":
+          description: DORA metrics, or `no_data`
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Dora"}
+  /v1/security/findings:
+    get:
+      tags: [delivery]
+      operationId: listSecurityFindings
+      responses:
+        "200": {$ref: "#/components/responses/ObjectList"}
+  /v1/security/findings/import:
+    post:
+      tags: [delivery]
+      operationId: importSecurityFindings
+      summary: Import SARIF, CycloneDX, SPDX, Trivy JSON or gitleaks JSON
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+          application/sarif+json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: Import summary
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  imported: {type: integer}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/hooks/delivery/{source}:
+    post:
+      tags: [webhooks]
+      operationId: deliveryWebhook
+      summary: Signed delivery webhook (GitHub Actions, GitLab CI, Jenkins, Azure DevOps)
+      security: [{hmacSignature: []}]
+      parameters:
+        - {name: source, in: path, required: true, schema: {type: string, enum: [github, gitlab, jenkins, azuredevops]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "202": {description: Accepted}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/hooks/dataobs/incidents:
+    post:
+      tags: [webhooks]
+      operationId: dataobsIncidentWebhook
+      summary: Signed DataObs incident intake. Tenant is resolved from the registration.
+      security: [{hmacSignature: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "202": {description: Accepted}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /v1/agents/workflow:
+    post:
+      tags: [agents]
+      operationId: runAgentWorkflow
+      summary: Run the agent workflow. Agents can read, generate and validate only.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentResult"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
+  /v1/agents/{type}:
+    post:
+      tags: [agents]
+      operationId: runAgent
+      parameters:
+        - {name: type, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: Result
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AgentResult"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
+  /v1/audit/events:
+    get:
+      tags: [audit]
+      operationId: listAuditEvents
+      parameters:
+        - {name: resource_type, in: query, schema: {type: string}}
+        - {name: resource_id, in: query, schema: {type: string}}
+        - {name: after_seq, in: query, schema: {type: integer, minimum: 0}}
+      responses:
+        "200":
+          description: Events of the tenant (append-only log)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/AuditEvent"}
+  /v1/usage:
+    get:
+      tags: [usage]
+      operationId: getUsage
+      responses:
+        "200":
+          description: Usage and quotas of the tenant
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Usage"}
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: OIDC JWT or static API token. The tenant is derived from this credential only.
+    hmacSignature:
+      type: apiKey
+      in: header
+      name: X-DPE-Signature
+      description: HMAC over the body using a per-tenant secret reference.
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string}
+    From:
+      name: from
+      in: query
+      schema: {type: string, format: date-time}
+    To:
+      name: to
+      in: query
+      schema: {type: string, format: date-time}
+    EnvironmentFilter:
+      name: environment_id
+      in: query
+      schema: {type: string}
+  requestBodies:
+    Named:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/NamedInput"}
+    ObjectList:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {type: object, additionalProperties: true}
+  responses:
+    Unauthorized:
+      description: Missing, malformed, expired or invalid credential. No detail about which check failed.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Forbidden:
+      description: Role lacks permission, tenant id mismatch, or `tenant_suspended`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    NotFound:
+      description: Missing resource, or a resource of another tenant (identical body).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Conflict:
+      description: >
+        Rule conflict. Codes include `governance_blocked`, `approval_required`, `plan_stale`,
+        `ticket_invalid`, `ticket_unverified`, `standing_approval_prohibited`, `approvals_incomplete`,
+        `external_write_prohibited`.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Unprocessable:
+      description: >
+        Validation failure. Codes include `account_mismatch`, `plugin_rejected`; unsupported component
+        or mode for a provider; full list of Blueprint errors.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    QuotaExceeded:
+      description: Quota exceeded (`quota_exceeded`, with the quota name).
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    Named:
+      description: Resource
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Named"}
+    NamedList:
+      description: Resources of the tenant
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {$ref: "#/components/schemas/Named"}
+    ObjectList:
+      description: Items
+      content:
+        application/json:
+          schema:
+            type: array
+            items: {type: object, additionalProperties: true}
+    Run:
+      description: Deployment run
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/DeploymentRun"}
+    ChangeRequest:
+      description: Change request
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/ChangeRequest"}
+    AccessRequest:
+      description: Access request
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/AccessRequest"}
+    Gateway:
+      description: Gateway result. `observability_status` is `degraded` when DataObs is unreachable.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/GatewayResult"}
+  schemas:
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string}
+        message: {type: string}
+        details:
+          type: array
+          items: {type: object, additionalProperties: true}
+    SecretRef:
+      type: object
+      description: Reference only. Never a value.
+      required: [backend, name, scope]
+      properties:
+        backend: {type: string, enum: [aws_secrets_manager, gcp_secret_manager, azure_key_vault, env]}
+        name: {type: string}
+        scope: {type: string, description: Tenant id}
+    Me:
+      type: object
+      required: [tenant_id, user_id, role, tenant_status, permissions]
+      properties:
+        tenant_id: {type: string}
+        user_id: {type: string}
+        role: {$ref: "#/components/schemas/Role"}
+        tenant_status: {type: string, enum: [active, suspended]}
+        permissions:
+          type: array
+          items: {type: string, enum: [read, write, approve, admin]}
+    Role:
+      type: string
+      enum: [viewer, builder, approver, admin]
+    TenantCreate:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1}
+        settings: {$ref: "#/components/schemas/TenantSettings"}
+    TenantSettings:
+      type: object
+      properties:
+        separation_of_duties: {type: boolean}
+        observability_mode: {type: string, enum: [shared, dedicated]}
+        refresh_interval: {type: integer, minimum: 1}
+    Tenant:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        status: {type: string, enum: [active, suspended]}
+        settings: {$ref: "#/components/schemas/TenantSettings"}
+        created_at: {type: string, format: date-time}
+    NamedInput:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1}
+        parent_id: {type: string}
+    Named:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        parent_id: {type: string}
+    PromotionPath:
+      type: object
+      required: [ordered_environment_ids]
+      properties:
+        ordered_environment_ids:
+          type: array
+          items: {type: string}
+    EnvironmentCreate:
+      type: object
+      required: [name, project_id, provider_id, region]
+      properties:
+        name: {type: string}
+        project_id: {type: string}
+        provider_id: {type: string}
+        region: {type: string}
+        policy_profile: {type: string}
+        account_id: {type: string}
+        production: {type: boolean}
+    Environment:
+      allOf:
+        - $ref: "#/components/schemas/EnvironmentCreate"
+        - type: object
+          required: [id]
+          properties:
+            id: {type: string}
+    ProviderInfo:
+      type: object
+      required: [provider_id, contract_version, capabilities]
+      properties:
+        provider_id: {type: string}
+        contract_version: {type: string}
+        capabilities:
+          type: array
+          items:
+            type: object
+            required: [component, modes]
+            properties:
+              component: {$ref: "#/components/schemas/ComponentType"}
+              modes:
+                type: array
+                items: {type: string}
+    ComponentType:
+      type: string
+      enum: [streaming, rdbms, search, object_storage, compute, observability]
+    ConnectionInput:
+      type: object
+      required: [provider_id, secret_ref]
+      properties:
+        provider_id: {type: string}
+        secret_ref: {$ref: "#/components/schemas/SecretRef"}
+        metadata: {type: object, additionalProperties: true}
+    Connection:
+      allOf:
+        - $ref: "#/components/schemas/ConnectionInput"
+        - type: object
+          required: [id, status]
+          properties:
+            id: {type: string}
+            status: {type: string}
+            verified_at: {type: string, format: date-time}
+    Check:
+      type: object
+      required: [ok]
+      properties:
+        ok: {type: boolean}
+        checks:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              ok: {type: boolean}
+              message: {type: string}
+    AccountInput:
+      type: object
+      required: [provider_id, external_id, connection_id]
+      properties:
+        provider_id: {type: string}
+        external_id: {type: string, description: Account, subscription or project id}
+        connection_id: {type: string}
+    Account:
+      allOf:
+        - $ref: "#/components/schemas/AccountInput"
+        - type: object
+          required: [id, status]
+          properties:
+            id: {type: string}
+            status: {type: string}
+            verified_at: {type: string, format: date-time}
+    StateBackendInput:
+      type: object
+      required: [strategy, account_id]
+      properties:
+        strategy: {type: string, enum: [tenant_account, tfc_workspace, platform_managed]}
+        account_id: {type: string}
+        config:
+          type: object
+          description: Non-secret settings (bucket, table, workspace id).
+          additionalProperties: true
+    StateBackend:
+      allOf:
+        - $ref: "#/components/schemas/StateBackendInput"
+        - type: object
+          required: [id, status]
+          properties:
+            id: {type: string}
+            status: {type: string, enum: [pending, active, failed]}
+            verified_at: {type: string, format: date-time}
+    ComponentSpec:
+      type: object
+      required: [type, mode]
+      properties:
+        type: {$ref: "#/components/schemas/ComponentType"}
+        mode: {type: string}
+        settings: {type: object, additionalProperties: true}
+    BlueprintInput:
+      type: object
+      required: [project_id, environment_id, components]
+      properties:
+        project_id: {type: string}
+        environment_id: {type: string}
+        components:
+          type: array
+          items: {$ref: "#/components/schemas/ComponentSpec"}
+        constraints: {type: object, additionalProperties: true}
+    Blueprint:
+      allOf:
+        - $ref: "#/components/schemas/BlueprintInput"
+        - type: object
+          required: [id, version]
+          properties:
+            id: {type: string}
+            version: {type: integer, minimum: 1}
+            status: {type: string, enum: [draft, validated]}
+    ValidationResult:
+      type: object
+      required: [valid, errors]
+      properties:
+        valid: {type: boolean}
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              component: {type: string}
+              provider_id: {type: string}
+              message: {type: string}
+    Policy:
+      type: object
+      required: [id, severity, rule]
+      properties:
+        id: {type: string}
+        scope: {type: string, enum: [default, tenant]}
+        severity: {type: string, enum: [info, warning, blocking]}
+        non_overridable: {type: boolean}
+        rule: {type: object, additionalProperties: true}
+    PolicyResult:
+      type: object
+      required: [rule_id, severity, passed]
+      properties:
+        rule_id: {type: string}
+        severity: {type: string}
+        passed: {type: boolean}
+        message: {type: string}
+        remediation: {type: string}
+    PlanRequest:
+      type: object
+      required: [blueprint_id, blueprint_version]
+      properties:
+        blueprint_id: {type: string}
+        blueprint_version: {type: integer}
+    ApplyRequest:
+      type: object
+      required: [plan_run_id, blueprint_version]
+      properties:
+        plan_run_id: {type: string}
+        blueprint_version: {type: integer}
+        change_request_id: {type: string}
+    Decision:
+      type: object
+      properties:
+        comment: {type: string}
+    Approval:
+      type: object
+      required: [id, run_id, type, decision, approver]
+      properties:
+        id: {type: string}
+        run_id: {type: string}
+        type: {type: string, enum: [apply, destroy]}
+        decision: {type: string, enum: [approved, rejected]}
+        approver: {type: string}
+        comment: {type: string}
+        decided_at: {type: string, format: date-time}
+    DeploymentRun:
+      type: object
+      required: [id, action, status, blueprint_version]
+      properties:
+        id: {type: string}
+        action: {type: string, enum: [plan, apply, destroy]}
+        blueprint_id: {type: string}
+        blueprint_version: {type: integer}
+        plan_run_id: {type: string}
+        status:
+          type: string
+          enum: [draft, validated, plan_queued, planned, policy_checked, approved, rejected,
+                 apply_queued, applied, failed, cancelled, interrupted, needs_review]
+        attempts: {type: integer}
+        requested_by: {type: string}
+        outputs:
+          type: object
+          description: Redacted. Sensitive outputs are masked.
+          additionalProperties: true
+        policy_results:
+          type: array
+          items: {$ref: "#/components/schemas/PolicyResult"}
+    RunLog:
+      type: object
+      required: [seq, ts, level, message]
+      properties:
+        seq: {type: integer}
+        ts: {type: string, format: date-time}
+        level: {type: string}
+        message: {type: string, description: Redacted}
+    ChangeWindow:
+      type: object
+      required: [start, end]
+      properties:
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time}
+        recurrence: {type: [string, "null"]}
+    GovernanceProfile:
+      type: object
+      required: [required_approvals]
+      properties:
+        required_approvals: {type: integer, minimum: 0}
+        allowed_windows:
+          type: array
+          items: {$ref: "#/components/schemas/ChangeWindow"}
+        freeze_active: {type: boolean}
+        require_ticket: {type: boolean}
+        ticket_system: {type: [string, "null"], enum: [servicenow, jira, null]}
+        allow_standing_approvals: {type: boolean}
+        drift_schedule: {type: [string, "null"]}
+        require_predecessor_applied: {type: boolean}
+        allow_external_write: {type: boolean}
+    Freeze:
+      type: object
+      required: [environment_ids, start, end]
+      properties:
+        environment_ids:
+          type: array
+          items: {type: string}
+        start: {type: string, format: date-time}
+        end: {type: string, format: date-time}
+        reason: {type: string}
+    ChangeRequestInput:
+      type: object
+      required: [environment_id, blueprint_version, plan_run_id]
+      properties:
+        environment_id: {type: string}
+        blueprint_version: {type: integer}
+        plan_run_id: {type: string}
+        ticket_ref: {type: string}
+    ChangeRequest:
+      type: object
+      required: [id, environment_id, kind, state]
+      properties:
+        id: {type: string}
+        environment_id: {type: string}
+        kind: {type: string, enum: [standard, break_glass]}
+        blueprint_version: {type: integer}
+        plan_run_id: {type: string}
+        ticket_ref: {type: string}
+        state: {type: string}
+        reason: {type: string}
+        unmet_conditions:
+          type: array
+          items: {type: string, enum: [predecessor, approvals, window, freeze, ticket, policy]}
+        evidence_ref: {type: string}
+        evidence_checksum: {type: string}
+    EvidenceBundle:
+      type: object
+      required: [checksum, content]
+      properties:
+        checksum: {type: string}
+        content: {type: object, additionalProperties: true}
+        notice: {type: string, description: KJC InfoTech copyright notice}
+    ImplementationPackage:
+      type: object
+      required: [id, change_request_id, version, content, checksum]
+      properties:
+        id: {type: string}
+        change_request_id: {type: string}
+        version: {type: integer}
+        content: {type: object, additionalProperties: true}
+        checksum: {type: string}
+        ticket_ref: {type: string}
+    ServiceNowIntegration:
+      type: object
+      required: [instance_url, client_ref]
+      properties:
+        instance_url: {type: string, format: uri}
+        client_ref: {$ref: "#/components/schemas/SecretRef"}
+        field_mapping: {type: object, additionalProperties: {type: string}}
+        state_mapping: {type: object, additionalProperties: {type: string}}
+    ConnectorInfo:
+      type: object
+      required: [platform_id, contract_version, capabilities]
+      properties:
+        platform_id: {type: string}
+        contract_version: {type: string}
+        capabilities:
+          type: object
+          properties:
+            access_modes:
+              type: array
+              items: {type: string, enum: [read, write]}
+            scope_types:
+              type: array
+              items: {type: string}
+            auth_methods:
+              type: array
+              items: {type: string}
+        data_owner: {type: [string, "null"]}
+    ConnectorPlugin:
+      type: object
+      required: [id, platform_id, version, signature_valid]
+      properties:
+        id: {type: string}
+        platform_id: {type: string}
+        version: {type: string}
+        manifest: {type: object, additionalProperties: true}
+        signature_valid: {type: boolean}
+        installed_at: {type: string, format: date-time}
+    AccessRequestInput:
+      type: object
+      required: [platform_id, access_mode, scope, justification, duration]
+      properties:
+        platform_id: {type: string}
+        access_mode: {type: string, enum: [read, write]}
+        scope: {type: object, additionalProperties: true}
+        justification: {type: string, minLength: 1}
+        duration: {type: string, description: ISO 8601 duration}
+    AccessRequest:
+      allOf:
+        - $ref: "#/components/schemas/AccessRequestInput"
+        - type: object
+          required: [id, state, requested_by]
+          properties:
+            id: {type: string}
+            requested_by: {type: string}
+            state:
+              type: string
+              enum: [submitted, policy_checked, pending_approval, approved, rejected, granting,
+                     active, review_due, expired, revoked, failed]
+            policy_results:
+              type: array
+              items: {$ref: "#/components/schemas/PolicyResult"}
+            plan_preview:
+              type: array
+              items: {type: string}
+              description: Exact statements from `plan_grant`, secret-free.
+            approvals:
+              type: array
+              items:
+                type: object
+                properties:
+                  approver: {type: string}
+                  kind: {type: string, enum: [tenant_approver, data_owner]}
+                  decision: {type: string}
+                  comment: {type: string}
+            decided_at: {type: string, format: date-time}
+    AccessGrant:
+      type: object
+      required: [id, request_id, platform_id, state]
+      properties:
+        id: {type: string}
+        request_id: {type: string}
+        platform_id: {type: string}
+        granted_mode: {type: string, enum: [read, write]}
+        granted_scope: {type: object, additionalProperties: true}
+        expires_at: {type: string, format: date-time}
+        next_review_at: {type: string, format: date-time}
+        state: {type: string}
+        resource_id: {type: string}
+    Evidence:
+      type: object
+      required: [source, observed_at, metric]
+      properties:
+        source: {type: string}
+        observed_at: {type: string, format: date-time}
+        metric: {type: string}
+        value: {}
+    HealthStatus:
+      type: object
+      required: [state, evidence]
+      properties:
+        state: {type: string, enum: [healthy, degraded, unhealthy, unknown]}
+        evidence:
+          type: array
+          items: {$ref: "#/components/schemas/Evidence"}
+    GatewayResult:
+      type: object
+      required: [observability_status]
+      properties:
+        observability_status: {type: string, enum: [ok, degraded, unsupported_version]}
+        data: {}
+    Incident:
+      type: object
+      required: [id, severity, title, state, opened_at]
+      properties:
+        id: {type: string}
+        resource_id: {type: string}
+        severity: {type: string}
+        title: {type: string}
+        state: {type: string, enum: [open, acknowledged, cleared, resolved]}
+        opened_at: {type: string, format: date-time}
+        cleared_at: {type: string, format: date-time}
+        alert_count: {type: integer}
+        source_ref: {type: string}
+    RemediationAction:
+      type: object
+      required: [id, incident_id, summary, blueprint_diff, impact, risk]
+      properties:
+        id: {type: string}
+        incident_id: {type: string}
+        summary: {type: string}
+        blueprint_diff: {type: object, additionalProperties: true}
+        impact: {type: string}
+        risk: {type: string, enum: [low, medium, high]}
+    AgentResult:
+      type: object
+      required: [output, fallback]
+      properties:
+        output: {type: object, additionalProperties: true}
+        fallback: {type: boolean}
+    Slo:
+      type: object
+      required: [resource_id, target, window, indicator]
+      properties:
+        id: {type: string}
+        resource_id: {type: string}
+        target: {type: number, exclusiveMinimum: 0, exclusiveMaximum: 1}
+        window: {type: string}
+        indicator: {type: string}
+        attainment: {type: number}
+        error_budget_remaining: {type: number}
+        burn_rate: {type: number}
+    AlertZeroMetrics:
+      type: object
+      properties:
+        volume: {type: integer}
+        deduplication_ratio: {type: number}
+        suppressed_count: {type: integer}
+        actionable_backlog: {type: integer}
+        observability_status: {type: string}
+    OncallSchedule:
+      type: object
+      required: [rotation, escalation]
+      properties:
+        id: {type: string}
+        rotation: {type: array, items: {type: object, additionalProperties: true}}
+        escalation: {type: array, items: {type: string}}
+        business_hours: {type: object, additionalProperties: true}
+    StandingApprovalInput:
+      type: object
+      required: [scope, expires_at, max_uses]
+      properties:
+        scope:
+          type: object
+          properties:
+            environment_ids: {type: array, items: {type: string}}
+            resource_types: {type: array, items: {type: string}}
+            runbook_ids: {type: array, items: {type: string}}
+        risk_ceiling: {type: string, enum: [low], default: low}
+        expires_at: {type: string, format: date-time}
+        max_uses: {type: integer, minimum: 1}
+    StandingApproval:
+      allOf:
+        - $ref: "#/components/schemas/StandingApprovalInput"
+        - type: object
+          required: [id, created_by]
+          properties:
+            id: {type: string}
+            uses: {type: integer}
+            created_by: {type: string}
+    HandoverReport:
+      type: object
+      required: [id, period_start, period_end, content]
+      properties:
+        id: {type: string}
+        period_start: {type: string, format: date-time}
+        period_end: {type: string, format: date-time}
+        content:
+          type: object
+          properties:
+            incidents_handled: {type: array, items: {type: string}}
+            actions_taken: {type: array, items: {type: string}}
+            open_incidents: {type: array, items: {type: string}}
+            pending_decisions: {type: array, items: {type: string}}
+            notice: {type: string}
+    Dora:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok, no_data]}
+        deployment_frequency_per_day: {type: number}
+        lead_time_seconds_median: {type: number}
+        change_failure_rate: {type: number}
+        time_to_restore_seconds_median: {type: number}
+    AuditEvent:
+      type: object
+      required: [id, seq, tenant_id, actor_type, actor_id, action, resource_type, resource_id, ts, hash]
+      properties:
+        id: {type: string}
+        seq: {type: integer}
+        tenant_id: {type: string}
+        actor_type: {type: string, enum: [user, agent, system]}
+        actor_id: {type: string}
+        action: {type: string}
+        resource_type: {type: string}
+        resource_id: {type: string}
+        ts: {type: string, format: date-time}
+        metadata: {type: object, additionalProperties: true}
+        prev_hash: {type: string}
+        hash: {type: string}
+    Usage:
+      type: object
+      properties:
+        records:
+          type: array
+          items:
+            type: object
+            properties:
+              kind: {type: string}
+              quantity: {type: number}
+              resource_id: {type: string}
+              ts: {type: string, format: date-time}
+        quotas:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              limit: {type: number}
+              used: {type: number}

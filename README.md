@@ -115,7 +115,12 @@ See `docs/agent-architecture.md` for the deterministic MVP agent orchestration l
 
 ## License
 
-MIT License.  See `LICENSE` file for details.
+DPE is proprietary software owned by **KJC InfoTech Limited**. It is not open source.
+The source may be publicly visible, but no license to use, copy, modify or distribute it is
+granted without prior written permission from KJC InfoTech Limited. See `LICENSE`.
+Third-party components keep their own licenses; see `NOTICE` and `THIRD_PARTY_LICENSES.md`.
+
+Copyright (c) 2026 KJC InfoTech Limited. All rights reserved.
 
 ## Frontend MVP
 

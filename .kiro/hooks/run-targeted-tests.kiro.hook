@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "name": "Run targeted tests on save",
+  "description": "When a Python or frontend source file is saved, run only the tests that cover that file.",
+  "version": "1",
+  "when": {
+    "type": "fileEdited",
+    "patterns": ["src/**/*.py", "tests/**/*.py", "frontend/**/*.ts", "frontend/**/*.tsx"]
+  },
+  "then": {
+    "type": "askAgent",
+    "prompt": "A source file was saved. Find the test file(s) that cover it (Python: tests/test_<module>.py via pytest; frontend: the co-located *.test.ts(x) via `npx vitest run <file>`). Run only those tests, never the whole suite. If no test exists, say so and do nothing else. Report failures briefly."
+  }
+}
