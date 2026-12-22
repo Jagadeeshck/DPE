@@ -39,6 +39,7 @@ DEV_TOOL_EXCEPTIONS: Dict[str, str] = {
     "ansible-core": "dependency of ansible-lint, development only",
     "yamllint": "GPL-3.0 dependency of ansible-lint, development only",
     "ansible": "dependency of ansible-lint, development only",
+    "caniuse-lite": "CC-BY-4.0 browser-support data, build-time only (via browserslist), not shipped",
 }
 
 # Our own packages are proprietary.

@@ -44,3 +44,9 @@ def test_npm_scan_flags_disallowed(tmp_path):
     pkg.mkdir(parents=True)
     (pkg / "package.json").write_text(json.dumps({"name": "bad", "license": "GPL-3.0"}))
     assert violations(scan_npm(tmp_path)) == [("bad", "GPL-3.0")]
+
+
+def test_caniuse_lite_exception_is_explicit_and_narrow():
+    assert violations([("caniuse-lite", "CC-BY-4.0")]) == []
+    assert violations([("caniuse-lite", "CC-BY-4.0")], exceptions={}) != []
+    assert violations([("other-data", "CC-BY-4.0")]) == [("other-data", "CC-BY-4.0")]
