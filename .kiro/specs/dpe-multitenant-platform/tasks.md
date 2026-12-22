@@ -208,10 +208,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 11.2 Implement Observability Gateway and health derivation
     - Tenant-scoped query builder with fixed tenant filter and index pattern, Kibana space per tenant, timeouts and circuit breaker, degraded status, `derive_health` with evidence
     - _Requirements: 1.9, 9.8, 9.9, 9.10, 12.5, 12.8_
-  - [~] 11.3 Implement delivery and DevSecOps ingestion
+  - [x] 11.3 Implement delivery and DevSecOps ingestion
     - Signed webhooks and normalizers for GitHub Actions, GitLab CI, Jenkins and Azure DevOps; SARIF, CycloneDX, image and secret scan importers; `compute_dora`; `correlate`; no-data results
     - _Requirements: 19.1, 19.2, 19.3, 19.4, 19.5, 19.6, 19.7, 19.8, 19.9, 19.10, 19.11, 19.12_
-  - [~] 11.4 Implement SRE operations
+  - [x] 11.4 Implement SRE operations
     - Alert rules, ML anomaly jobs, SLO and burn rate, Cases via gateway; `AlertCorrelator` with change-window suppression; on-call schedules; standing approvals; Night_Shift scheduler; runbook catalog; handover reports
     - _Requirements: 20.1, 20.2, 20.3, 20.4, 20.5, 20.6, 20.7, 20.8, 20.9, 20.10, 20.11, 20.12, 20.14, 20.15_
   - [x]* 11.5 Write property test for tenant-bound collector configuration
@@ -223,28 +223,28 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x]* 11.7 Write property test for health derivation
     - **Property 24: Health derivation never invents health**
     - **Validates: Requirements 12.5, 12.8, 19.11**
-  - [ ]* 11.8 Write property test for DORA metrics
+  - [x]* 11.8 Write property test for DORA metrics
     - **Property 35: DORA metrics are consistent with events**
     - **Validates: Requirements 19.5, 19.11**
-  - [ ]* 11.9 Write property test for delivery correlation
+  - [x]* 11.9 Write property test for delivery correlation
     - **Property 36: Delivery correlation window**
     - **Validates: Requirements 19.8**
-  - [ ]* 11.10 Write property test for webhook signatures
+  - [x]* 11.10 Write property test for webhook signatures
     - **Property 37: Webhook signature verification**
     - **Validates: Requirements 19.12**
-  - [ ]* 11.11 Write property test for SLO calculations
+  - [x]* 11.11 Write property test for SLO calculations
     - **Property 38: SLO calculations**
     - **Validates: Requirements 20.2, 20.3**
-  - [ ]* 11.12 Write property test for alert grouping
+  - [x]* 11.12 Write property test for alert grouping
     - **Property 39: Alert grouping conserves alerts**
     - **Validates: Requirements 20.5, 20.6, 20.7**
-  - [ ]* 11.13 Write property test for standing approval scope
+  - [x]* 11.13 Write property test for standing approval scope
     - **Property 40: Standing approval scope**
     - **Validates: Requirements 20.9, 20.10, 20.11**
-  - [ ]* 11.14 Write property test for handover reports
+  - [x]* 11.14 Write property test for handover reports
     - **Property 41: Handover report completeness**
     - **Validates: Requirements 20.12**
-  - [ ]* 11.15 Write property test for on-call resolution
+  - [x]* 11.15 Write property test for on-call resolution
     - **Property 42: On-call resolution**
     - **Validates: Requirements 20.14**
 

@@ -6,9 +6,16 @@ from dpe_obs.delivery import (
 from dpe_obs.gateway import CircuitBreaker, ElasticsearchGateway
 from dpe_obs.health import derive_health
 from dpe_obs.models import GatewayResult, HealthStatus, Observation
+from dpe_obs.sre import (
+    AlertCorrelator, InMemorySreRepository, NightShiftScheduler, SloMonitor, SreManager, StandingApprovalProhibited,
+    authorize_runbook_action, build_handover, compute_slo, create_standing_approval, resolve_oncall,
+)
 from dpe_obs.version import VersionStatus, detect_versions, evaluate_versions
 
 __all__ = [
+    "AlertCorrelator", "InMemorySreRepository", "NightShiftScheduler", "SloMonitor", "SreManager",
+    "StandingApprovalProhibited", "authorize_runbook_action", "build_handover", "compute_slo",
+    "create_standing_approval", "resolve_oncall",
     "CircuitBreaker", "DeliveryEvent", "DeliveryWebhookIngestor", "Dora", "ElasticsearchGateway", "SecurityFinding",
     "GatewayResult", "HealthStatus", "Observation", "VersionStatus", "compute_dora", "correlate",
     "delivery_event_from_run", "derive_health", "detect_versions", "evaluate_versions", "security_gate",
