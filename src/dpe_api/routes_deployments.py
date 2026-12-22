@@ -232,7 +232,8 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
         raise not_found()
     check_quota(tenant_repo, "concurrent_runs")
     _active_account_check(tenant_repo, environment, None)
-    run = tenant_repo.runs.create(blueprint.id, action, plan_run_id=plan_run.id, enforce_quota=True)
+    run = tenant_repo.runs.create(blueprint.id, action, plan_run_id=plan_run.id, incident_id=plan_run.incident_id,
+                                  enforce_quota=True)
     if run is None:
         raise not_found()
     background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint, action.value)

@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confirm the change before the next public release.
 
 ### Added
+- Incident intake and remediation (REST API v1.2.0): signed DataObs incident webhook (HMAC from a per-tenant
+  SecretRef, 401 and a security audit event on a bad signature), incident list and detail, analysis and remediation
+  proposals, remediation selection as a normal blueprint change and plan run linked to the incident, clearance after
+  the observation window, day-2 changes (scale, config change, upgrade, destroy) and notification channels with
+  SecretRefs (`src/dpe_api/incidents/`).
 - Provider contract, `ProviderRegistry`, conformance suite and AWS, GCP and Azure adapters (`src/dpe_providers/`),
   per-component Terraform modules with tenant tags, blueprint roots and state bootstrap modules. Azure gains a VNet,
   NSGs, private DNS and private endpoints.

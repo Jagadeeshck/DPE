@@ -113,3 +113,20 @@ Example response:
   ]
 }
 ```
+
+## Incidents, remediation and day-2 changes (v1)
+Routes under `/v1`, tenant from the credential only. Contract: `docs/contracts/rest-api-v1.yaml` 1.2.0.
+- `PUT /integrations/dataobs` (admin) stores the webhook registration: a SecretRef scoped to the tenant that points at
+  the HMAC key. The response carries `registration_id`.
+- `POST /hooks/dataobs/incidents` takes `X-DPE-Registration` (the registration id) and `X-DPE-Signature`
+  (`sha256=<hex>`, HMAC-SHA256 over the raw body). A bad signature returns 401 and appends the audit event
+  `security.webhook_signature_invalid` to the tenant. The same `incident_id` is never stored twice.
+- `GET /incidents`, `GET /incidents/{id}`, `POST /incidents/{id}/analyze`, `GET|POST /incidents/{id}/remediations`.
+  Proposals are stored. Nothing is applied.
+- `POST /incidents/{id}/remediations/{remediation_id}/select` creates blueprint version N+1 and a plan run linked to
+  the incident. Approve and apply with the normal `/deployments/*` routes.
+- `POST /incidents/{id}/evaluate-clearance` records `cleared` after the observation window (tenant setting
+  `incident_observation_window_seconds`, default 900) when the observation source reports healthy.
+- `POST /environments/{id}/day2-changes` with `operation` `scale`, `config_change`, `upgrade` or `destroy`.
+- `GET|POST /notification-channels`, `DELETE /notification-channels/{id}` (admin). Channels hold a SecretRef, never a
+  secret value. No sender is configured by default, so nothing is delivered until deployment injects one.

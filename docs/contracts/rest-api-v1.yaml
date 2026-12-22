@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.1.1
+  version: 1.2.0
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.1.1. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.2.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -16,6 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
+    - 1.2.0 (additive): incident intake and remediation. `GET /v1/incidents/{id}`, `GET` remediations, `POST /v1/incidents/{id}/remediations/{remediation_id}/select`, `POST /v1/incidents/{id}/evaluate-clearance`, `POST /v1/environments/{id}/day2-changes`, `GET`/`POST /v1/notification-channels`, `DELETE /v1/notification-channels/{id}`, `PUT /v1/integrations/dataobs`. The DataObs webhook now documents its headers and returns the incident. Optional fields `environment_id` on `Incident` and `remediation_id`, `state`, `base_blueprint_version`, `environment_id`, `run_id`, `blueprint_id`, `outcome` on `RemediationAction`; `observability_status` and `task_id` on the analyze response. Run bodies already carry `incident_id`; the apply run of a remediation is now linked too.
     - 1.1.1: workspace and environment `PUT` and `DELETE` are implemented (no longer 501) and document `409` for rule conflicts. Environment `PUT` ignores `project_id` and `account_id` in the body and changes `type` only when `production` is sent.
     - 1.1.0: optional `type` on `Decision`, optional `account_id` on `PlanRequest`, `PUT /v1/quotas`, `totals` on `Usage`.
     - 1.0.0: initial version.
@@ -976,10 +977,24 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/Incident"}
+  /v1/incidents/{id}:
+    get:
+      tags: [incidents]
+      operationId: getIncident
+      summary: Incident with its stored remediation proposals.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Incident
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Incident"}
+        "404": {$ref: "#/components/responses/NotFound"}
   /v1/incidents/{id}/analyze:
     post:
       tags: [incidents]
       operationId: analyzeIncident
+      summary: Analyze with evidence read through the gateway. A degraded gateway yields no causes, never invented ones.
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200":
@@ -988,12 +1003,35 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AgentResult"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
   /v1/incidents/{id}/remediations:
+    get:
+      tags: [incidents]
+      operationId: listRemediations
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Stored proposals of the incident
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/RemediationAction"}
+        "404": {$ref: "#/components/responses/NotFound"}
     post:
       tags: [incidents]
       operationId: proposeRemediations
-      summary: Propose remediation actions as Blueprint diffs. Nothing is applied.
+      summary: Propose remediation actions as Blueprint diffs and store them. Nothing is applied. Idempotent per action and blueprint version.
       parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                environment_id: {type: string, description: "Used only when the incident has no environment"}
+                tenant_id: {type: string}
       responses:
         "200":
           description: Proposals
@@ -1002,7 +1040,155 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/RemediationAction"}
+        "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
+  /v1/incidents/{id}/remediations/{remediation_id}/select:
+    post:
+      tags: [incidents]
+      operationId: selectRemediation
+      summary: >
+        Create Blueprint version N+1 from the stored diff and a plan run linked to the incident. Nothing is applied.
+        Policy, approval and apply follow the deployment routes. Conflict codes `remediation_stale`,
+        `remediation_already_selected`, `account_mismatch`.
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+        - {name: remediation_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "202":
+          description: Remediation, new Blueprint and plan run
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  remediation: {$ref: "#/components/schemas/RemediationAction"}
+                  blueprint: {$ref: "#/components/schemas/Blueprint"}
+                  run: {$ref: "#/components/schemas/DeploymentRun"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "429": {$ref: "#/components/responses/QuotaExceeded"}
+  /v1/incidents/{id}/evaluate-clearance:
+    post:
+      tags: [incidents]
+      operationId: evaluateIncidentClearance
+      summary: >
+        Record clearance after the observation window (tenant setting `incident_observation_window_seconds`, default 900)
+        when the observation source reports healthy. Unknown evidence never changes state. Conflict code
+        `no_completed_remediation`.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Clearance result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, run_id]
+                properties:
+                  status: {type: string, enum: [observing, cleared, not_cleared, unknown]}
+                  run_id: {type: string}
+                  observe_until: {type: string, format: date-time}
+                  incident: {$ref: "#/components/schemas/Incident"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+  /v1/environments/{id}/day2-changes:
+    post:
+      tags: [incidents]
+      operationId: createDay2Change
+      summary: >
+        Day-2 operation as a normal change. `scale`, `config_change` and `upgrade` create Blueprint version N+1 and a
+        plan run. `destroy` plans the latest Blueprint with `outputs.day2_operation = destroy` and creates no version.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Day2Change"}
+      responses:
+        "202":
+          description: Plan run (and the new Blueprint)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  operation: {type: string}
+                  blueprint: {$ref: "#/components/schemas/Blueprint"}
+                  run: {$ref: "#/components/schemas/DeploymentRun"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/notification-channels:
+    get:
+      tags: [incidents]
+      operationId: listNotificationChannels
+      responses:
+        "200":
+          description: Channels of the tenant (admin)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/NotificationChannel"}
+    post:
+      tags: [incidents]
+      operationId: createNotificationChannel
+      summary: Admin only. The channel holds a SecretRef scoped to the tenant; a plaintext secret-like config key is rejected.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NotificationChannelInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationChannel"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/notification-channels/{id}:
+    delete:
+      tags: [incidents]
+      operationId: deleteNotificationChannel
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "204": {description: Deleted}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/integrations/dataobs:
+    put:
+      tags: [integrations]
+      operationId: putDataObsRegistration
+      summary: Admin only. Create or replace the webhook registration. The HMAC key is a SecretRef scoped to the tenant.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [secret_ref]
+              properties:
+                secret_ref: {$ref: "#/components/schemas/SecretRef"}
+                tenant_id: {type: string}
+      responses:
+        "200":
+          description: Registration. Send `registration_id` in `X-DPE-Registration` on every webhook call.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  registration_id: {type: string}
+                  secret_ref: {$ref: "#/components/schemas/SecretRef"}
+                  updated_at: {type: string, format: date-time}
+        "403": {$ref: "#/components/responses/Forbidden"}
   /v1/slos:
     get:
       tags: [sre]
@@ -1194,16 +1380,40 @@ paths:
     post:
       tags: [webhooks]
       operationId: dataobsIncidentWebhook
-      summary: Signed DataObs incident intake. Tenant is resolved from the registration.
+      summary: >
+        Signed DataObs incident intake. The tenant is resolved from the registration, never from the body.
+        `X-DPE-Registration` is the registration id; `X-DPE-Signature` is `sha256=<hex>` (HMAC-SHA256 over the raw
+        body with the key behind the registration's SecretRef). Unknown registration, unresolvable secret and bad
+        signature give the same 401; a bad signature for a known registration also appends the tenant audit event
+        `security.webhook_signature_invalid`. A body `tenant_id` that differs from the registration's tenant gives 403.
+        A body over 256 KiB gives 413. A repeated `incident_id` returns the existing incident.
       security: [{hmacSignature: []}]
+      parameters:
+        - {name: X-DPE-Registration, in: header, required: true, schema: {type: string}}
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, additionalProperties: true}
+            schema:
+              type: object
+              required: [incident_id, title]
+              properties:
+                incident_id: {type: string, maxLength: 256}
+                title: {type: string, maxLength: 500}
+                severity: {type: string, enum: [low, medium, high, critical], default: medium}
+                resource_id: {type: string}
+                environment_id: {type: string, description: "Stored only if it belongs to the tenant"}
+                tenant_id: {type: string}
       responses:
-        "202": {description: Accepted}
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Incident"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "413": {description: Body larger than 256 KiB}
+        "422": {$ref: "#/components/responses/Unprocessable"}
   /v1/agents/workflow:
     post:
       tags: [agents]
@@ -1897,6 +2107,11 @@ components:
         cleared_at: {type: string, format: date-time}
         alert_count: {type: integer}
         source_ref: {type: string}
+        environment_id: {type: string, description: "Optional, added in 1.2.0"}
+        remediations:
+          type: array
+          description: Only on `GET /v1/incidents/{id}`
+          items: {$ref: "#/components/schemas/RemediationAction"}
     RemediationAction:
       type: object
       required: [id, incident_id, summary, blueprint_diff, impact, risk]
@@ -1907,10 +2122,49 @@ components:
         blueprint_diff: {type: object, additionalProperties: true}
         impact: {type: string}
         risk: {type: string, enum: [low, medium, high]}
+        remediation_id: {type: string, description: "Optional, added in 1.2.0. Use it to select the proposal."}
+        environment_id: {type: string}
+        base_blueprint_version: {type: integer}
+        state: {type: string, enum: [proposed, selected]}
+        run_id: {type: string}
+        blueprint_id: {type: string}
+        outcome: {type: string, enum: [cleared, not_cleared]}
+    Day2Change:
+      type: object
+      required: [operation]
+      properties:
+        operation: {type: string, enum: [scale, config_change, upgrade, destroy]}
+        component: {type: string}
+        settings: {type: object, additionalProperties: true}
+        version: {type: string}
+        tenant_id: {type: string}
+    NotificationChannelInput:
+      type: object
+      required: [kind, name, secret_ref]
+      properties:
+        kind: {type: string, enum: [webhook, slack, email, pagerduty]}
+        name: {type: string}
+        secret_ref: {$ref: "#/components/schemas/SecretRef"}
+        config: {type: object, additionalProperties: true}
+        events:
+          type: array
+          items: {type: string, enum: [incident.opened, access_request.rejected, access_review.due]}
+        tenant_id: {type: string}
+    NotificationChannel:
+      type: object
+      properties:
+        id: {type: string}
+        kind: {type: string}
+        name: {type: string}
+        secret_ref: {$ref: "#/components/schemas/SecretRef"}
+        config: {type: object, additionalProperties: true}
+        events: {type: array, items: {type: string}}
     AgentResult:
       type: object
       required: [output, fallback]
       properties:
+        task_id: {type: string, description: "Optional, added in 1.2.0 (analyze)"}
+        observability_status: {type: string, description: "Optional, added in 1.2.0 (analyze)"}
         output: {type: object, additionalProperties: true}
         fallback: {type: boolean}
     Slo:
