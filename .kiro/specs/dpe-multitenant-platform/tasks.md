@@ -274,8 +274,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - Ensure all tests pass, ask the user if questions arise.
 
 - [x] 15. Frontend console [WS9]
-  - [x] 15.1 Add auth, tenant context, generated API client and role guards
+  - [~] 15.1 Add auth, tenant context, generated API client and role guards
     - OIDC login, tenant switcher, client generated from `rest-api-v1.yaml`, mock client retained, permission-driven route guards
+    - Done: session, role guards, tenant badge, mock client, hand-typed client. Missing: OIDC code flow and token exchange (only a redirect button today), tenant switcher, generated client.
     - _Requirements: 11.5, 8.1_
   - [x] 15.2 Extend the build wizard
     - Provider list from registry, capability-filtered components, environment and account step, state backend step, policy, cost and security panels, approval screen, live run status and logs
