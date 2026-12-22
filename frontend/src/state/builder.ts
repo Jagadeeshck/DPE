@@ -1,4 +1,4 @@
-import type { BuilderState } from "../api/types";
+import type { BlueprintInput, BuilderState, ComponentSpec } from "../api/types";
 
 export const initialBuilderState: BuilderState = {
   projectName: "demo-project",
@@ -82,4 +82,33 @@ export function buildConfig(state: BuilderState) {
       search_service_name: "dpesearch",
     };
   return base;
+}
+
+const DEFAULT_REGION: Record<BuilderState["cloudProvider"], string> = {
+  aws: "us-east-1",
+  gcp: "us-central1",
+  azure: "eastus",
+};
+
+export function defaultRegion(cloud: BuilderState["cloudProvider"]): string {
+  return DEFAULT_REGION[cloud];
+}
+
+/** Contract Blueprint input (rest-api-v1) derived from the wizard state. Holds no secrets. */
+export function buildBlueprintInput(state: BuilderState, projectId: string, environmentId: string): BlueprintInput {
+  const c = state.components;
+  const selected: Array<[boolean, ComponentSpec["type"]]> = [
+    [c.kafka, "streaming"],
+    [c.rdbms, "rdbms"],
+    [c.elasticsearch, "search"],
+    [c.objectStorage, "object_storage"],
+    [c.spark, "compute"],
+    [c.observability, "observability"],
+  ];
+  return {
+    project_id: projectId,
+    environment_id: environmentId,
+    components: selected.filter(([on]) => on).map(([, type]) => ({ type, mode: "managed" })),
+    constraints: { provider_id: state.cloudProvider, environment_type: state.environmentType },
+  };
 }

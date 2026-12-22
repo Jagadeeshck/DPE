@@ -38,6 +38,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 |---|---|---|
 | react | ^18.3.1 | MIT |
 | react-dom | ^18.3.1 | MIT |
+| react-router-dom | ^6.26.0 | MIT |
 
 ## Frontend development and test
 
@@ -50,6 +51,8 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | jsdom | ^24.1.1 | MIT |
 | @testing-library/react | ^16.0.0 | MIT |
 | @testing-library/jest-dom | ^6.4.8 | MIT |
+| @testing-library/user-event | ^14.5.2 | MIT |
+| axe-core | ^4.10.0 | MPL-2.0 |
 | @types/react | ^18.3.3 | MIT |
 | @types/react-dom | ^18.3.0 | MIT |
 | prettier | ^3.3.3 | MIT |

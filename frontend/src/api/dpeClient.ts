@@ -1,75 +1,57 @@
-import type { DeploymentResponse, ValidationResponse } from "./types";
+import { ApiError } from "./client";
+import type { DpeClient } from "./client";
+import type { ApiErrorBody } from "./types";
 
 const API_URL = import.meta.env.VITE_DPE_API_URL || "http://localhost:8000";
-const API_TOKEN = import.meta.env.VITE_DPE_API_TOKEN;
 
-async function req<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (API_TOKEN) {
-    headers.Authorization = `Bearer ${API_TOKEN}`;
+/** Fetch implementation of DpeClient. The bearer token lives in memory, never in storage. */
+export function createDpeClient(baseUrl: string = API_URL): DpeClient {
+  let token: string | null = null;
+
+  async function req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (init.body !== undefined) headers["Content-Type"] = "application/json";
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: init.method ?? "GET",
+      headers,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+    if (!response.ok) {
+      let body: Partial<ApiErrorBody> = {};
+      try {
+        body = (await response.json()) as Partial<ApiErrorBody>;
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new ApiError(response.status, body.code ?? `http_${response.status}`, body.message);
+    }
+    return (await response.json()) as T;
   }
-  const response = await fetch(`${API_URL}${path}`, {
-    headers: {
-      ...headers,
-      ...(init?.headers as Record<string, string> | undefined),
+  const post = <T>(path: string, body: unknown) => req<T>(path, { method: "POST", body });
+  const enc = encodeURIComponent;
+
+  return {
+    setToken: (t) => {
+      token = t;
     },
-    ...init,
-  });
-  if (!response.ok) throw new Error(`API request failed: ${response.status}`);
-  return response.json();
+    getMe: () => req("/v1/me"),
+    listProviders: () => req("/v1/providers"),
+    createProject: (name) => post("/v1/projects", { name }),
+    createEnvironment: (input) => post("/v1/environments", input),
+    validateBlueprint: (input) => post("/v1/blueprints/validate", input),
+    createBlueprintVersion: (input) => post("/v1/blueprints", input),
+    planDeployment: (blueprintId, blueprintVersion) =>
+      post("/v1/deployments/plan", { blueprint_id: blueprintId, blueprint_version: blueprintVersion }),
+    getDeployment: (id) => req(`/v1/deployments/${enc(id)}`),
+    getDeploymentLogs: (id, afterSeq) =>
+      req(`/v1/deployments/${enc(id)}/logs${afterSeq === undefined ? "" : `?after_seq=${afterSeq}`}`),
+    approveDeployment: (id, comment) => post(`/v1/deployments/${enc(id)}/approve`, { comment }),
+    rejectDeployment: (id, comment) => post(`/v1/deployments/${enc(id)}/reject`, { comment }),
+    listObservedResources: (environmentId) =>
+      req(`/v1/observability/resources${environmentId ? `?environment_id=${enc(environmentId)}` : ""}`),
+    listIncidents: (state) => req(`/v1/incidents${state ? `?state=${enc(state)}` : ""}`),
+  };
 }
 
-export const dpeClient = {
-  createProject: (payload: { name: string; description?: string }) =>
-    req<{ id: string }>("/projects", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  validateBlueprint: (config: Record<string, unknown>) =>
-    req<ValidationResponse>("/blueprints/validate", {
-      method: "POST",
-      body: JSON.stringify({ config }),
-    }),
-  createPlan: (projectId: string, config: Record<string, unknown>) =>
-    req<DeploymentResponse>("/deployments/plan", {
-      method: "POST",
-      body: JSON.stringify({ project_id: projectId, config }),
-    }),
-  createApply: (
-    projectId: string,
-    planDeploymentId: string,
-    config: Record<string, unknown>,
-  ) =>
-    req<DeploymentResponse>("/deployments/apply", {
-      method: "POST",
-      body: JSON.stringify({
-        project_id: projectId,
-        plan_deployment_id: planDeploymentId,
-        config,
-      }),
-    }),
-  approveDeployment: (
-    deploymentId: string,
-    payload: { decided_by?: string; comment?: string },
-  ) =>
-    req<{ approval: { status: string } }>(
-      `/deployments/${deploymentId}/approve`,
-      { method: "POST", body: JSON.stringify(payload) },
-    ),
-  rejectDeployment: (
-    deploymentId: string,
-    payload: { decided_by?: string; comment?: string },
-  ) =>
-    req<{ approval: { status: string } }>(
-      `/deployments/${deploymentId}/reject`,
-      { method: "POST", body: JSON.stringify(payload) },
-    ),
-  getDeployment: (deploymentId: string) =>
-    req<{ deployment: { status: string } }>(`/deployments/${deploymentId}`),
-  getDeploymentLogs: (deploymentId: string) =>
-    req<{ deployment_id: string; logs: string[] }>(
-      `/deployments/${deploymentId}/logs`,
-    ),
-};
+export const dpeClient: DpeClient = createDpeClient();

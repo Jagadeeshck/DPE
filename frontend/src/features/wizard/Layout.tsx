@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+
 export function Layout({
   children,
   side,
@@ -8,8 +9,12 @@ export function Layout({
 }) {
   return (
     <div className="layout">
-      <main className="card">{children}</main>
-      <aside className="card">{side}</aside>
+      <section className="card" aria-label="Platform builder">
+        {children}
+      </section>
+      <aside className="card" aria-label="Guidance">
+        {side}
+      </aside>
     </div>
   );
 }

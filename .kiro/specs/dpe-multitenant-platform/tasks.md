@@ -348,7 +348,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 23.7**
 
 - [ ] 19. UI design system and branded experience [WS9]
-  - [~] 19.1 Build the design system and branded app shell
+  - [x] 19.1 Build the design system and branded app shell
     - Tokens, light and dark themes with persisted choice, reduced motion support, shared components, app shell with KJC InfoTech logo, tenant badge, footer notice, sign-in page, about dialog, favicon and title
     - _Requirements: 24.1, 24.2, 24.3, 24.8, 24.10, 24.12, 23.6_
   - [~] 19.2 Build the command center, topology diagram, states and command palette
