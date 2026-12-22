@@ -195,10 +195,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 18.17, 18.19**
 
 - [ ] 11. Observability, delivery and SRE operations [WS7]
-  - [~] 11.1 Implement collector rendering, registration and run telemetry
+  - [x] 11.1 Implement collector rendering, registration and run telemetry
     - Extend `otel-config.yml.j2` with tenant attributes; register resources in DataObs after apply; default monitors catalog; dedicated mode IaC component; OTel spans for run state changes; observability opt-out audited
     - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7_
-  - [~] 11.2 Implement Observability Gateway and health derivation
+  - [x] 11.2 Implement Observability Gateway and health derivation
     - Tenant-scoped query builder with fixed tenant filter and index pattern, Kibana space per tenant, timeouts and circuit breaker, degraded status, `derive_health` with evidence
     - _Requirements: 1.9, 9.8, 9.9, 9.10, 12.5, 12.8_
   - [~] 11.3 Implement delivery and DevSecOps ingestion
@@ -355,7 +355,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 24.9, 24.11_
 
 - [ ] 20. Elasticsearch 9.6 version gate [WS7]
-  - [~] 20.1 Implement the Elasticsearch version check
+  - [x] 20.1 Implement the Elasticsearch version check
     - Detect cluster and Kibana version, mark unsupported below 9.6, disable dependent SRE features, show status in console
     - _Requirements: 20.16, 20.17_
   - [ ]* 20.2 Write property test for the version gate

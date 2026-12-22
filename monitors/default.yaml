@@ -1,0 +1,47 @@
+# Default DataObs monitors (task 11.1). Rendered once per tenant by dpe_obs.monitors into that tenant's Kibana space.
+# Every monitor filters on dpe.tenant and targets only dataobs-{{tenant_id}}-*.
+monitors:
+  - id: kafka-consumer-lag
+    title: Kafka consumer lag high
+    component: streaming
+    index: "dataobs-{{tenant_id}}-metrics-*"
+    filter:
+      - term: { dpe.tenant: "{{tenant_id}}" }
+      - term: { dpe.component: streaming }
+    condition: { metric: kafka.consumer.lag, aggregation: max, operator: ">", threshold: 10000, window: 5m }
+    severity: high
+    notify: dpe_incident_webhook
+    runbook: lag-high
+  - id: database-health
+    title: Database unhealthy
+    component: relational_database
+    index: "dataobs-{{tenant_id}}-metrics-*"
+    filter:
+      - term: { dpe.tenant: "{{tenant_id}}" }
+      - term: { dpe.component: relational_database }
+    condition: { metric: db.up, aggregation: min, operator: "<", threshold: 1, window: 5m }
+    severity: critical
+    notify: dpe_incident_webhook
+    runbook: database-down
+  - id: search-cluster-health
+    title: Search cluster health not green
+    component: search
+    index: "dataobs-{{tenant_id}}-metrics-*"
+    filter:
+      - term: { dpe.tenant: "{{tenant_id}}" }
+      - term: { dpe.component: search }
+    condition: { metric: elasticsearch.cluster.status_code, aggregation: max, operator: ">", threshold: 0, window: 10m }
+    severity: high
+    notify: dpe_incident_webhook
+    runbook: search-cluster-not-green
+  - id: job-failures
+    title: Data job failures
+    component: compute
+    index: "dataobs-{{tenant_id}}-metrics-*"
+    filter:
+      - term: { dpe.tenant: "{{tenant_id}}" }
+      - term: { dpe.component: compute }
+    condition: { metric: job.failures, aggregation: sum, operator: ">", threshold: 0, window: 15m }
+    severity: medium
+    notify: dpe_incident_webhook
+    runbook: job-failures

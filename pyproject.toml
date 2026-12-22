@@ -13,6 +13,7 @@ authors = [{name = "KJC InfoTech Limited"}]
 classifiers = ["License :: Other/Proprietary License", "Private :: Do Not Upload"]
 dependencies = [
   "PyYAML>=6.0,<7.0",
+  "Jinja2>=3.1,<4.0",
   "fastapi>=0.110,<1.0",
   "uvicorn>=0.27,<1.0",
   "pydantic>=2.0,<3.0"

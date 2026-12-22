@@ -12,6 +12,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | fastapi | >=0.110,<1.0 | MIT |
 | uvicorn | >=0.27,<1.0 | BSD-3-Clause |
 | pydantic | >=2.0,<3.0 | MIT |
+| Jinja2 | >=3.1,<4.0 | BSD-3-Clause |
 
 ## Python development and test
 

@@ -16,3 +16,13 @@ observability_backend: grafana
 grafana_otlp_endpoint: "https://localhost:4317"
 elasticsearch_otlp_endpoint: "http://localhost:8200"
 opensearch_otlp_endpoint: "http://localhost:8200"
+
+### DataObs backend (observability_backend: dataobs)
+# Tenant attribution. Set per tenant, project, environment and component by DPE; there is no usable default.
+dataobs_otlp_endpoint: "https://dataobs.example.invalid:4318"
+dataobs_tenant: ""
+dataobs_project: ""
+dataobs_environment: ""
+dataobs_component: ""
+# Name of the environment variable that holds the ingest token on the host. The token itself is never templated.
+dataobs_token_env: DATAOBS_INGEST_TOKEN
