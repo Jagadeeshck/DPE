@@ -221,6 +221,7 @@ class IncidentState(str, Enum):
     open = "open"
     acknowledged = "acknowledged"
     resolved = "resolved"
+    cleared = "cleared"
 
 
 class Incident(TenantRecord):
@@ -230,6 +231,7 @@ class Incident(TenantRecord):
     state: IncidentState = IncidentState.open
     source_ref: str | None = None
     cleared_at: datetime | None = None
+    environment_id: str | None = None
 
 
 class AgentTaskRecord(TenantRecord):

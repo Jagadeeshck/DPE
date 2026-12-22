@@ -45,6 +45,17 @@ from dpe_store.models import (
     User,
     Workspace,
 )
+from dpe_store.protocol_ext import (
+    AccessGrantRepo,
+    AccessRequestRepo,
+    ConnectorIntegrationRepo,
+    ConnectorPluginRepo,
+    DataObsRegistrationRepo,
+    NotificationChannelRepo,
+    PlatformDataObsRegistrationRepo,
+    PlatformResourceRepo,
+    RemediationRepo,
+)
 
 
 class StoreError(Exception):
@@ -101,6 +112,7 @@ class PlatformRepository(Protocol):
 
     tenants: TenantRepo
     users: UserRepo
+    dataobs_registrations: PlatformDataObsRegistrationRepo   # added in 1.4.0
 
 
 class WorkspaceRepo(Protocol):
@@ -203,7 +215,7 @@ class AccountRepo(Protocol):
 
 class IncidentRepo(Protocol):
     def create(self, severity: str, title: str, resource_id: str | None = None,
-               source_ref: str | None = None) -> Incident: ...
+               source_ref: str | None = None, environment_id: str | None = None) -> Incident: ...
 
     def get(self, incident_id: str) -> Incident | None: ...
 
@@ -286,6 +298,15 @@ class TenantRepository(Protocol):
     audit: AuditRepo
     usage: UsageRepo
     quotas: QuotaRepo
+    # Added in 1.4.0
+    remediations: RemediationRepo
+    notification_channels: NotificationChannelRepo
+    dataobs_registrations: DataObsRegistrationRepo
+    connector_integrations: ConnectorIntegrationRepo
+    access_requests: AccessRequestRepo
+    access_grants: AccessGrantRepo
+    platform_resources: PlatformResourceRepo
+    connector_plugins: ConnectorPluginRepo
 
 
 class Repository(Protocol):

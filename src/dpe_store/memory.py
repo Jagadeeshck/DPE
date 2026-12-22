@@ -45,6 +45,17 @@ from dpe_store.models import (
     User,
     Workspace,
 )
+from dpe_store.memory_ext import (
+    _AccessGrantRepo,
+    _AccessRequestRepo,
+    _ConnectorIntegrationRepo,
+    _ConnectorPluginRepo,
+    _DataObsRegistrationRepo,
+    _NotificationChannelRepo,
+    _PlatformDataObsRegistrations,
+    _PlatformResourceRepo,
+    _RemediationRepo,
+)
 from dpe_store.protocol import (
     ConflictError,
     ImmutableRecordError,
@@ -583,10 +594,11 @@ class _IncidentRepo:
         self.s = scope
 
     def create(self, severity: str, title: str, resource_id: str | None = None,
-               source_ref: str | None = None) -> Incident:
+               source_ref: str | None = None, environment_id: str | None = None) -> Incident:
         def op() -> Incident:
             incident = Incident(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), severity=severity,
-                                title=title, resource_id=resource_id, source_ref=source_ref)
+                                title=title, resource_id=resource_id, source_ref=source_ref,
+                                environment_id=environment_id)
             self.s.put(self.TABLE, incident)
             self.s.audit("incident.opened", "incident", incident.id, {"severity": severity})
             return incident
@@ -603,7 +615,8 @@ class _IncidentRepo:
             incident = self.get(incident_id)
             if incident is None:
                 return None
-            cleared = _now() if state == IncidentState.resolved else incident.cleared_at
+            cleared = (_now() if state in (IncidentState.resolved, IncidentState.cleared)
+                       else incident.cleared_at)
             updated = incident.model_copy(update={"state": state, "cleared_at": cleared})
             self.s.put(self.TABLE, updated)
             self.s.audit("incident.state_changed", "incident", incident_id, {"state": state.value})
@@ -811,6 +824,14 @@ class InMemoryTenantRepository:
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)
+        self.remediations = _RemediationRepo(scope)
+        self.notification_channels = _NotificationChannelRepo(scope)
+        self.dataobs_registrations = _DataObsRegistrationRepo(scope)
+        self.connector_integrations = _ConnectorIntegrationRepo(scope)
+        self.access_requests = _AccessRequestRepo(scope)
+        self.access_grants = _AccessGrantRepo(scope)
+        self.platform_resources = _PlatformResourceRepo(scope)
+        self.connector_plugins = _ConnectorPluginRepo(scope)
 
 
 class _TenantAdminRepo:
@@ -876,6 +897,7 @@ class InMemoryPlatformRepository:
     def __init__(self, data: _Data) -> None:
         self.tenants = _TenantAdminRepo(data)
         self.users = _UserAdminRepo(data)
+        self.dataobs_registrations = _PlatformDataObsRegistrations(data)
 
 
 class InMemoryRepository:

@@ -56,6 +56,17 @@ from dpe_store.models import (
     User,
     Workspace,
 )
+from dpe_store.postgres_ext import (
+    _AccessGrantRepo,
+    _AccessRequestRepo,
+    _ConnectorIntegrationRepo,
+    _ConnectorPluginRepo,
+    _DataObsRegistrationRepo,
+    _NotificationChannelRepo,
+    _PlatformDataObsRegistrations,
+    _PlatformResourceRepo,
+    _RemediationRepo,
+)
 from dpe_store.protocol import (
     ConflictError,
     ImmutableRecordError,
@@ -68,7 +79,8 @@ from dpe_store.protocol import (
 T = TypeVar("T")
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
-                          "input", "output", "config", "fields"})
+                           "input", "output", "scope", "policy_results", "plan_preview", "approvals", "granted_scope",
+                           "statements", "manifest", "config", "events", "blueprint_diff", "admin_ref", "fields"})
 
 
 def normalize_url(url: str) -> str:
@@ -718,9 +730,10 @@ class _IncidentRepo:
         self.s = scope
 
     def create(self, severity: str, title: str, resource_id: str | None = None,
-               source_ref: str | None = None) -> Incident:
+               source_ref: str | None = None, environment_id: str | None = None) -> Incident:
         incident = Incident(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), severity=severity,
-                            title=title, resource_id=resource_id, source_ref=source_ref)
+                            title=title, resource_id=resource_id, source_ref=source_ref,
+                            environment_id=environment_id)
         with self.s.write() as conn:
             self.s.insert(conn, "incidents", {**incident.model_dump(), "state": incident.state.value})
             self.s.audit(conn, "incident.opened", "incident", incident.id, {"severity": severity})
@@ -741,7 +754,8 @@ class _IncidentRepo:
             current = self.s.get(conn, "incidents", incident_id, Incident)
             if current is None:
                 return None
-            cleared = _now() if state == IncidentState.resolved else current.cleared_at
+            cleared = (_now() if state in (IncidentState.resolved, IncidentState.cleared)
+                       else current.cleared_at)
             updated = self.s.update(conn, "incidents", current.id, {"state": state.value, "cleared_at": cleared},
                                     Incident)
             self.s.audit(conn, "incident.state_changed", "incident", incident_id, {"state": state.value})
@@ -969,6 +983,14 @@ class PostgresTenantRepository:
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)
+        self.remediations = _RemediationRepo(scope)
+        self.notification_channels = _NotificationChannelRepo(scope)
+        self.dataobs_registrations = _DataObsRegistrationRepo(scope)
+        self.connector_integrations = _ConnectorIntegrationRepo(scope)
+        self.access_requests = _AccessRequestRepo(scope)
+        self.access_grants = _AccessGrantRepo(scope)
+        self.platform_resources = _PlatformResourceRepo(scope)
+        self.connector_plugins = _ConnectorPluginRepo(scope)
 
 
 class _TenantAdminRepo:
@@ -1057,3 +1079,4 @@ class PostgresPlatformRepository:
     def __init__(self, repo: PostgresRepository) -> None:
         self.tenants = _TenantAdminRepo(repo)
         self.users = _UserAdminRepo(repo)
+        self.dataobs_registrations = _PlatformDataObsRegistrations(repo)
