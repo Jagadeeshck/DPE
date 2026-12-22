@@ -1,6 +1,6 @@
 # Governance Contract
 
-- **Version:** 1.0.2
+- **Version:** 1.1.0
 - **Producer:** WS1 (`src/dpe_api/governance/`)
 - **Consumers:** WS3 (enforces gate result before apply), WS7 (change windows suppress alerts, drift incidents, Night_Shift standing approvals), WS9
 - **Requirements:** 10, 18, 19, 20, 16.7
@@ -39,7 +39,14 @@ class TicketClient(Protocol):
     def update_change(self, ref: TicketRef, outcome: ChangeOutcome) -> None: ...
 
 def can_apply(run_plan, approval, blueprint_version, action) -> bool: ...
-def check_apply(run_plan, approval, blueprint_version, action, gate=None) -> ApplyDecision: ...  # allowed, code
+def check_apply(run_plan, approval, blueprint_version, action, gate=None,
+                governance: GovernanceInput | None = None) -> ApplyDecision: ...  # allowed, code, unmet, detail
+
+@dataclass(frozen=True)
+class GovernanceInput:
+    cr: ChangeRequest                       # frozen snapshot of the facts the gate needs (not the stored record)
+    profile: GovernanceProfile              # resolved profile with active freezes folded in
+    now: datetime
 ```
 
 ## Invariants
@@ -71,9 +78,13 @@ See `README.md` common rules. Additionally:
 - 1.0.1: add `check_apply`, the companion of `can_apply` that returns the 409 code (`approval_required`, `plan_stale`, `governance_blocked`). `can_apply` is `check_apply(...).allowed`. The gate is an optional hook.
 
 
+- 1.0.2: clarification only. Quota enforcement for runs is atomic in both repositories.
+- 1.1.0: additive. (1) `ChangeRequest` in `GovernanceGate.evaluate(cr, profile, now)` is a frozen snapshot type in `dpe_api.governance.models`, hydrated by `GovernanceService.snapshot`; the stored record is `ChangeRequestRecord` in `dpe_store`. (2) `GET/PUT /v1/governance/profiles/default` reads and writes the tenant default profile (an environment profile wins, then the tenant default, then the built-in default; production is floored at one approval at resolve time). (3) `ChangeWindow.recurrence` accepts `null`, `daily` and `weekly`; other values are rejected with 422. (4) `ticket_invalid` and `ticket_unverified` are 409 codes of apply when the only unmet condition is `ticket`. (5) `check_apply` takes an optional `GovernanceInput`; `ApplyDecision` gains `unmet` and `detail` with defaults. (6) `TicketClient.create_change(pkg, kind)` takes the change request kind (break-glass creates an emergency change) and `get_change` returns `None` for an unknown ticket. (7) `GovernanceProfile.drift_schedule` accepts five-field cron with `*`, `*/n`, `a`, `a-b` and `a,b` items (day of week 0-6, 7 is Sunday); an invalid value is rejected with 422. (8) Finalisation: `GovernanceService.finalize(change_request_id)` closes a change request whose apply run is terminal (`succeeded` is `applied`, `failed`, `cancelled`), stores the evidence bundle and, for production with a `ticket_ref`, posts the outcome to the ticket. It is called lazily by `GET /v1/change-requests/{id}` and `GET /v1/change-requests/{id}/evidence`. **Hand-off to WS3:** the worker should call `finalize` when an apply run ends. (9) `GET /v1/change-requests/{id}/evidence` returns `{checksum, content, notice}` after recomputing the checksum (404 until the change request is closed). (10) Additive routes not yet in `rest-api-v1.yaml`: `PUT /v1/integrations/servicenow`, `POST` and `GET /v1/change-requests/{id}/package`, `POST /v1/change-requests/{id}/ticket`, the evidence route and the default profile route.
 ## Known limits (WS1)
 
+- Evidence bundles are stored in platform storage (the `evidence_bundles` table, row-level security per tenant, content redacted). Writing to the tenant's object storage and per-tenant encryption are not implemented.
+- Drift detection records a finding and, for production, an Incident whose `source_ref` is `drift:<finding id>`; the finding's `incident_id` stays empty because findings are insert-only. Scheduling is a callable (`DriftService.run_due`); the runner and its caller belong to WS3 and WS7.
+- The `security_findings` field of a change request is an empty list until WS7 ingests findings.
 - `can_apply` compares the supplied `blueprint_version` with the plan run's recorded version. It does not detect a newer blueprint version created after the plan; the run executes the planned blueprint record.
 - Approval requires a stored policy evaluation for the plan run; a missing evaluation blocks approval (`policy_evaluation_missing`).
 - `plan`, `apply` and `destroy` enforce the `concurrent_runs` quota atomically with the run insert (`runs.create(..., enforce_quota=True)`) in both repositories. The route also runs an early `check_quota` so a 429 comes before the account 409.
-- 1.0.2: clarification only. Quota enforcement for runs is atomic in both repositories.

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 from dpe.secrets import Redactor
 from dpe.tenancy import Role, TenantContext
+from dpe_api.governance import evidence
 from dpe_api.governance.apply_guard import (
     APPROVAL_REQUIRED,
     PLAN_STALE,
@@ -19,7 +20,7 @@ from dpe_api.governance.promotion import PromotionService
 from dpe_api.governance.servicenow.client import TicketSystemUnavailable
 from dpe_api.governance.servicenow.gate import check_ticket
 from dpe_api.governance.servicenow.mapping import SERVICENOW, ServiceNowMapping
-from dpe_api.governance.servicenow.models import TicketRef
+from dpe_api.governance.servicenow.models import ChangeOutcome, TicketRef
 from dpe_api.governance.servicenow.package import (
     BlueprintView,
     ImplementationPackage,
@@ -29,12 +30,13 @@ from dpe_api.governance.servicenow.package import (
 from dpe_api.guards import not_found
 from dpe_api.policy_engine import RULES_BY_ID
 from dpe_api.tenant_state import TenantState
-from dpe_store import ImmutableRecordError
+from dpe_store import ConflictError, ImmutableRecordError
 from dpe_store.models import (
     TERMINAL_CHANGE_REQUEST_STATES,
     ApprovalDecision,
     ChangeRequestKind,
     ChangeRequestRecord,
+    ChangeRequestState,
     DeploymentRun,
     Environment,
     EnvironmentType,
@@ -42,10 +44,13 @@ from dpe_store.models import (
     ImplementationPackageRecord,
     RunAction,
     RunStatus,
+    TERMINAL_RUN_STATUSES,
 )
 if TYPE_CHECKING:
     from dpe_api.governance.deps import GovernanceServices
 _PROFILE_FIELDS = tuple(GovernanceProfile.model_fields)
+_OUTCOMES = {RunStatus.succeeded: ChangeRequestState.applied, RunStatus.failed: ChangeRequestState.failed,
+             RunStatus.cancelled: ChangeRequestState.cancelled}
 def _error(code: int, name: str, message: str) -> HTTPException:
     return HTTPException(status_code=code, detail={"code": name, "message": message})
 def profile_from_record(record: GovernanceProfileRecord | None) -> GovernanceProfile | None:
@@ -288,6 +293,63 @@ class GovernanceService:
         if latest is not None:
             self.tenant_repo.packages.set_ticket_ref(latest.id, ticket_ref)
         return updated
+    # Finalisation and evidence ----------------------------------------------------------------------------
+    def finalize(self, change_request_id: str) -> ChangeRequestRecord | None:
+        """Close an open change request whose apply run is terminal and store its evidence bundle.
+
+        Safe to call repeatedly: a closed or still running change request is returned unchanged. The worker (WS3)
+        may call this when an apply run ends; ``GET /v1/change-requests/{id}`` calls it lazily.
+        """
+        record = self.tenant_repo.change_requests.get(change_request_id)
+        if record is None or record.state in TERMINAL_CHANGE_REQUEST_STATES or record.apply_run_id is None:
+            return record
+        apply_run = self.tenant_repo.runs.get(record.apply_run_id)
+        if apply_run is None or apply_run.status not in TERMINAL_RUN_STATUSES:
+            return record
+        outcome = _OUTCOMES[apply_run.status]
+        stored = self.tenant_repo.evidence.get_for(record.id) or self._store_evidence(record, apply_run)
+        try:
+            closed = self.tenant_repo.change_requests.close(record.id, outcome, f"evidence_bundles/{stored.id}",
+                                                            stored.checksum)
+        except ImmutableRecordError:  # a concurrent finalize closed it first
+            return self.tenant_repo.change_requests.get(record.id)
+        if closed is None:
+            return None
+        self._update_ticket(closed, outcome, stored.checksum)
+        return closed
+    def _store_evidence(self, record: ChangeRequestRecord, apply_run: DeploymentRun) -> Any:
+        plan_run = self.tenant_repo.runs.get(record.plan_run_id)
+        if plan_run is None:
+            raise not_found()
+        tenant_id = self.ctx.tenant_id
+        results = self.state.get_evaluation(tenant_id, plan_run.id) or record.details.get("policy_results") or []
+        logs = [{"run_id": run.id, "action": run.action.value, **line}
+                for run in (plan_run, apply_run) for line in self.state.logs(tenant_id, run.id)]
+        ticket = {"ref": record.ticket_ref, "system": SERVICENOW} if record.ticket_ref else None
+        bundle = evidence.build(record, plan_run, self.tenant_repo.approvals.list(plan_run.id), results,
+                                record.details.get("cost_estimate"), logs, ticket, self.redactor)
+        try:
+            stored = self.tenant_repo.evidence.create(record.id, bundle.content, bundle.checksum)
+        except ConflictError:  # a concurrent finalize stored it first
+            stored = self.tenant_repo.evidence.get_for(record.id)
+        if stored is None:
+            raise not_found()
+        return stored
+    def _update_ticket(self, record: ChangeRequestRecord, outcome: ChangeRequestState, checksum: str) -> None:
+        """Post the outcome to the ticket of a production change. A ticket-system failure never undoes the close."""
+        environment = self.tenant_repo.environments.get(record.environment_id)
+        if environment is None or environment.type != EnvironmentType.production or not record.ticket_ref:
+            return
+        try:
+            client = self.services.ticket_client_factory(self.tenant_repo, self.ctx)
+            if client is None:
+                return
+            summary = self.redactor.redact_text(f"DPE apply {outcome.value}; evidence sha256 {checksum}")
+            client.update_change(TicketRef(number=record.ticket_ref), ChangeOutcome(
+                status=outcome.value, summary=summary, evidence_link=f"/v1/change-requests/{record.id}/evidence"))
+        except Exception as exc:  # TicketSystemUnavailable, a missing secret backend or an unexpected client error
+            self.tenant_repo.audit.append("governance.ticket_update_failed", "change_request", record.id,
+                                          {"ticket_ref": record.ticket_ref, "error_type": type(exc).__name__})
     def _notify(self, event: str, record: ChangeRequestRecord, extra: dict[str, Any]) -> None:
         payload = {"tenant_id": self.ctx.tenant_id, "change_request_id": record.id,
                    "environment_id": record.environment_id, "reason": record.reason, **extra}

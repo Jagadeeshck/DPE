@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_repository
+from dpe_api.governance import evidence as evidence_bundle
 from dpe_api.governance.deps import get_governance
 from dpe_api.governance.models import GovernanceProfile
 from dpe_api.governance.profiles import default_profile, validate_profile
@@ -140,10 +141,24 @@ def create_change_request(payload: ChangeRequestInput, ctx: TenantContext = Depe
 @router.get("/change-requests/{change_request_id}")
 def get_change_request(change_request_id: str, ctx: TenantContext = Depends(require(Permission.read)),
                        repo=Depends(get_repository), gov: GovernanceService = Depends(get_governance)):
-    record = repo.for_tenant(ctx).change_requests.get(change_request_id)
+    record = gov.finalize(change_request_id)
     if record is None:
         raise not_found()
     return _change_request_body(record, gov)
+@router.get("/change-requests/{change_request_id}/evidence")
+def get_evidence(change_request_id: str, ctx: TenantContext = Depends(require(Permission.read)),
+                 repo=Depends(get_repository), gov: GovernanceService = Depends(get_governance)) -> dict[str, Any]:
+    """The stored bundle, exported after its checksum is recomputed. 404 until the change request is closed."""
+    if gov.finalize(change_request_id) is None:
+        raise not_found()
+    stored = repo.for_tenant(ctx).evidence.get_for(change_request_id)
+    if stored is None:
+        raise not_found()
+    bundle = evidence_bundle.EvidenceBundle(stored.content, stored.checksum, stored.content.get("notice", ""))
+    if not evidence_bundle.verify(bundle):
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail={
+            "code": "evidence_integrity_failed", "message": "The stored bundle fails its checksum"})
+    return evidence_bundle.export(bundle)
 @router.post("/change-requests/{change_request_id}/break-glass")
 def break_glass(change_request_id: str, payload: BreakGlassInput,
                 ctx: TenantContext = Depends(require(Permission.admin)),

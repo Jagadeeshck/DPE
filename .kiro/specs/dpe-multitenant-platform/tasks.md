@@ -173,31 +173,34 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 5.2, 5.3, 5.7, 5.8, 5.9_
 
 - [ ] 10. Governance and route to live [WS1]
-  - [~] 10.1 Implement governance profiles, promotion path, change requests and gate
+  - [x] 10.1 Implement governance profiles, promotion path, change requests and gate
+    - Deviation: the gate takes a frozen `ChangeRequest` snapshot built by `GovernanceService`, not the stored record. The tenant default profile has its own route (`/v1/governance/profiles/default`). The security-findings field of a change request is an empty list until WS7 ingests findings. There are no list routes for change requests, freezes or packages.
     - Pure `GovernanceGate.evaluate`, N distinct approvers, windows, freezes, break-glass with review tasks, default profile with production floor
     - _Requirements: 18.1, 18.2, 18.3, 18.4, 18.5, 18.6, 18.7, 18.9, 18.10, 18.14_
-  - [~] 10.2 Implement ServiceNow integration and implementation package
+  - [x] 10.2 Implement ServiceNow integration and implementation package
+    - Deviation: the integration, package and ticket routes are additive and not yet in `rest-api-v1.yaml`. Channel notification is a `Notifier` protocol with a no-op default until WS7 provides channels.
     - `TicketClient` (create, get, update), tenant state and field mappings, ticket gate, package builder with JSON, import-set CSV and Markdown output, download when unconfigured
     - _Requirements: 18.8, 18.15, 18.16, 18.17, 18.18, 18.19, 18.20, 18.21_
-  - [~] 10.3 Implement evidence bundles and drift detection
+  - [x] 10.3 Implement evidence bundles and drift detection
+    - Deviation: bundles are stored in platform storage only (no tenant object-storage write or per-tenant encryption yet). Finalisation is lazy (on `GET` of the change request or evidence) plus a public `GovernanceService.finalize` hook for WS3. Drift is a callable `DriftService.run_due`; its scheduler and refresh-only runner are supplied by the caller.
     - Bundle with checksum and export; scheduled refresh-only plan job; drift findings; production drift creates an incident and notification
     - _Requirements: 18.11, 18.12, 18.13_
-  - [ ]* 10.4 Write property test for governance gate completeness
+  - [x]* 10.4 Write property test for governance gate completeness
     - **Property 26: Governance gate completeness**
     - **Validates: Requirements 18.3, 18.5, 18.6, 18.7, 18.8**
-  - [ ]* 10.5 Write property test for break-glass requirements
+  - [x]* 10.5 Write property test for break-glass requirements
     - **Property 27: Break-glass requirements**
     - **Validates: Requirements 18.9, 18.10**
-  - [ ]* 10.6 Write property test for the production approval floor
+  - [x]* 10.6 Write property test for the production approval floor
     - **Property 28: Production approval floor**
     - **Validates: Requirements 18.14**
-  - [ ]* 10.7 Write property test for evidence bundle integrity
+  - [x]* 10.7 Write property test for evidence bundle integrity
     - **Property 29: Evidence bundle integrity**
     - **Validates: Requirements 18.11**
-  - [ ]* 10.8 Write property test for the ServiceNow ticket gate
+  - [x]* 10.8 Write property test for the ServiceNow ticket gate
     - **Property 33: ServiceNow ticket gate**
     - **Validates: Requirements 18.15, 18.16, 18.20**
-  - [ ]* 10.9 Write property test for implementation package round trip
+  - [x]* 10.9 Write property test for implementation package round trip
     - **Property 34: Implementation package completeness and round trip**
     - **Validates: Requirements 18.17, 18.19**
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 from datetime import datetime
 from typing import Any, Iterable
+from dpe_api.governance.drift import validate_cron
 from dpe_api.governance.models import RECURRENCES, ChangeWindow, GovernanceProfile
 from dpe_api.governance.windows import aware
 PRODUCTION_MIN_APPROVALS = 1
@@ -29,6 +30,8 @@ def validate_profile(profile: GovernanceProfile, env_type: Any = None) -> None:
     """Raise ValueError (422) for a profile that is not allowed. ``env_type=None`` is the tenant default."""
     if is_production(env_type) and profile.required_approvals < PRODUCTION_MIN_APPROVALS:
         raise ValueError("a production environment requires at least 1 approval")
+    if profile.drift_schedule is not None:
+        validate_cron(profile.drift_schedule)
     for window in profile.allowed_windows:
         _validate_window(window)
 def _validate_window(window: ChangeWindow) -> None:

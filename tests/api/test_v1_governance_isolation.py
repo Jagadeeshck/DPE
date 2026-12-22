@@ -50,6 +50,7 @@ def _requests(ids: dict, **overrides) -> dict:
         "create_cr": ("POST", "/v1/change-requests",
                       {"environment_id": i["env"], "plan_run_id": i["run"], "blueprint_version": i["version"]}),
         "get_cr": ("GET", f"/v1/change-requests/{i['cr']}", None),
+        "get_evidence": ("GET", f"/v1/change-requests/{i['cr']}/evidence", None),
         "break_glass": ("POST", f"/v1/change-requests/{i['cr']}/break-glass", {"reason": "outage"}),
         "create_package": ("POST", f"/v1/change-requests/{i['cr']}/package", {}),
         "get_package": ("GET", f"/v1/change-requests/{i['cr']}/package", None),
@@ -119,6 +120,22 @@ def test_integration_and_tickets_of_one_tenant_are_invisible_to_another(world) -
     assert _send(world, "b", _requests(ids)["get_package"]).status_code == 404
     assert _send(world, "b", _requests(ids)["attach_ticket"]).status_code == 404
     assert world.client.get(f"/v1/change-requests/{ids['cr']}", headers=world.headers("a")).json()["ticket_ref"] is None
+def test_evidence_of_one_tenant_is_invisible_to_another(world) -> None:
+    ids = _ids(world, "a")
+    assert _send(world, "a", _requests(ids)["get_evidence"]).status_code == 404  # not closed yet
+    approved = world.client.post(f"/v1/deployments/{ids['run']}/approve", json={},
+                                 headers=world.headers("a", "approver"))
+    assert approved.status_code == 200, approved.text
+    applied = world.client.post("/v1/deployments/apply", headers=world.headers("a"), json={
+        "plan_run_id": ids["run"], "blueprint_version": ids["version"], "change_request_id": ids["cr"]})
+    assert applied.status_code == 202, applied.text
+    owner = _send(world, "a", _requests(ids)["get_evidence"], role="viewer")
+    assert owner.status_code == 200 and owner.json()["checksum"]
+    cross = _send(world, "b", _requests(ids)["get_evidence"])
+    absent = _send(world, "b", _requests(ids, cr=MISSING)["get_evidence"])
+    assert cross.status_code == 404 and (cross.status_code, cross.json()) == (absent.status_code, absent.json())
+    other = world.repo.for_tenant(TenantContext(world.tenant_ids["b"], "b-admin", Role.admin))
+    assert other.evidence.get_for(ids["cr"]) is None
 @pytest.mark.parametrize("name", ["get_package"])
 def test_package_is_404_until_one_is_built(world, name) -> None:
     ids = _ids(world, "a")
