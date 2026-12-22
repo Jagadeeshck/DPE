@@ -280,13 +280,13 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 15.2 Extend the build wizard
     - Provider list from registry, capability-filtered components, environment and account step, state backend step, policy, cost and security panels, approval screen, live run status and logs
     - _Requirements: 6.4, 6.5, 11.1, 11.2, 11.3, 11.4_
-  - [~] 15.3 Build the monitor module
+  - [x] 15.3 Build the monitor module
     - Resource inventory, resource detail with metrics, logs, traces, incidents and runs, streams, pipelines, data quality, lineage, shared time range, unknown and no-data states, evidence display, per-tenant refresh with pause when hidden, registration of existing infrastructure
     - _Requirements: 9.9, 12.1, 12.2, 12.3, 12.4, 12.5, 12.6, 12.8, 12.9_
-  - [~] 15.4 Build delivery and SRE views
+  - [x] 15.4 Build delivery and SRE views
     - Deployment state and errors, pipelines, DORA, security findings and gates, SLOs and burn rate, anomalies, Alert_Zero metrics, on-call, standing approvals, handover reports
     - _Requirements: 19.1, 19.2, 19.4, 19.5, 19.7, 19.9, 19.11, 20.2, 20.4, 20.7, 20.12_
-  - [~] 15.5 Build the fix flow
+  - [x] 15.5 Build the fix flow
     - Incident detail, analysis with evidence links, remediation proposals, linked change request flow and cleared status
     - _Requirements: 12.7, 13.2, 13.3, 13.6, 11.8_
   - [~] 15.6 Build governance and admin screens

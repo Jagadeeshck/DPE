@@ -305,3 +305,37 @@ a.dpe-button {
     grid-template-columns: 1fr;
   }
 }
+
+.dpe-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dpe-space-3);
+  margin-bottom: var(--dpe-space-3);
+}
+.dpe-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dpe-space-4);
+}
+.dpe-evidence {
+  display: block;
+  font-size: var(--dpe-text-sm);
+}
+.dpe-spark {
+  width: 100%;
+  max-width: 30rem;
+  height: auto;
+  background: var(--dpe-surface);
+  border: 1px solid var(--dpe-border);
+  border-radius: var(--dpe-radius);
+}
+.dpe-spark__line {
+  stroke: var(--dpe-focus);
+  stroke-width: 2;
+}
+.dpe-dl dt {
+  font-weight: 600;
+}
+.dpe-dl dd {
+  margin: 0 0 var(--dpe-space-2);
+}

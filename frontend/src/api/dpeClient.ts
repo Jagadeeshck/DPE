@@ -30,6 +30,9 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
   }
   const post = <T>(path: string, body: unknown) => req<T>(path, { method: "POST", body });
   const enc = encodeURIComponent;
+  const range = (r: { from?: string; to?: string } | undefined) =>
+    [r?.from ? `from=${enc(r.from)}` : "", r?.to ? `to=${enc(r.to)}` : ""].filter(Boolean);
+  const query = (...parts: string[]) => (parts.filter(Boolean).length ? `?${parts.filter(Boolean).join("&")}` : "");
 
   return {
     setToken: (t) => {
@@ -59,6 +62,27 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
       req(`/v1/environments/${enc(environmentId)}/state-backend`, { method: "PUT", body: input }),
     verifyStateBackend: (id) => post(`/v1/state-backends/${enc(id)}/verify`, {}),
     listSecurityFindings: () => req("/v1/security/findings"),
+    getMetrics: (resourceId, metric, r) =>
+      req(`/v1/observability/metrics${query(`resource_id=${enc(resourceId)}`, `metric=${enc(metric)}`, ...range(r))}`),
+    getLogs: (resourceId, r) => req(`/v1/observability/logs${query(`resource_id=${enc(resourceId)}`, ...range(r))}`),
+    getTraces: (resourceId, r) =>
+      req(`/v1/observability/traces${query(resourceId ? `resource_id=${enc(resourceId)}` : "", ...range(r))}`),
+    getStreams: (r) => req(`/v1/observability/streams${query(...range(r))}`),
+    getQuality: (r) => req(`/v1/observability/quality${query(...range(r))}`),
+    getLineage: () => req("/v1/observability/lineage"),
+    registerResource: (input) => post("/v1/observability/resources", input),
+    listDeliveryRuns: () => req("/v1/delivery/runs"),
+    getDora: (r) => req(`/v1/delivery/dora${query(...range(r))}`),
+    listSlos: () => req("/v1/slos"),
+    listAnomalyJobs: () => req("/v1/anomaly-jobs"),
+    getAlertZeroMetrics: (r) => req(`/v1/alerts/zero-metrics${query(...range(r))}`),
+    listOncallSchedules: () => req("/v1/oncall/schedules"),
+    listStandingApprovals: () => req("/v1/standing-approvals"),
+    createStandingApproval: (input) => post("/v1/standing-approvals", input),
+    listHandovers: () => req("/v1/nightshift/handovers"),
+    analyzeIncident: (id) => post(`/v1/incidents/${enc(id)}/analyze`, {}),
+    proposeRemediations: (id) => post(`/v1/incidents/${enc(id)}/remediations`, {}),
+    createChangeRequest: (input) => post("/v1/change-requests", input),
   };
 }
 

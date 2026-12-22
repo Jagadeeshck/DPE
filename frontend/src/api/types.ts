@@ -377,3 +377,86 @@ export interface Usage {
   records?: Array<{ kind?: string; quantity?: number; resource_id?: string; ts?: string }>;
   quotas?: Array<{ name?: string; limit?: number; used?: number }>;
 }
+
+/** Query window for observability reads. Both values are ISO 8601. */
+export interface TimeRange {
+  from: string;
+  to: string;
+}
+/** Frontend shapes for GET /v1/observability/* `data` (the contract leaves the payload untyped). */
+export interface MetricSeries {
+  metric: string;
+  unit?: string;
+  source: string;
+  observed_at: string;
+  points: Array<{ ts: string; value: number }>;
+}
+export interface LogEntry {
+  ts: string;
+  level: string;
+  message: string;
+}
+export interface TraceSummary {
+  trace_id: string;
+  name: string;
+  duration_ms: number;
+  status: string;
+  ts: string;
+}
+export interface StreamStat {
+  resource_id: string;
+  stream: string;
+  lag?: number;
+  throughput_per_s?: number;
+  source: string;
+  observed_at: string;
+}
+export interface QualityResult {
+  id: string;
+  resource_id: string;
+  rule: string;
+  status: "pass" | "fail";
+  source: string;
+  observed_at: string;
+}
+export interface LineageGraph {
+  nodes: Array<{ id: string; label: string; type?: string }>;
+  edges: Array<{ from: string; to: string }>;
+}
+export interface RegisterResourceInput {
+  provider_id: CloudProvider;
+  account_id: string;
+  resource_identifiers: string[];
+  secret_ref: SecretRef;
+}
+/** Item of GET /v1/delivery/runs (contract: free-form objects). */
+export interface DeliveryRun {
+  id: string;
+  pipeline: string;
+  status: string;
+  started_at: string;
+  error?: string;
+}
+/** Item of GET /v1/anomaly-jobs (contract: free-form objects). */
+export interface AnomalyJob {
+  id: string;
+  name: string;
+  resource_id?: string;
+  state: string;
+}
+export interface StandingApprovalInput {
+  scope: StandingApproval["scope"];
+  risk_ceiling?: "low";
+  expires_at: string;
+  max_uses: number;
+}
+export interface ChangeRequestInput {
+  environment_id: string;
+  blueprint_version: number;
+  plan_run_id: string;
+  ticket_ref?: string;
+}
+export interface AgentResult {
+  output: Record<string, unknown>;
+  fallback: boolean;
+}

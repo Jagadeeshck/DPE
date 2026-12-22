@@ -1,6 +1,17 @@
 import { Link, Route, Routes } from "react-router-dom";
 import { RequireRole } from "../auth/RequireRole";
 import ApprovalsPage from "../features/approvals/ApprovalsPage";
+import DeliveryPage from "../features/delivery/DeliveryPage";
+import SrePage from "../features/delivery/SrePage";
+import IncidentDetailPage from "../features/incidents/IncidentDetailPage";
+import IncidentsPage from "../features/incidents/IncidentsPage";
+import InventoryPage from "../features/monitor/InventoryPage";
+import LineagePage from "../features/monitor/LineagePage";
+import MonitorLayout from "../features/monitor/MonitorLayout";
+import PipelinesPage from "../features/monitor/PipelinesPage";
+import QualityPage from "../features/monitor/QualityPage";
+import ResourcePage from "../features/monitor/ResourcePage";
+import StreamsPage from "../features/monitor/StreamsPage";
 import HomePage from "../features/home/HomePage";
 import RunPage from "../features/runs/RunPage";
 import WizardPage from "../features/wizard/WizardPage";
@@ -48,6 +59,18 @@ export function AppRoutes() {
             </RequireRole>
           }
         />
+        <Route path="monitor" element={<MonitorLayout />}>
+          <Route index element={<InventoryPage />} />
+          <Route path="resources/:id" element={<ResourcePage />} />
+          <Route path="streams" element={<StreamsPage />} />
+          <Route path="pipelines" element={<PipelinesPage />} />
+          <Route path="quality" element={<QualityPage />} />
+          <Route path="lineage" element={<LineagePage />} />
+        </Route>
+        <Route path="delivery" element={<DeliveryPage />} />
+        <Route path="sre" element={<SrePage />} />
+        <Route path="incidents" element={<IncidentsPage />} />
+        <Route path="incidents/:id" element={<IncidentDetailPage />} />
         <Route path="runs/:id" element={<RunPage />} />
         <Route
           path="approvals"

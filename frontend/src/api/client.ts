@@ -2,6 +2,27 @@ import { createContext, createElement, useContext } from "react";
 import type { ReactNode } from "react";
 import type {
   Account,
+  AgentResult,
+  AlertZeroMetrics,
+  AnomalyJob,
+  ChangeRequest,
+  ChangeRequestInput,
+  DeliveryRun,
+  Dora,
+  HandoverReport,
+  LineageGraph,
+  LogEntry,
+  MetricSeries,
+  OncallSchedule,
+  QualityResult,
+  RegisterResourceInput,
+  RemediationAction,
+  Slo,
+  StandingApproval,
+  StandingApprovalInput,
+  StreamStat,
+  TimeRange,
+  TraceSummary,
   Approval,
   Blueprint,
   BlueprintInput,
@@ -64,6 +85,28 @@ export interface DpeClient {
   putStateBackend(environmentId: string, input: StateBackendInput): Promise<StateBackend>;
   verifyStateBackend(id: string): Promise<Check>;
   listSecurityFindings(): Promise<SecurityFinding[]>;
+  getMetrics(resourceId: string, metric: string, range: TimeRange): Promise<GatewayResult<MetricSeries>>;
+  getLogs(resourceId: string, range: TimeRange): Promise<GatewayResult<LogEntry[]>>;
+  getTraces(resourceId: string | undefined, range: TimeRange): Promise<GatewayResult<TraceSummary[]>>;
+  getStreams(range: TimeRange): Promise<GatewayResult<StreamStat[]>>;
+  getQuality(range: TimeRange): Promise<GatewayResult<QualityResult[]>>;
+  getLineage(): Promise<GatewayResult<LineageGraph>>;
+  /** Assumption: POST /v1/observability/resources registers existing infrastructure by SecretRef. */
+  registerResource(input: RegisterResourceInput): Promise<ObservedResource>;
+  listDeliveryRuns(): Promise<DeliveryRun[]>;
+  getDora(range: TimeRange): Promise<Dora>;
+  listSlos(): Promise<Slo[]>;
+  listAnomalyJobs(): Promise<AnomalyJob[]>;
+  getAlertZeroMetrics(range: TimeRange): Promise<AlertZeroMetrics>;
+  /** Assumption: the contract only has PUT /v1/oncall/schedules, the list is a GET on the same path. */
+  listOncallSchedules(): Promise<OncallSchedule[]>;
+  /** Assumption: the contract only has POST /v1/standing-approvals, the list is a GET on the same path. */
+  listStandingApprovals(): Promise<StandingApproval[]>;
+  createStandingApproval(input: StandingApprovalInput): Promise<StandingApproval>;
+  listHandovers(): Promise<HandoverReport[]>;
+  analyzeIncident(id: string): Promise<AgentResult>;
+  proposeRemediations(id: string): Promise<RemediationAction[]>;
+  createChangeRequest(input: ChangeRequestInput): Promise<ChangeRequest>;
 }
 
 const ClientContext = createContext<DpeClient | null>(null);
