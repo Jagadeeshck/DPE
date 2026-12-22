@@ -1,9 +1,11 @@
 import { createContext, createElement, useContext } from "react";
 import type { ReactNode } from "react";
 import type {
+  Account,
   Approval,
   Blueprint,
   BlueprintInput,
+  Check,
   DeploymentRun,
   Environment,
   EnvironmentCreate,
@@ -14,6 +16,9 @@ import type {
   ObservedResource,
   ProviderInfo,
   RunLog,
+  SecurityFinding,
+  StateBackend,
+  StateBackendInput,
   ValidationResult,
 } from "./types";
 
@@ -50,6 +55,15 @@ export interface DpeClient {
   rejectDeployment(id: string, comment?: string): Promise<Approval>;
   listObservedResources(environmentId?: string): Promise<GatewayResult<ObservedResource[]>>;
   listIncidents(state?: Incident["state"]): Promise<Incident[]>;
+  listEnvironments(): Promise<Environment[]>;
+  /** GET /v1/deployments (run list). */
+  listDeployments(): Promise<DeploymentRun[]>;
+  /** GET /v1/accounts. The contract only has POST today, so the list is a frontend assumption. */
+  listAccounts(): Promise<Account[]>;
+  verifyAccount(id: string): Promise<Check>;
+  putStateBackend(environmentId: string, input: StateBackendInput): Promise<StateBackend>;
+  verifyStateBackend(id: string): Promise<Check>;
+  listSecurityFindings(): Promise<SecurityFinding[]>;
 }
 
 const ClientContext = createContext<DpeClient | null>(null);

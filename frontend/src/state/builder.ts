@@ -1,4 +1,4 @@
-import type { BlueprintInput, BuilderState, ComponentSpec } from "../api/types";
+import type { BlueprintInput, BuilderState, ComponentSpec, ComponentType, ProviderInfo } from "../api/types";
 
 export const initialBuilderState: BuilderState = {
   projectName: "demo-project",
@@ -94,8 +94,26 @@ export function defaultRegion(cloud: BuilderState["cloudProvider"]): string {
   return DEFAULT_REGION[cloud];
 }
 
+export const COMPONENT_TYPE: Record<keyof BuilderState["components"], ComponentType> = {
+  kafka: "streaming",
+  rdbms: "rdbms",
+  elasticsearch: "search",
+  objectStorage: "object_storage",
+  spark: "compute",
+  observability: "observability",
+};
+/** Modes the provider offers for a component type. Empty when the provider does not offer it. */
+export function modesFor(providers: ProviderInfo[] | undefined, providerId: string, type: ComponentType): string[] {
+  if (!providers) return ["managed"];
+  return providers.find((p) => p.provider_id === providerId)?.capabilities.find((c) => c.component === type)?.modes ?? [];
+}
 /** Contract Blueprint input (rest-api-v1) derived from the wizard state. Holds no secrets. */
-export function buildBlueprintInput(state: BuilderState, projectId: string, environmentId: string): BlueprintInput {
+export function buildBlueprintInput(
+  state: BuilderState,
+  projectId: string,
+  environmentId: string,
+  providers?: ProviderInfo[],
+): BlueprintInput {
   const c = state.components;
   const selected: Array<[boolean, ComponentSpec["type"]]> = [
     [c.kafka, "streaming"],
@@ -108,7 +126,12 @@ export function buildBlueprintInput(state: BuilderState, projectId: string, envi
   return {
     project_id: projectId,
     environment_id: environmentId,
-    components: selected.filter(([on]) => on).map(([, type]) => ({ type, mode: "managed" })),
+    components: selected
+      .filter(([on]) => on)
+      .map(([, type]) => {
+        const modes = modesFor(providers, state.cloudProvider, type);
+        return { type, mode: modes.includes("managed") || modes.length === 0 ? "managed" : modes[0] };
+      }),
     constraints: { provider_id: state.cloudProvider, environment_type: state.environmentType },
   };
 }

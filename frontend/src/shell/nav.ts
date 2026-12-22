@@ -11,4 +11,5 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { to: "/", label: "Home", min: "viewer" },
   { to: "/build", label: "Build", min: "builder" },
+  { to: "/approvals", label: "Approvals", min: "approver" },
 ];

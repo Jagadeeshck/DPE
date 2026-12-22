@@ -51,6 +51,14 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     listObservedResources: (environmentId) =>
       req(`/v1/observability/resources${environmentId ? `?environment_id=${enc(environmentId)}` : ""}`),
     listIncidents: (state) => req(`/v1/incidents${state ? `?state=${enc(state)}` : ""}`),
+    listEnvironments: () => req("/v1/environments"),
+    listDeployments: () => req("/v1/deployments"),
+    listAccounts: () => req("/v1/accounts"),
+    verifyAccount: (id) => post(`/v1/accounts/${enc(id)}/verify`, {}),
+    putStateBackend: (environmentId, input) =>
+      req(`/v1/environments/${enc(environmentId)}/state-backend`, { method: "PUT", body: input }),
+    verifyStateBackend: (id) => post(`/v1/state-backends/${enc(id)}/verify`, {}),
+    listSecurityFindings: () => req("/v1/security/findings"),
   };
 }
 

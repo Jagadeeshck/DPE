@@ -23,21 +23,20 @@ describe("App wizard at /build", () => {
     fireEvent.click(screen.getByText("Next"));
     const spark = screen.getByLabelText(/Spark/);
     fireEvent.click(spark);
-    fireEvent.click(screen.getByText("Next"));
-    fireEvent.click(screen.getByText("Next"));
+    for (let i = 0; i < 4; i++) fireEvent.click(screen.getByText("Next"));
     expect(screen.getByText(/spark": true/)).toBeInTheDocument();
   });
 
   it("validation button calls client", async () => {
     build();
-    for (let i = 0; i < 5; i++) fireEvent.click(await screen.findByText("Next"));
+    for (let i = 0; i < 7; i++) fireEvent.click(await screen.findByText("Next"));
     fireEvent.click(screen.getByText("Validate blueprint"));
     await waitFor(() => expect(screen.getByText(/^(Valid|Invalid)$/)).toBeInTheDocument());
   });
 
   it("create plan runs project, environment, blueprint and plan through the client", async () => {
     build();
-    for (let i = 0; i < 5; i++) fireEvent.click(await screen.findByText("Next"));
+    for (let i = 0; i < 7; i++) fireEvent.click(await screen.findByText("Next"));
     fireEvent.click(screen.getByText("Create plan"));
     await waitFor(() => expect(screen.getByText(/ID: run-/)).toBeInTheDocument());
   });

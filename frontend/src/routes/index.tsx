@@ -1,6 +1,8 @@
 import { Link, Route, Routes } from "react-router-dom";
 import { RequireRole } from "../auth/RequireRole";
+import ApprovalsPage from "../features/approvals/ApprovalsPage";
 import HomePage from "../features/home/HomePage";
+import RunPage from "../features/runs/RunPage";
 import WizardPage from "../features/wizard/WizardPage";
 import { AppShell } from "../shell/AppShell";
 import { SignInPage } from "../shell/SignInPage";
@@ -43,6 +45,15 @@ export function AppRoutes() {
           element={
             <RequireRole min="builder">
               <WizardPage />
+            </RequireRole>
+          }
+        />
+        <Route path="runs/:id" element={<RunPage />} />
+        <Route
+          path="approvals"
+          element={
+            <RequireRole min="approver">
+              <ApprovalsPage />
             </RequireRole>
           }
         />

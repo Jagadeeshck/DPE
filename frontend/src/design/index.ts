@@ -14,3 +14,4 @@ export { Field } from "./components/Field";
 export { ThemeProvider, useTheme } from "./ThemeProvider";
 export { notice, OWNER, OWNER_SHORT, PRODUCT } from "./notice";
 export { tokens, themeToCssVars } from "./tokens";
+export { useLiveRefresh, DEFAULT_REFRESH_SECONDS } from "./useLiveRefresh";

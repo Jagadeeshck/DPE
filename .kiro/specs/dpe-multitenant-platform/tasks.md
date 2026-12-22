@@ -277,7 +277,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [~] 15.1 Add auth, tenant context, generated API client and role guards
     - OIDC login, tenant switcher, client generated from `rest-api-v1.yaml`, mock client retained, permission-driven route guards
     - _Requirements: 11.5, 8.1_
-  - [~] 15.2 Extend the build wizard
+  - [x] 15.2 Extend the build wizard
     - Provider list from registry, capability-filtered components, environment and account step, state backend step, policy, cost and security panels, approval screen, live run status and logs
     - _Requirements: 6.4, 6.5, 11.1, 11.2, 11.3, 11.4_
   - [~] 15.3 Build the monitor module
@@ -351,7 +351,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 19.1 Build the design system and branded app shell
     - Tokens, light and dark themes with persisted choice, reduced motion support, shared components, app shell with KJC InfoTech logo, tenant badge, footer notice, sign-in page, about dialog, favicon and title
     - _Requirements: 24.1, 24.2, 24.3, 24.8, 24.10, 24.12, 23.6_
-  - [~] 19.2 Build the command center, topology diagram, states and command palette
+  - [x] 19.2 Build the command center, topology diagram, states and command palette
     - Command center home, interactive Blueprint topology with health overlays, loading, empty, error and no-data states, command palette, responsive layouts
     - _Requirements: 24.4, 24.5, 24.6, 24.7_
   - [~] 19.3 Build the connector catalog and access request screens

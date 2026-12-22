@@ -54,7 +54,7 @@ describe("shell", () => {
   it("shows a read-only banner for a suspended tenant and disables writes", async () => {
     renderApp("/build", { role: "admin", tenantStatus: "suspended", signedIn: true });
     expect(await screen.findByText(/This tenant is suspended/)).toBeInTheDocument();
-    for (let i = 0; i < 5; i++) await userEvent.click(screen.getByText("Next"));
+    for (let i = 0; i < 7; i++) await userEvent.click(screen.getByText("Next"));
     expect(screen.getByRole("button", { name: "Create plan" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Validate blueprint" })).toBeDisabled();
   });

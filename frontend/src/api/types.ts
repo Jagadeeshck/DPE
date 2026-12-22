@@ -40,6 +40,8 @@ export interface Me {
   role: Role;
   tenant_status: TenantStatus;
   permissions: Permission[];
+  /** Tenant setting `refresh_interval` in seconds. Absent means the console default (15). */
+  refresh_interval?: number;
 }
 
 export interface ApiErrorBody {
@@ -122,6 +124,45 @@ export interface DeploymentRun {
   policy_results?: PolicyResult[];
 }
 
+/** Plan summary and cost estimate travel in `DeploymentRun.outputs` (`plan_summary`, `cost_estimate`). */
+export interface PlanSummary {
+  add: number;
+  change: number;
+  destroy: number;
+}
+export interface CostEstimate {
+  monthly: number;
+  currency: string;
+}
+export interface SecurityFinding {
+  id: string;
+  severity: string;
+  title: string;
+  resource_id?: string;
+}
+export interface Account {
+  id: string;
+  provider_id: string;
+  external_id: string;
+  connection_id: string;
+  status: string;
+  verified_at?: string;
+}
+export interface Check {
+  ok: boolean;
+  checks?: Array<{ name?: string; ok?: boolean; message?: string }>;
+}
+export interface StateBackendInput {
+  strategy: "tenant_account" | "tfc_workspace" | "platform_managed";
+  account_id: string;
+  /** Non-secret settings only. Credentials are referenced through SecretRef. */
+  config?: Record<string, unknown>;
+}
+export interface StateBackend extends StateBackendInput {
+  id: string;
+  status: "pending" | "active" | "failed";
+  verified_at?: string;
+}
 export interface RunLog {
   seq: number;
   ts: string;
