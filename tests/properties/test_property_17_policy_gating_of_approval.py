@@ -11,7 +11,8 @@ from core_support import PROPERTY_SETTINGS, build_app, open_repo
 from dpe.tenancy import ActorType, Role
 from dpe_api.dependencies import get_runner, get_tenant_state
 from dpe_api.policy import PolicySeverity
-from dpe_api.policy_engine import DEFAULT_RULES, RULES_BY_ID, Subject, evaluate, first_blocking, validate_overrides
+from dpe_api.policy_engine import (DEFAULT_RULES, RULES_BY_ID, DefaultPolicyNotOverridable, Subject, evaluate,
+                                   first_blocking, validate_overrides)
 from dpe_store.models import ConnectionStatus, EnvironmentType, RunAction, RunStatus, SecretRef
 
 RANK = {PolicySeverity.info: 0, PolicySeverity.warning: 1, PolicySeverity.blocking: 2}
@@ -100,14 +101,28 @@ def test_every_failure_carries_a_rule_id_and_a_remediation(subject, overrides):
 
 
 # Feature: dpe-multitenant-platform, Property 17: Policy gating of approval
-@pytest.mark.xfail(strict=True, reason="spec gap: tenant overrides may disable an overridable default rule, so "
-                   "results are not a superset of the default results (Property 17, requirement 7.4)")
 @PROPERTY_SETTINGS
-@given(subject=subjects, overrides=tightening_overrides())
-def test_disabling_an_overridable_rule_keeps_the_results_a_superset(subject, overrides):
-    overrides = {**overrides, "AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": {"enabled": False}}
-    validate_overrides(overrides)  # the engine accepts it
+@given(subject=subjects, overrides=tightening_overrides(), disabled=st.sampled_from(sorted(RULES_BY_ID)))
+def test_disabling_a_default_rule_is_rejected_and_ignored_at_evaluation(subject, overrides, disabled):
+    overrides = {**overrides, disabled: {"enabled": False}}
+    with pytest.raises(DefaultPolicyNotOverridable):
+        validate_overrides(overrides)
+    # Defense in depth: an override that reached storage anyway does not remove any default result.
     assert set(_by_rule(evaluate(subject))) <= set(_by_rule(evaluate(subject, overrides)))
+    assert _worst(evaluate(subject, overrides)) >= _worst(evaluate(subject))
+
+
+# Feature: dpe-multitenant-platform, Property 17: Policy gating of approval
+@PROPERTY_SETTINGS
+@given(subject=subjects, rule_id=st.sampled_from(sorted(RULES_BY_ID)), severity=st.sampled_from(list(PolicySeverity)))
+def test_lowering_a_default_severity_is_rejected_and_ignored_at_evaluation(subject, rule_id, severity):
+    override = {rule_id: {"severity": severity}}
+    if RANK[severity] < RANK[RULES_BY_ID[rule_id].severity]:
+        with pytest.raises(DefaultPolicyNotOverridable):
+            validate_overrides(override)
+    else:
+        validate_overrides(override)
+    assert _worst(evaluate(subject, override)) >= _worst(evaluate(subject))
 
 
 def test_non_overridable_rules_cannot_be_disabled_or_loosened():
@@ -239,3 +254,20 @@ def test_a_planned_blueprint_is_approved_only_when_its_own_evaluation_has_no_blo
         detail = resp.json()["detail"]
         assert resp.status_code == 409 and detail["code"] == "policy_blocking", json.dumps(detail)
         assert detail["rule_id"] == expected["rule_id"] and detail["remediation"]
+
+
+# Feature: dpe-multitenant-platform, Property 17: Policy gating of approval
+@pytest.mark.parametrize("rule_id", sorted(RULES_BY_ID))
+def test_put_policies_rejects_disabling_or_lowering_a_default_rule(world, rule_id):
+    harness, tenant = world
+    admin = harness.headers(tenant, Role.admin)
+    disable = harness.client.put("/v1/policies", headers=admin,
+                                 json=[{"id": rule_id, "rule": {"enabled": False}}])
+    assert disable.status_code == 422
+    assert disable.json()["detail"] == {"code": "default_policy_not_overridable", "rule_id": rule_id,
+                                        "message": f"policy {rule_id} cannot be disabled"}
+    if RULES_BY_ID[rule_id].severity != PolicySeverity.info:
+        lower = harness.client.put("/v1/policies", headers=admin, json=[{"id": rule_id, "severity": "info"}])
+        assert lower.status_code == 422 and lower.json()["detail"]["code"] == "default_policy_not_overridable"
+    listed = {p["id"]: p for p in harness.client.get("/v1/policies", headers=admin).json()}
+    assert listed[rule_id]["rule"]["enabled"] is True

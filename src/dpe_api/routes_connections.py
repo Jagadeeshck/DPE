@@ -1,12 +1,13 @@
 """Tenant-scoped cloud connection and account routes. Only SecretRef is stored, never a secret value."""
 from __future__ import annotations
 
+import re
 from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from dpe.secrets import _SENSITIVE_KEY_MARKERS, Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
+from dpe.secrets import Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_connection_verifier, get_repository
 from dpe_api.guards import Permission, check_body_tenant, not_found, require
@@ -64,6 +65,22 @@ class DefaultConnectionVerifier:
         return True
 
 
+_SECRET_WORDS = frozenset({"password", "secret", "token"})
+_SECRET_NAMES = frozenset({"api_key", "private_key", "access_key", "client_secret"})
+_SEGMENT_SEPARATORS = re.compile(r"[_\-.\s]+")
+
+
+def denotes_secret(name: object) -> bool:
+    """True for a metadata key that names a secret.
+
+    The key is lower-cased and split into segments on ``_``, ``-``, ``.`` and spaces. It names a secret when a
+    segment is ``password``, ``secret`` or ``token``, or the whole key is ``api_key``, ``private_key``,
+    ``access_key`` or ``client_secret``. Harmless names such as ``key_id`` or ``region_key`` pass.
+    """
+    key = _SEGMENT_SEPARATORS.sub("_", str(name).strip().lower()).strip("_")
+    return key in _SECRET_NAMES or any(segment in _SECRET_WORDS for segment in key.split("_"))
+
+
 def _dump(record: Any) -> dict[str, Any]:
     return record.model_dump(mode="json")
 
@@ -78,7 +95,7 @@ def create_connection(payload: ConnectionCreate, ctx: TenantContext = Depends(re
                       repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     _check_scope(ctx, payload.secret_ref)
-    if any(marker in str(key).lower() for key in payload.metadata for marker in _SENSITIVE_KEY_MARKERS):
+    if any(denotes_secret(key) for key in payload.metadata):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                             detail={"rule_id": "PLAINTEXT_SECRET",
                                     "message": "Connection metadata must not hold secret values; use secret_ref"})

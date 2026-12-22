@@ -1,13 +1,15 @@
 """Tenant-aware policy engine. Default rules keep the legacy ids; tenants may only tighten them.
 
-Tenant overrides raise a rule's severity, or disable a rule that is not ``non_overridable``. Blocking default
-rules are never loosened. The legacy ``policy.py`` is untouched and keeps serving the legacy routes.
+Tenant policies apply in addition to the platform defaults (requirement 7.4). A tenant override can raise a rule's
+severity. It can never disable a default rule or lower its severity: the write is rejected with
+``default_policy_not_overridable`` and evaluation ignores such an override anyway. The legacy ``policy.py`` is
+untouched and keeps serving the legacy routes.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from dpe.tenancy import ActorType, TenantContext
@@ -20,6 +22,16 @@ _RANK = {PolicySeverity.info: 0, PolicySeverity.warning: 1, PolicySeverity.block
 _SECRET_MARKERS = ("password", "secret", "token", "key")
 _SECRET_REF_KEYS = ("secret_ref", "value_from_env")
 _NETWORK_MARKERS = ("vpc", "subnet", "security_group", "network", "sg")
+
+
+class DefaultPolicyNotOverridable(ValueError):
+    """A tenant tried to disable or loosen a platform default rule."""
+
+    code = "default_policy_not_overridable"
+
+    def __init__(self, rule_id: str, message: str) -> None:
+        super().__init__(message)
+        self.rule_id = rule_id
 
 
 @dataclass(frozen=True)
@@ -113,7 +125,7 @@ DEFAULT_RULES: tuple[PolicyRule, ...] = (
     PolicyRule("PLACEHOLDER_NETWORKING", PolicySeverity.warning, True,
                "Replace placeholder networking identifiers with real environment-specific IDs.",
                _placeholder_networking),
-    PolicyRule("AGENT_APPLY_REQUIRES_HUMAN_APPROVAL", PolicySeverity.warning, False,
+    PolicyRule("AGENT_APPLY_REQUIRES_HUMAN_APPROVAL", PolicySeverity.warning, True,
                "Approve the associated plan deployment through the approval endpoint before applying.",
                _agent_generated),
 )
@@ -132,9 +144,10 @@ def validate_overrides(overrides: dict[str, dict[str, Any]]) -> None:
             raise ValueError(f"unknown policy {rule_id}")
         severity = override.get("severity")
         if severity is not None and _RANK[severity] < _RANK[rule.severity]:
-            raise ValueError(f"policy {rule_id} cannot be loosened below {rule.severity.value}")
-        if override.get("enabled") is False and rule.non_overridable:
-            raise ValueError(f"policy {rule_id} cannot be disabled")
+            raise DefaultPolicyNotOverridable(
+                rule_id, f"policy {rule_id} cannot be loosened below {rule.severity.value}")
+        if override.get("enabled") is False:
+            raise DefaultPolicyNotOverridable(rule_id, f"policy {rule_id} cannot be disabled")
 
 
 def evaluate(subject: Subject, overrides: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
@@ -143,9 +156,8 @@ def evaluate(subject: Subject, overrides: dict[str, dict[str, Any]] | None = Non
     results: list[dict[str, Any]] = []
     for rule in DEFAULT_RULES:
         override = overrides.get(rule.id, {})
-        if override.get("enabled") is False and not rule.non_overridable:
-            continue
-        floor = override.get("severity") or rule.severity
+        # Defense in depth: a stored override can only raise the severity. A disable or a downgrade is ignored.
+        floor = _stronger(rule.severity, override.get("severity") or rule.severity)
         findings = rule.check(subject)
         if not findings:
             results.append({"rule_id": rule.id, "severity": rule.severity.value, "passed": True,
@@ -186,7 +198,7 @@ def _policy_view(rule: PolicyRule, override: dict[str, Any] | None) -> dict[str,
     severity = _stronger(rule.severity, (override or {}).get("severity") or rule.severity)
     return {"id": rule.id, "scope": "tenant" if override else "default", "severity": severity.value,
             "non_overridable": rule.non_overridable,
-            "rule": {"enabled": (override or {}).get("enabled", True), "remediation": rule.remediation}}
+            "rule": {"enabled": True, "remediation": rule.remediation}}
 
 
 @router.get("/policies")
@@ -207,7 +219,11 @@ def put_policies(payload: list[PolicyInput], ctx: TenantContext = Depends(requir
         if item.rule.get("enabled") is False:
             override["enabled"] = False
         overrides[item.id] = override
-    validate_overrides(overrides)
+    try:
+        validate_overrides(overrides)
+    except DefaultPolicyNotOverridable as exc:
+        raise HTTPException(status_code=422, detail={"code": exc.code, "rule_id": exc.rule_id,
+                                                     "message": str(exc)}) from None
     state.set_policies(ctx.tenant_id, overrides)
     repo.for_tenant(ctx).audit.append("policy.updated", "policy", ctx.tenant_id, {"rules": sorted(overrides)})
     return [_policy_view(rule, overrides.get(rule.id)) for rule in DEFAULT_RULES]

@@ -321,7 +321,17 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Connection"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "422": {$ref: "#/components/responses/Unprocessable"}
+        "422":
+          description: >
+            Validation failure. Also returned with `detail.rule_id` `PLAINTEXT_SECRET` when a top-level `metadata`
+            key names a secret. The key is lower-cased and split into segments on `_`, `-`, `.` and spaces. It names a
+            secret when a segment is `password`, `secret` or `token` (so `db_password`, `webhook_secret`, `api_token`
+            and `secret_value` match), or when the whole key is `api_key`, `private_key`, `access_key` or
+            `client_secret`. Other names such as `key_id`, `region_key` or `access_key_id` are stored. Secrets go in
+            `secret_ref`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /v1/connections/{id}/verify:
     post:
       tags: [connections]
@@ -455,7 +465,14 @@ paths:
                 type: array
                 items: {$ref: "#/components/schemas/Policy"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "422": {$ref: "#/components/responses/Unprocessable"}
+        "422":
+          description: >
+            Validation failure. A tenant policy may only add rules or raise the severity of a platform default rule.
+            Disabling a default rule, or lowering its severity, returns `detail` `{code:
+            default_policy_not_overridable, rule_id, message}`. Evaluation ignores such an override as well.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /v1/policies/evaluate:
     post:
       tags: [policies]

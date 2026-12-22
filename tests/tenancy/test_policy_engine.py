@@ -44,11 +44,14 @@ def test_agent_actor_finding() -> None:
     assert "AGENT_APPLY_REQUIRES_HUMAN_APPROVAL" in _failed(evaluate(_subject(actor=ActorType.agent)))
 
 
-def test_tenant_can_raise_severity_and_disable_advisory_rule() -> None:
+def test_tenant_can_raise_severity_but_a_disable_is_ignored() -> None:
     agent = _subject(actor=ActorType.agent)
     raised = evaluate(agent, {"AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": {"severity": PolicySeverity.blocking}})
     assert _failed(raised) == {"AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": "blocking"}
-    assert _failed(evaluate(agent, {"AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": {"enabled": False}})) == {}
+    ignored = evaluate(agent, {"AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": {"enabled": False}})
+    assert _failed(ignored) == {"AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": "warning"}
+    with pytest.raises(ValueError):
+        validate_overrides({"AGENT_APPLY_REQUIRES_HUMAN_APPROVAL": {"enabled": False}})
 
 
 def test_blocking_rules_cannot_be_loosened() -> None:

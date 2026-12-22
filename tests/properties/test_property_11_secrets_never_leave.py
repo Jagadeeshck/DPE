@@ -9,7 +9,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from core_support import BACKENDS, PROPERTY_SETTINGS, build_app, new_ctx, open_repo, secret_values
-from dpe.secrets import Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError, SecretValue
+from dpe.secrets import (Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError, SecretValue,
+                         shared_redactor)
 from dpe.tenancy import Role
 from dpe_api.dependencies import get_redactor, get_runner
 from dpe_store.models import ConnectionStatus, EnvironmentType, RunAction, SecretRef
@@ -109,6 +110,42 @@ def test_resolution_errors_never_contain_the_value(secret, backend, owner, other
     assert secret not in repr(resolved) and secret not in str(resolved)
 
 
+class _CustomBackendError(Exception):
+    """A backend-specific error that prints the value in str() and repr()."""
+
+    def __init__(self, value: str) -> None:
+        super().__init__(value)
+        self.value = value
+
+    def __str__(self) -> str:
+        return f"backend said: {self.value}"
+
+    def __repr__(self) -> str:
+        return f"_CustomBackendError({self.value!r})"
+
+
+# Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system
+@PROPERTY_SETTINGS
+@given(secret=secret_values, backend=st.sampled_from(BACKEND_NAMES), owner=TENANTS,
+       make_exc=st.sampled_from([SecretBackendUnavailable, SecretScopeError, _CustomBackendError, Exception,
+                                 LookupError, ConnectionError, TimeoutError]),
+       wrapped=st.booleans())
+def test_any_backend_exception_is_replaced_by_a_resolver_owned_error(secret, backend, owner, make_exc, wrapped):
+    """The resolver never forwards a backend's own text, not even from SecretBackendUnavailable."""
+    exc = make_exc(secret)
+    if wrapped:  # the value hides in the cause chain instead of the message
+        outer = RuntimeError("backend call failed")
+        outer.__cause__ = exc
+        exc = outer
+    ref = SecretRef(backend=backend, name="dpe/unit-test", scope=owner)
+    with pytest.raises(SecretBackendUnavailable) as err:
+        SecretResolver({backend: _Raises(exc)}).resolve(ref, owner)
+    assert str(err.value) == f"secret backend {backend} could not resolve reference dpe/unit-test"
+    assert secret not in str(err.value) and secret not in repr(err.value)
+    assert err.value.__cause__ is None and err.value.__suppress_context__
+    assert secret not in "".join(traceback.format_exception(err.value))
+
+
 # Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system
 @pytest.mark.parametrize("kind", BACKENDS)
 @PROPERTY_SETTINGS
@@ -122,6 +159,53 @@ def test_audit_metadata_never_holds_the_value(kind, case, action):
         assert secret not in json.dumps(event.metadata)
         assert secret not in _dump(tenant_repo.audit.list())
         assert tenant_repo.audit.first_broken_link() is None
+
+
+def _shaped(secret: str, shape: str) -> str:
+    """The value as secret-shaped text, which is masked wherever it sits."""
+    token = "".join(c for c in secret if c.isalnum())
+    return {"kv": f"password={token}", "bearer": f"Authorization: Bearer {token}",
+            "ghp": f"ghp_{token}{token}", "aws": f"AKIA{token.upper()[:16].ljust(16, 'A')}"}[shape]
+
+
+# Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system
+@pytest.mark.parametrize("kind", BACKENDS)
+@PROPERTY_SETTINGS
+@given(secret=secret_values, shape=st.sampled_from(["kv", "bearer", "ghp", "aws"]),
+       key=st.sampled_from(SAFE_KEYS), nest=st.sampled_from(["flat", "list", "dict"]))
+def test_audit_metadata_masks_secret_shaped_text_under_non_sensitive_keys(kind, secret, shape, key, nest):
+    shaped = _shaped(secret, shape)
+    sensitive_part = shaped.split("=")[-1].split(" ")[-1]
+    leaf = f"context: {shaped} end"
+    metadata = {"flat": {key: leaf}, "list": {key: [leaf, {key: [leaf]}]}, "dict": {key: {key: {key: leaf}}}}[nest]
+    with open_repo(kind) as repo:
+        tenant_repo = repo.for_tenant(new_ctx(repo))
+        event = tenant_repo.audit.append("x.changed", "thing", "t-1", metadata)
+        stored = tenant_repo.audit.list()
+        for dumped in (json.dumps(event.metadata), _dump(stored)):
+            assert sensitive_part not in dumped
+            assert "[REDACTED]" in dumped
+        assert tenant_repo.audit.first_broken_link() is None
+
+
+# Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system
+@pytest.mark.parametrize("kind", BACKENDS)
+@PROPERTY_SETTINGS
+@given(secret=secret_values, key=st.sampled_from(SAFE_KEYS), before=st.text(max_size=12), after=st.text(max_size=12))
+def test_audit_metadata_masks_a_known_value_under_a_non_sensitive_key(kind, secret, key, before, after):
+    """A value the resolver handed out is masked in audit metadata whatever key and text surround it."""
+    shared = shared_redactor()
+    shared.register(SecretValue(secret))
+    try:
+        with open_repo(kind) as repo:
+            tenant_repo = repo.for_tenant(new_ctx(repo))
+            text = f"{before} {secret} {after}"
+            event = tenant_repo.audit.append("x.changed", "thing", "t-1", {key: text, "items": [{key: text}]})
+            assert secret not in json.dumps(event.metadata)
+            assert secret not in _dump(tenant_repo.audit.list())
+            assert tenant_repo.audit.first_broken_link() is None
+    finally:
+        shared._values.discard(secret)
 
 
 # Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system

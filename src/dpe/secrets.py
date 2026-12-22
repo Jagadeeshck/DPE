@@ -196,10 +196,10 @@ class SecretResolver:
         backend = self.check(ref, tenant_id)
         try:
             return SecretValue(backend.fetch(ref.name))
-        except SecretBackendUnavailable:
-            raise
         except Exception:
-            raise SecretBackendUnavailable(f"secret backend {ref.backend} could not resolve the reference") from None
+            # Never forward the backend's own text (or its cause): it may contain the secret value.
+            raise SecretBackendUnavailable(
+                f"secret backend {ref.backend} could not resolve reference {ref.name}") from None
 
 
 _SENSITIVE_KEY = r"(?:pass(?:word|wd)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential)"
@@ -278,3 +278,11 @@ class Redactor:
 
     def redact_mapping(self, mapping: dict) -> dict:
         return self.redact_values(redact_sensitive_mapping(mapping))
+
+
+_SHARED_REDACTOR = Redactor()
+
+
+def shared_redactor() -> Redactor:
+    """The process-wide Redactor. The API registers resolved values on it, repositories scrub audit data with it."""
+    return _SHARED_REDACTOR

@@ -20,7 +20,7 @@ from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from dpe.secrets import redact_sensitive_mapping
+from dpe.secrets import shared_redactor
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
 from dpe_store.memory import CHANGE_REQUEST_UPDATABLE, PROFILE_FIELDS, TenantSuspendedError
@@ -290,7 +290,7 @@ class _Scope:
             "action": action,
             "resource_type": resource_type,
             "resource_id": resource_id,
-            "metadata": redact_sensitive_mapping(metadata or {}),
+            "metadata": shared_redactor().scrub(metadata or {}),
         }
         draft = AuditEvent(**fields, prev_hash=prev_hash, hash=GENESIS_HASH)
         event = draft.model_copy(update={"hash": compute_hash(prev_hash, draft.model_dump(mode="json"))})
