@@ -6,7 +6,7 @@ import copy
 import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
 from dpe.secrets import redact_sensitive_mapping
@@ -14,6 +14,7 @@ from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
 from dpe_store.models import (
     RUN_TRANSITIONS,
+    TERMINAL_CHANGE_REQUEST_STATES,
     TERMINAL_RUN_STATUSES,
     AgentTaskRecord,
     Approval,
@@ -21,18 +22,29 @@ from dpe_store.models import (
     ApprovalType,
     AuditEvent,
     Blueprint,
+    ChangeRequestKind,
+    ChangeRequestRecord,
+    ChangeRequestState,
     Connection,
     ConnectionStatus,
     DeploymentRun,
+    DriftFindingRecord,
     Environment,
     EnvironmentType,
+    EvidenceBundleRecord,
+    FreezeRecord,
+    GovernanceProfileRecord,
+    ImplementationPackageRecord,
+    IntegrationRecord,
     Incident,
     IncidentState,
     Membership,
     Project,
+    PromotionPathRecord,
     Quota,
     RunAction,
     RunLogRecord,
+    ReviewTask,
     RunStatus,
     SecretRef,
     StateBackendRecord,
@@ -65,6 +77,9 @@ from dpe_store.protocol import (
 )
 
 T = TypeVar("T", bound=TenantRecord)
+PROFILE_FIELDS = frozenset(GovernanceProfileRecord.model_fields) - {"id", "tenant_id", "created_at", "environment_id",
+                                                                    "updated_at"}
+CHANGE_REQUEST_UPDATABLE = frozenset({"ticket_ref", "apply_run_id"})
 
 
 class TenantSuspendedError(StoreError):
@@ -742,6 +757,283 @@ class _RunLogRepo:
         return rows if limit is None else rows[:max(limit, 0)]
 
 
+class _GovernanceProfileRepo:
+    TABLE = "governance_profiles"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def set(self, environment_id: str | None, **fields: Any) -> GovernanceProfileRecord | None:
+        unknown = set(fields) - PROFILE_FIELDS
+        if unknown:
+            raise ValueError(f"fields not settable: {sorted(unknown)}")
+        def op() -> GovernanceProfileRecord | None:
+            if environment_id is not None and self.s.get("environments", environment_id, Environment) is None:
+                return None
+            existing = self.get(environment_id)
+            base = existing.model_dump() if existing else {
+                "id": _new_id(), "tenant_id": self.s.tenant_id, "created_at": _now(), "environment_id": environment_id}
+            record = GovernanceProfileRecord.model_validate({**base, **copy.deepcopy(fields), "updated_at": _now()})
+            self.s.put(self.TABLE, record)
+            self.s.audit("governance_profile.set", "governance_profile", record.id,
+                         {"environment_id": environment_id, "fields": sorted(fields)})
+            return record
+        return self.s.mutate(op)
+    def get(self, environment_id: str | None) -> GovernanceProfileRecord | None:
+        return next((p for p in self.list() if p.environment_id == environment_id), None)
+    def list(self) -> list[GovernanceProfileRecord]:
+        return self.s.list(self.TABLE, GovernanceProfileRecord)
+class _PromotionPathRepo:
+    TABLE = "promotion_paths"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def set(self, project_id: str, ordered_environment_ids: list[str]) -> PromotionPathRecord | None:
+        def op() -> PromotionPathRecord | None:
+            if self.s.get("projects", project_id, Project) is None:
+                return None
+            if any(self.s.get("environments", e, Environment) is None for e in ordered_environment_ids):
+                return None
+            existing = self.get(project_id)
+            record = PromotionPathRecord(id=existing.id if existing else _new_id(), tenant_id=self.s.tenant_id,
+                                         created_at=existing.created_at if existing else _now(),
+                                         project_id=project_id, ordered_environment_ids=list(ordered_environment_ids),
+                                         updated_at=_now())
+            self.s.put(self.TABLE, record)
+            self.s.audit("promotion_path.set", "promotion_path", record.id,
+                         {"project_id": project_id, "environments": len(record.ordered_environment_ids)})
+            return record
+        return self.s.mutate(op)
+    def get(self, project_id: str) -> PromotionPathRecord | None:
+        return next((p for p in self.s.list(self.TABLE, PromotionPathRecord) if p.project_id == project_id), None)
+class _ChangeRequestRepo:
+    TABLE = "change_requests"
+    UPDATABLE = CHANGE_REQUEST_UPDATABLE
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def create(self, environment_id: str, plan_run_id: str, blueprint_version: int, details: dict[str, Any],
+               kind: ChangeRequestKind = ChangeRequestKind.standard,
+               ticket_ref: str | None = None) -> ChangeRequestRecord | None:
+        def op() -> ChangeRequestRecord | None:
+            env = self.s.get("environments", environment_id, Environment)
+            run = self.s.get("runs", plan_run_id, DeploymentRun)
+            if env is None or run is None:
+                return None
+            now = _now()
+            record = ChangeRequestRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=now, updated_at=now,
+                                         environment_id=environment_id, project_id=env.project_id, kind=kind,
+                                         blueprint_version=blueprint_version, plan_run_id=plan_run_id,
+                                         ticket_ref=ticket_ref, requested_by=self.s.ctx.user_id,
+                                         details=copy.deepcopy(details))
+            self.s.put(self.TABLE, record)
+            self.s.audit("change_request.created", "change_request", record.id,
+                         {"environment_id": environment_id, "plan_run_id": plan_run_id, "kind": kind.value})
+            return record
+        return self.s.mutate(op)
+    def get(self, change_request_id: str) -> ChangeRequestRecord | None:
+        return self.s.get(self.TABLE, change_request_id, ChangeRequestRecord)
+    def list(self, environment_id: str | None = None, plan_run_id: str | None = None) -> list[ChangeRequestRecord]:
+        def match(c: ChangeRequestRecord) -> bool:
+            return ((environment_id is None or c.environment_id == environment_id)
+                    and (plan_run_id is None or c.plan_run_id == plan_run_id))
+        return self.s.list(self.TABLE, ChangeRequestRecord, match)
+    def _open(self, change_request_id: str) -> ChangeRequestRecord | None:
+        record = self.get(change_request_id)
+        if record is not None and record.state in TERMINAL_CHANGE_REQUEST_STATES:
+            raise ImmutableRecordError("terminal change requests are immutable")
+        return record
+    def update(self, change_request_id: str, **changes: Any) -> ChangeRequestRecord | None:
+        unknown = set(changes) - self.UPDATABLE
+        if unknown:
+            raise ValueError(f"fields not updatable: {sorted(unknown)}")
+        def op() -> ChangeRequestRecord | None:
+            record = self._open(change_request_id)
+            if record is None:
+                return None
+            if changes.get("apply_run_id") is not None and self.s.get("runs", changes["apply_run_id"],
+                                                                      DeploymentRun) is None:
+                return None
+            updated = record.model_copy(update={**changes, "updated_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("change_request.updated", "change_request", change_request_id, {"fields": sorted(changes)})
+            return updated
+        return self.s.mutate(op)
+    def accept_break_glass(self, change_request_id: str, reason: str) -> tuple[ChangeRequestRecord, ReviewTask] | None:
+        if not reason.strip():
+            raise ValueError("break-glass reason must not be blank")
+        def op() -> tuple[ChangeRequestRecord, ReviewTask] | None:
+            record = self._open(change_request_id)
+            if record is None:
+                return None
+            updated = record.model_copy(update={"kind": ChangeRequestKind.break_glass, "reason": reason,
+                                                "break_glass_approved_by": self.s.ctx.user_id,
+                                                "updated_at": _now()})
+            task = ReviewTask(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                              change_request_id=change_request_id)
+            self.s.put(self.TABLE, updated)
+            self.s.put("review_tasks", task)
+            self.s.audit("break_glass", "change_request", change_request_id,
+                         {"reason": reason, "review_task_id": task.id})
+            return updated, task
+        return self.s.mutate(op)
+    def close(self, change_request_id: str, state: ChangeRequestState, evidence_ref: str | None,
+              evidence_checksum: str | None) -> ChangeRequestRecord | None:
+        if state not in TERMINAL_CHANGE_REQUEST_STATES:
+            raise ValueError("close needs a terminal state")
+        def op() -> ChangeRequestRecord | None:
+            record = self._open(change_request_id)
+            if record is None:
+                return None
+            updated = record.model_copy(update={"state": state, "evidence_ref": evidence_ref,
+                                                "evidence_checksum": evidence_checksum, "updated_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("change_request.closed", "change_request", change_request_id, {"state": state.value})
+            return updated
+        return self.s.mutate(op)
+class _ReviewTaskRepo:
+    TABLE = "review_tasks"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def create(self, change_request_id: str, assignee: str | None = None) -> ReviewTask | None:
+        def op() -> ReviewTask | None:
+            if self.s.get("change_requests", change_request_id, ChangeRequestRecord) is None:
+                return None
+            task = ReviewTask(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                              change_request_id=change_request_id, assignee=assignee)
+            self.s.put(self.TABLE, task)
+            self.s.audit("review_task.created", "review_task", task.id, {"change_request_id": change_request_id})
+            return task
+        return self.s.mutate(op)
+    def get(self, task_id: str) -> ReviewTask | None:
+        return self.s.get(self.TABLE, task_id, ReviewTask)
+    def list(self, change_request_id: str | None = None) -> list[ReviewTask]:
+        return self.s.list(self.TABLE, ReviewTask,
+                           lambda t: change_request_id is None or t.change_request_id == change_request_id)
+    def set_state(self, task_id: str, state: Literal["open", "done"]) -> ReviewTask | None:
+        def op() -> ReviewTask | None:
+            task = self.get(task_id)
+            if task is None:
+                return None
+            updated = task.model_copy(update={"state": state})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("review_task.state_changed", "review_task", task_id, {"state": state})
+            return updated
+        return self.s.mutate(op)
+class _FreezeRepo:
+    TABLE = "freezes"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def create(self, environment_ids: list[str], start: datetime, end: datetime,
+               reason: str) -> FreezeRecord | None:
+        def op() -> FreezeRecord | None:
+            if any(self.s.get("environments", e, Environment) is None for e in environment_ids):
+                return None
+            freeze = FreezeRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                  environment_ids=list(environment_ids), start=start, end=end, reason=reason)
+            self.s.put(self.TABLE, freeze)
+            self.s.audit("freeze.created", "freeze", freeze.id, {"environment_ids": list(environment_ids)})
+            return freeze
+        return self.s.mutate(op)
+    def list(self) -> list[FreezeRecord]:
+        return self.s.list(self.TABLE, FreezeRecord)
+class _IntegrationRepo:
+    TABLE = "integrations"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def put(self, kind: str, config: dict[str, Any], secret_ref: SecretRef) -> IntegrationRecord:
+        if secret_ref.scope != self.s.tenant_id:
+            raise StoreError("secret reference scope does not match tenant")
+        def op() -> IntegrationRecord:
+            existing = self.get(kind)
+            record = IntegrationRecord(id=existing.id if existing else _new_id(), tenant_id=self.s.tenant_id,
+                                       created_at=existing.created_at if existing else _now(), kind=kind,
+                                       config=copy.deepcopy(config), secret_ref=secret_ref, updated_at=_now())
+            self.s.put(self.TABLE, record)
+            self.s.audit("integration.put", "integration", record.id, {"kind": kind})
+            return record
+        return self.s.mutate(op)
+    def get(self, kind: str) -> IntegrationRecord | None:
+        return next((i for i in self.list() if i.kind == kind), None)
+    def list(self) -> list[IntegrationRecord]:
+        return self.s.list(self.TABLE, IntegrationRecord)
+class _PackageRepo:
+    TABLE = "packages"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def create(self, change_request_id: str, content: dict[str, Any],
+               checksum: str) -> ImplementationPackageRecord | None:
+        def op() -> ImplementationPackageRecord | None:
+            if self.s.get("change_requests", change_request_id, ChangeRequestRecord) is None:
+                return None
+            latest = self.latest(change_request_id)
+            record = ImplementationPackageRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                                 change_request_id=change_request_id,
+                                                 version=(latest.version + 1) if latest else 1,
+                                                 content=copy.deepcopy(content), checksum=checksum)
+            self.s.put(self.TABLE, record)
+            self.s.audit("package.created", "implementation_package", record.id,
+                         {"change_request_id": change_request_id, "version": record.version})
+            return record
+        return self.s.mutate(op)
+    def get(self, package_id: str) -> ImplementationPackageRecord | None:
+        return self.s.get(self.TABLE, package_id, ImplementationPackageRecord)
+    def list(self, change_request_id: str) -> list[ImplementationPackageRecord]:
+        rows = self.s.list(self.TABLE, ImplementationPackageRecord, lambda p: p.change_request_id == change_request_id)
+        return sorted(rows, key=lambda p: p.version)
+    def latest(self, change_request_id: str) -> ImplementationPackageRecord | None:
+        rows = self.list(change_request_id)
+        return rows[-1] if rows else None
+    def set_ticket_ref(self, package_id: str, ticket_ref: str) -> ImplementationPackageRecord | None:
+        def op() -> ImplementationPackageRecord | None:
+            record = self.get(package_id)
+            if record is None:
+                return None
+            updated = record.model_copy(update={"ticket_ref": ticket_ref})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("package.ticket_set", "implementation_package", package_id, {"ticket_ref": ticket_ref})
+            return updated
+        return self.s.mutate(op)
+class _EvidenceRepo:
+    TABLE = "evidence"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def create(self, change_request_id: str, content: dict[str, Any], checksum: str) -> EvidenceBundleRecord | None:
+        def op() -> EvidenceBundleRecord | None:
+            if self.s.get("change_requests", change_request_id, ChangeRequestRecord) is None:
+                return None
+            if self.get_for(change_request_id) is not None:
+                raise ConflictError("change request already has an evidence bundle")
+            record = EvidenceBundleRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                          change_request_id=change_request_id, content=copy.deepcopy(content),
+                                          checksum=checksum)
+            self.s.put(self.TABLE, record)
+            self.s.audit("evidence.created", "evidence_bundle", record.id, {"change_request_id": change_request_id})
+            return record
+        return self.s.mutate(op)
+    def get_for(self, change_request_id: str) -> EvidenceBundleRecord | None:
+        return next((e for e in self.s.list(self.TABLE, EvidenceBundleRecord)
+                     if e.change_request_id == change_request_id), None)
+class _DriftFindingRepo:
+    TABLE = "drift_findings"
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+    def create(self, environment_id: str, summary: dict[str, Any], run_id: str | None = None,
+               incident_id: str | None = None) -> DriftFindingRecord | None:
+        def op() -> DriftFindingRecord | None:
+            if self.s.get("environments", environment_id, Environment) is None:
+                return None
+            if run_id is not None and self.s.get("runs", run_id, DeploymentRun) is None:
+                return None
+            if incident_id is not None and self.s.get("incidents", incident_id, Incident) is None:
+                return None
+            now = _now()
+            record = DriftFindingRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=now,
+                                        environment_id=environment_id, run_id=run_id,
+                                        summary=copy.deepcopy(summary), detected_at=now, incident_id=incident_id)
+            self.s.put(self.TABLE, record)
+            self.s.audit("drift_finding.created", "drift_finding", record.id, {"environment_id": environment_id})
+            return record
+        return self.s.mutate(op)
+    def list(self, environment_id: str | None = None) -> list[DriftFindingRecord]:
+        return self.s.list(self.TABLE, DriftFindingRecord,
+                           lambda d: environment_id is None or d.environment_id == environment_id)
 class _AuditRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
@@ -821,6 +1113,15 @@ class InMemoryTenantRepository:
         self.agent_tasks = _AgentTaskRepo(scope)
         self.state_backends = _StateBackendRepo(scope)
         self.run_logs = _RunLogRepo(scope)
+        self.governance_profiles = _GovernanceProfileRepo(scope)
+        self.promotion_paths = _PromotionPathRepo(scope)
+        self.change_requests = _ChangeRequestRepo(scope)
+        self.review_tasks = _ReviewTaskRepo(scope)
+        self.freezes = _FreezeRepo(scope)
+        self.integrations = _IntegrationRepo(scope)
+        self.packages = _PackageRepo(scope)
+        self.evidence = _EvidenceRepo(scope)
+        self.drift_findings = _DriftFindingRepo(scope)
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)

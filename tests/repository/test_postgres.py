@@ -14,6 +14,8 @@ from sqlalchemy.exc import DBAPIError
 from repo_helpers import make_ctx
 
 
+GOVERNANCE_TABLES = {"governance_profiles", "promotion_paths", "change_requests", "review_tasks", "freezes",
+                     "integrations", "implementation_packages", "evidence_bundles", "drift_findings"}
 @pytest.fixture
 def pg(postgres_url):
     from dpe_store.postgres import PostgresRepository
@@ -142,7 +144,8 @@ def test_migrations_apply_to_an_empty_database_and_reverse(postgres_url):
         engine.dispose()
         assert {"tenants", "audit_events", "deployment_runs", "agent_tasks", "alembic_version"} <= tables
         assert {"projects", "audit_events", "memberships", "quotas", "tenants", "agent_tasks"} <= rls
-        assert {"audit_events_append_only", "audit_events_no_truncate"} <= triggers
+        assert GOVERNANCE_TABLES <= tables and GOVERNANCE_TABLES <= rls
+        assert {"audit_events_append_only", "audit_events_no_truncate", "change_requests_terminal"} <= triggers
         assert unindexed == []
         downgrade(target, "base")
         upgrade(target)
@@ -166,3 +169,50 @@ def test_workspace_and_environment_grants_are_exactly_those_of_migration_0004(pg
     with pg.engine.connect() as conn:
         got = conn.execute(text("SELECT has_table_privilege('dpe_app', :t, :p)"), {"t": table, "p": privilege}).scalar()
     assert got is allowed
+
+@pytest.mark.parametrize("table, privilege, allowed", [
+    ("change_requests", "UPDATE", True),
+    ("governance_profiles", "UPDATE", True),
+    ("implementation_packages", "UPDATE", True),
+    ("freezes", "INSERT", True),
+    ("freezes", "UPDATE", False),
+    ("evidence_bundles", "UPDATE", False),
+    ("drift_findings", "UPDATE", False),
+    ("change_requests", "DELETE", False),
+    ("review_tasks", "DELETE", False),
+    ("integrations", "DELETE", False),
+    ("evidence_bundles", "DELETE", False),
+])
+def test_governance_grants_are_exactly_those_of_migration_0007(pg, table, privilege, allowed):
+    with pg.engine.connect() as conn:
+        got = conn.execute(text("SELECT has_table_privilege('dpe_app', :t, :p)"), {"t": table, "p": privilege}).scalar()
+    assert got is allowed
+def test_governance_tables_have_forced_rls_and_tenant_id(pg):
+    with pg.engine.connect() as conn:
+        forced = {r[0] for r in conn.execute(text("SELECT relname FROM pg_class WHERE relforcerowsecurity"))}
+        with_tenant = {r[0] for r in conn.execute(text(
+            "SELECT table_name FROM information_schema.columns WHERE column_name = 'tenant_id' "
+            "AND is_nullable = 'NO' AND table_schema = 'public'"))}
+    assert GOVERNANCE_TABLES <= forced and GOVERNANCE_TABLES <= with_tenant
+def test_rls_hides_other_tenants_change_requests(pg):
+    a, b = make_ctx(pg, "rls-cr-a"), make_ctx(pg, "rls-cr-b")
+    rows = {}
+    for ctx in (a, b):
+        t = pg.for_tenant(ctx)
+        env = t.environments.create(t.projects.create("p").id, "dev")
+        bp = t.blueprints.create_version(env.project_id, env.id, [])
+        plan = t.runs.create(bp.id, RunAction.plan)
+        rows[ctx.tenant_id] = t.change_requests.create(env.id, plan.id, bp.version, {}).id
+    assert _as_app(pg, a.tenant_id, "SELECT id::text FROM change_requests") == [(rows[a.tenant_id],)]
+    assert _as_app(pg, None, "SELECT * FROM change_requests") == []
+def test_database_rejects_changes_to_terminal_change_requests(pg):
+    from dpe_store.models import ChangeRequestState
+    ctx = make_ctx(pg, "terminal-cr")
+    t = pg.for_tenant(ctx)
+    env = t.environments.create(t.projects.create("p").id, "dev")
+    bp = t.blueprints.create_version(env.project_id, env.id, [])
+    plan = t.runs.create(bp.id, RunAction.plan)
+    cr = t.change_requests.create(env.id, plan.id, bp.version, {})
+    t.change_requests.close(cr.id, ChangeRequestState.failed, None, None)
+    with pytest.raises(DBAPIError, match="terminal change requests are immutable"):
+        _as_app(pg, ctx.tenant_id, "UPDATE change_requests SET reason = 'x'")

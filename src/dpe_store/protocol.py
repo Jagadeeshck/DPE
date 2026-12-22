@@ -1,4 +1,4 @@
-"""Repository protocols (docs/contracts/repository.md, version 1.0.0).
+"""Repository protocols (docs/contracts/repository.md, version 1.6.0).
 
 Rules every implementation follows:
 
@@ -12,7 +12,7 @@ Rules every implementation follows:
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.models import (
@@ -22,6 +22,17 @@ from dpe_store.models import (
     ApprovalType,
     AuditEvent,
     Blueprint,
+    ChangeRequestKind,
+    ChangeRequestRecord,
+    ChangeRequestState,
+    DriftFindingRecord,
+    EvidenceBundleRecord,
+    FreezeRecord,
+    GovernanceProfileRecord,
+    ImplementationPackageRecord,
+    IntegrationRecord,
+    PromotionPathRecord,
+    ReviewTask,
     Connection,
     ConnectionStatus,
     DeploymentRun,
@@ -256,6 +267,60 @@ class RunLogRepo(Protocol):
     def list(self, run_id: str, after_seq: int = 0, limit: int | None = None) -> list[RunLogRecord]: ...
 
 
+class GovernanceProfileRepo(Protocol):
+    """``environment_id=None`` is the tenant default. ``set`` upserts and validates fields; unknown keys raise
+    ``ValueError``; an environment of another tenant returns ``None``."""
+    def set(self, environment_id: str | None, **fields: Any) -> GovernanceProfileRecord | None: ...
+    def get(self, environment_id: str | None) -> GovernanceProfileRecord | None: ...
+    def list(self) -> list[GovernanceProfileRecord]: ...
+class PromotionPathRepo(Protocol):
+    def set(self, project_id: str, ordered_environment_ids: list[str]) -> PromotionPathRecord | None: ...
+    def get(self, project_id: str) -> PromotionPathRecord | None: ...
+class ChangeRequestRepo(Protocol):
+    """Terminal change requests (applied, failed, cancelled) are immutable: ``ImmutableRecordError``.
+    Updatable: ticket_ref, apply_run_id."""
+    def create(self, environment_id: str, plan_run_id: str, blueprint_version: int, details: dict[str, Any],
+               kind: ChangeRequestKind = ChangeRequestKind.standard,
+               ticket_ref: str | None = None) -> ChangeRequestRecord | None: ...
+    def get(self, change_request_id: str) -> ChangeRequestRecord | None: ...
+    def list(self, environment_id: str | None = None, plan_run_id: str | None = None) -> list[ChangeRequestRecord]: ...
+    def update(self, change_request_id: str, **changes: Any) -> ChangeRequestRecord | None: ...
+    def accept_break_glass(self, change_request_id: str, reason: str) -> tuple[ChangeRequestRecord, ReviewTask] | None:
+        ...
+    def close(self, change_request_id: str, state: ChangeRequestState, evidence_ref: str | None,
+              evidence_checksum: str | None) -> ChangeRequestRecord | None: ...
+class ReviewTaskRepo(Protocol):
+    def create(self, change_request_id: str, assignee: str | None = None) -> ReviewTask | None: ...
+    def get(self, task_id: str) -> ReviewTask | None: ...
+    def list(self, change_request_id: str | None = None) -> list[ReviewTask]: ...
+    def set_state(self, task_id: str, state: Literal["open", "done"]) -> ReviewTask | None: ...
+class FreezeRepo(Protocol):
+    """Returns ``None`` when an environment id is not the tenant's. No update or delete."""
+    def create(self, environment_ids: list[str], start: datetime, end: datetime,
+               reason: str) -> FreezeRecord | None: ...
+    def list(self) -> list[FreezeRecord]: ...
+class IntegrationRepo(Protocol):
+    """``put`` upserts by kind. A ``SecretRef`` scoped to another tenant raises ``StoreError``."""
+    def put(self, kind: str, config: dict[str, Any], secret_ref: SecretRef) -> IntegrationRecord: ...
+    def get(self, kind: str) -> IntegrationRecord | None: ...
+    def list(self) -> list[IntegrationRecord]: ...
+class PackageRepo(Protocol):
+    """Versions increment per change request starting at 1."""
+    def create(self, change_request_id: str, content: dict[str, Any],
+               checksum: str) -> ImplementationPackageRecord | None: ...
+    def get(self, package_id: str) -> ImplementationPackageRecord | None: ...
+    def latest(self, change_request_id: str) -> ImplementationPackageRecord | None: ...
+    def list(self, change_request_id: str) -> list[ImplementationPackageRecord]: ...
+    def set_ticket_ref(self, package_id: str, ticket_ref: str) -> ImplementationPackageRecord | None: ...
+class EvidenceRepo(Protocol):
+    """Immutable, one bundle per change request: a second ``create`` raises ``ConflictError``."""
+    def create(self, change_request_id: str, content: dict[str, Any], checksum: str) -> EvidenceBundleRecord | None:
+        ...
+    def get_for(self, change_request_id: str) -> EvidenceBundleRecord | None: ...
+class DriftFindingRepo(Protocol):
+    def create(self, environment_id: str, summary: dict[str, Any], run_id: str | None = None,
+               incident_id: str | None = None) -> DriftFindingRecord | None: ...
+    def list(self, environment_id: str | None = None) -> list[DriftFindingRecord]: ...
 class AuditRepo(Protocol):
     """Append and read only. There is deliberately no update or delete."""
 
@@ -295,6 +360,15 @@ class TenantRepository(Protocol):
     agent_tasks: AgentTaskRepo
     state_backends: StateBackendRepo
     run_logs: RunLogRepo
+    governance_profiles: GovernanceProfileRepo
+    promotion_paths: PromotionPathRepo
+    change_requests: ChangeRequestRepo
+    review_tasks: ReviewTaskRepo
+    freezes: FreezeRepo
+    integrations: IntegrationRepo
+    packages: PackageRepo
+    evidence: EvidenceRepo
+    drift_findings: DriftFindingRepo
     audit: AuditRepo
     usage: UsageRepo
     quotas: QuotaRepo
