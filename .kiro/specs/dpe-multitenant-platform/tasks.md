@@ -318,13 +318,13 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 17.2 Implement the Snowflake connector
     - Key-pair and OAuth auth via secret references; dedicated role per request; privilege mapping for read and write; scope-limited grants; previewable SQL; revoke drops role and grants; `ACCOUNT_USAGE` telemetry; Private Link settings; conformance tests with a fake Snowflake
     - _Requirements: 22.2, 22.8, 22.9, 22.10, 22.16_
-  - [~] 17.3 Implement access request lifecycle and governance
+  - [x] 17.3 Implement access request lifecycle and governance
     - Request submission, policy evaluation, tenant approver and data owner approvals, separation of duties, governed grant job, resource registration, expiry, scheduled access reviews with revoke on timeout, production write rule, notifications, audit events, `/v1/access-requests` and `/v1/connectors` routes
     - _Requirements: 22.3, 22.4, 22.5, 22.6, 22.7, 22.11, 22.12, 22.13, 22.14, 22.15_
-  - [ ]* 17.4 Write property test for approved and bounded grants
+  - [x]* 17.4 Write property test for approved and bounded grants
     - **Property 43: Access grants are approved and bounded**
     - **Validates: Requirements 22.5, 22.6, 22.8, 22.13**
-  - [ ]* 17.5 Write property test for access grant lifecycle
+  - [x]* 17.5 Write property test for access grant lifecycle
     - **Property 44: Access grant lifecycle**
     - **Validates: Requirements 22.9, 22.14, 22.15**
   - [x]* 17.6 Write property test for plugin validation

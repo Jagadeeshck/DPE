@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confirm the change before the next public release.
 
 ### Added
+- Access request lifecycle for external platforms (REST API v1.2.0, connector contract 1.0.1): connector catalog and
+  integrations, access requests with policy evaluation, tenant approver and data owner approvals, separation of duties,
+  governed Snowflake grant job with plan preview and plan-bound check, platform resource registration, revoke, expiry,
+  scheduled access reviews, production write rule (default deny), rejection notifications and signed connector plugin
+  install (`src/dpe_api/access/`).
 - Incident intake and remediation (REST API v1.2.0): signed DataObs incident webhook (HMAC from a per-tenant
   SecretRef, 401 and a security audit event on a bad signature), incident list and detail, analysis and remediation
   proposals, remediation selection as a normal blueprint change and plan run linked to the incident, clearance after

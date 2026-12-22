@@ -14,7 +14,7 @@ Contracts are the only way two workstreams share an interface. A workstream may 
 | Tenancy | `tenancy.md` | 1.1.0 | WS1 | all |
 | State backend | `state-backend.md` | 1.2.0 | WS3 | WS1, WS4, WS5, WS6 |
 | Governance | `governance.md` | 1.0.2 | WS1 | WS3, WS7, WS9 |
-| Connector contract | `connector-contract.md` | 1.0.0 | WS11 | WS1, WS3, WS7, WS9 |
+| Connector contract | `connector-contract.md` | 1.0.1 | WS11 | WS1, WS3, WS7, WS9 |
 
 ## Common change rules
 

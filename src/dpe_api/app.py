@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from dpe.config import DPEConfigError, validate_config
 from dpe.secrets import redact_sensitive_mapping
+from dpe_api.access import router as access_router
 from dpe_api.audit import create_audit_event
 from dpe_api.auth import AuthenticatedUser, Role, require_role
 from dpe_api.dependencies import get_runner, get_store, redactor
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
     app.include_router(quotas_router)
     app.include_router(deployments_router)
     app.include_router(incidents_router)
+    app.include_router(access_router)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:

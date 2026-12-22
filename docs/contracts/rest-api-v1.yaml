@@ -16,7 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
-    - 1.2.0 (additive): incident intake and remediation. `GET /v1/incidents/{id}`, `GET` remediations, `POST /v1/incidents/{id}/remediations/{remediation_id}/select`, `POST /v1/incidents/{id}/evaluate-clearance`, `POST /v1/environments/{id}/day2-changes`, `GET`/`POST /v1/notification-channels`, `DELETE /v1/notification-channels/{id}`, `PUT /v1/integrations/dataobs`. The DataObs webhook now documents its headers and returns the incident. Optional fields `environment_id` on `Incident` and `remediation_id`, `state`, `base_blueprint_version`, `environment_id`, `run_id`, `blueprint_id`, `outcome` on `RemediationAction`; `observability_status` and `task_id` on the analyze response. Run bodies already carry `incident_id`; the apply run of a remediation is now linked too.
+    - 1.2.0 (additive): incident intake and remediation. `GET /v1/incidents/{id}`, `GET` remediations, `POST /v1/incidents/{id}/remediations/{remediation_id}/select`, `POST /v1/incidents/{id}/evaluate-clearance`, `POST /v1/environments/{id}/day2-changes`, `GET`/`POST /v1/notification-channels`, `DELETE /v1/notification-channels/{id}`, `PUT /v1/integrations/dataobs`. The DataObs webhook now documents its headers and returns the incident. Optional fields `environment_id` on `Incident` and `remediation_id`, `state`, `base_blueprint_version`, `environment_id`, `run_id`, `blueprint_id`, `outcome` on `RemediationAction`; `observability_status` and `task_id` on the analyze response. Run bodies already carry `incident_id`; the apply run of a remediation is now linked too. Access requests (task 17.3): `POST /v1/access-requests/{id}/reject` and `approve` document `409`, `POST .../revoke` documents `503`, `POST /v1/access-grants/{id}/review`, `PUT /v1/integrations/connectors/{platform}` returns 404 for an unknown platform, `POST /v1/connector-plugins` takes `application/json` with `package_b64` and `signature_b64` (multipart is not accepted by this version), optional `principal`, `reason` and `grant_id` on `AccessRequest`, optional `role_name`, `last_reviewed_at`, `review_deadline`, `revoked_at` on `AccessGrant`, and `plan_preview` is null when no preview exists. `GET /v1/connectors` returns `data_owner` per tenant.
     - 1.1.1: workspace and environment `PUT` and `DELETE` are implemented (no longer 501) and document `409` for rule conflicts. Environment `PUT` ignores `project_id` and `account_id` in the body and changes `type` only when `production` is sent.
     - 1.1.0: optional `type` on `Decision`, optional `account_id` on `PlanRequest`, `PUT /v1/quotas`, `totals` on `Usage`.
     - 1.0.0: initial version.
@@ -762,14 +762,20 @@ paths:
               required: [admin_ref]
               properties:
                 admin_ref: {$ref: "#/components/schemas/SecretRef"}
-                config: {type: object, additionalProperties: true}
+                config:
+                  type: object
+                  additionalProperties: true
+                  description: |
+                    Connector settings (Snowflake: `account`, `admin_user`, `auth_method`, `warehouse`, `private_link`) plus
+                    `data_owner` (user id, optional) and `production` (boolean, optional). A plaintext secret key returns 422.
       responses:
         "200":
-          description: Saved
+          description: Saved. The credential is first used when a grant runs.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Check"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
         "422": {$ref: "#/components/responses/Unprocessable"}
   /v1/connectors:
     get:
@@ -787,16 +793,21 @@ paths:
     post:
       tags: [connectors]
       operationId: installConnectorPlugin
+      summary: Verify and record a signed connector plugin (admin only)
+      description: |
+        The package is a zip archive and the signature is the detached `manifest.json.sig` file, both base64 in a JSON body
+        (multipart is not accepted by this version). The install verifies the manifest, permissions, signature and payload hash
+        and never imports plugin code. A failed check returns 422 `plugin_rejected` with the check name.
       requestBody:
         required: true
         content:
-          multipart/form-data:
+          application/json:
             schema:
               type: object
-              required: [package, signature]
+              required: [package_b64, signature_b64]
               properties:
-                package: {type: string, format: binary}
-                signature: {type: string, format: binary}
+                package_b64: {type: string, description: Base64 of the zip package}
+                signature_b64: {type: string, description: Base64 of the manifest.json.sig file}
       responses:
         "201":
           description: Installed
@@ -804,7 +815,11 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ConnectorPlugin"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "422": {$ref: "#/components/responses/Unprocessable"}
+        "422":
+          description: "`plugin_rejected` with the failed `check` (package, path_traversal, manifest_schema, contract_version, permissions, signature, hash)"
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /v1/access-requests:
     get:
       tags: [access-requests]
@@ -828,6 +843,11 @@ paths:
       responses:
         "201": {$ref: "#/components/responses/AccessRequest"}
         "403": {$ref: "#/components/responses/Forbidden"}
+        "409":
+          description: A blocking rule failed (`policy_blocking` with `rule_id`, for example ACCESS_WRITE_PRODUCTION). No request is created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         "422": {$ref: "#/components/responses/Unprocessable"}
   /v1/access-requests/{id}:
     get:
@@ -864,16 +884,24 @@ paths:
         "200": {$ref: "#/components/responses/AccessRequest"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
   /v1/access-requests/{id}/revoke:
     post:
       tags: [access-requests]
       operationId: revokeAccessRequest
+      summary: Revoke an active grant (requester, approver or admin)
+      description: The permissions are removed on the platform first. When the platform credential cannot be used the response is 503 `connector_unavailable` and the grant stays active.
       parameters: [{$ref: "#/components/parameters/Id"}]
       responses:
         "200": {$ref: "#/components/responses/AccessRequest"}
         "403": {$ref: "#/components/responses/Forbidden"}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
+        "503":
+          description: The connector credential cannot be used. Try again later.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /v1/access-grants:
     get:
       tags: [access-requests]
@@ -886,6 +914,21 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/AccessGrant"}
+  /v1/access-grants/{id}/review:
+    post:
+      tags: [access-requests]
+      operationId: reviewAccessGrant
+      summary: Complete the access review of a grant in `review_due` (approver or admin)
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: The grant is active again and its next review is scheduled
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AccessGrant"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
   /v1/observability/resources:
     get:
       tags: [observability]
@@ -2029,7 +2072,8 @@ components:
         access_mode: {type: string, enum: [read, write]}
         scope: {type: object, additionalProperties: true}
         justification: {type: string, minLength: 1}
-        duration: {type: string, description: ISO 8601 duration}
+        duration: {type: string, description: "ISO 8601 duration (PnW, PnD, PTnHnMnS). Months and years are rejected. Greater than zero, at most 366 days."}
+        principal: {type: string, description: Optional platform user that receives the role}
     AccessRequest:
       allOf:
         - $ref: "#/components/schemas/AccessRequestInput"
@@ -2046,9 +2090,11 @@ components:
               type: array
               items: {$ref: "#/components/schemas/PolicyResult"}
             plan_preview:
-              type: array
+              type: [array, "null"]
               items: {type: string}
-              description: Exact statements from `plan_grant`, secret-free.
+              description: Exact statements from `plan_grant`, secret-free. Null when no integration is configured or the preview is unavailable.
+            reason: {type: [string, "null"], description: Rejection comment or failure code, added in 1.2.0}
+            grant_id: {type: [string, "null"], description: Added in 1.2.0}
             approvals:
               type: array
               items:
@@ -2069,9 +2115,13 @@ components:
         granted_mode: {type: string, enum: [read, write]}
         granted_scope: {type: object, additionalProperties: true}
         expires_at: {type: string, format: date-time}
-        next_review_at: {type: string, format: date-time}
-        state: {type: string}
-        resource_id: {type: string}
+        next_review_at: {type: [string, "null"], format: date-time}
+        review_deadline: {type: [string, "null"], format: date-time, description: Added in 1.2.0}
+        last_reviewed_at: {type: [string, "null"], format: date-time, description: Added in 1.2.0}
+        revoked_at: {type: [string, "null"], format: date-time, description: Added in 1.2.0}
+        role_name: {type: string, description: Added in 1.2.0}
+        state: {type: string, enum: [active, review_due, expired, revoked]}
+        resource_id: {type: [string, "null"]}
     Evidence:
       type: object
       required: [source, observed_at, metric]

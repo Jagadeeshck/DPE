@@ -1,6 +1,6 @@
 # Connector Contract
 
-- **Version:** 1.0.0
+- **Version:** 1.0.1
 - **Producer:** WS11 (`src/dpe_connectors/`)
 - **Consumers:** WS1 (access request routes and lifecycle), WS3 (grant jobs), WS7 (telemetry), WS9
 - **Requirements:** 22, 16.7
@@ -59,6 +59,14 @@ A detached signature accompanies the package. Allowed permission set: `network:<
 14. Failure to resolve the admin credential gives `connector_unavailable`, and the request returns to `Approved` for retry.
 15. New connectors register through `ConnectorRegistry` with no change to the Control_Plane or Frontend.
 
+## Clarifications (1.0.1, no interface change)
+- The connector catalog entry that defines a data owner and the production flag is the tenant's integration entry: `PUT /v1/integrations/connectors/{platform}` with `admin_ref` and a `config` that carries the connector's own keys plus `data_owner` (user id) and `production` (boolean). A caller whose user id equals `data_owner` approves as kind `data_owner` whatever the role. One person cannot satisfy both approval kinds.
+- Invariant 13 is checked through an `ExternalWritePolicy` (`allows(ctx, platform_id)`). The default denies, so `allow_external_write` is false until the governance profile is wired in. A blocking submission returns 409 `policy_blocking` with rule `ACCESS_WRITE_PRODUCTION` and creates no request. The grant job checks again and fails the request closed.
+- Before `apply_grant` the control plane checks the plan against the approved mode and scope. `read` allows only `USAGE` and `SELECT`, `write` adds `INSERT`, `UPDATE`, `DELETE`. Every planned object must lie inside the scope, and `OWNERSHIP`, `ACCOUNTADMIN`, `MANAGE GRANTS`, `ALL` and `ALL PRIVILEGES` are refused. A plan outside the bounds fails the request without calling `apply_grant`.
+- `ConnectorUnavailable` from a grant returns the request to `approved` (invariant 14). From a revoke it leaves the grant active and the route returns 503.
+- Plugin upload (`POST /v1/connector-plugins`) is JSON with the base64 zip package and the base64 detached signature. The API only calls `PluginLoader.install`, never `load`.
+- Until a worker exists the grant job runs in the API process as a background task (a plain function so the worker can take it over). This is a known deviation from invariant 4.
+
 ## Conformance suite
 
 `tests/connector_contract/`, parametrized over the registry (owner WS10 runs it, WS11 maintains the connector fixtures).
@@ -73,4 +81,5 @@ See `README.md` common rules. Additionally:
 
 ## Change log
 
+- 1.0.1: clarifications for the access request lifecycle (data owner and production flag source, write policy, plan bounds, plugin upload format). No interface change.
 - 1.0.0: initial version.
