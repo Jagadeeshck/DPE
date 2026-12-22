@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -8,7 +9,7 @@ from dpe.config import DPEConfigError, validate_config
 from dpe.secrets import redact_sensitive_mapping
 from dpe_api.audit import create_audit_event
 from dpe_api.auth import AuthenticatedUser, Role, require_role
-from dpe_api.dependencies import get_runner, get_store
+from dpe_api.dependencies import get_runner, get_store, redactor
 from dpe_api.jobs import run_deployment_job
 from dpe_api.models import (
     ApprovalResponse,
@@ -26,6 +27,7 @@ from dpe_api.models import (
     sanitize_run,
 )
 from dpe_api.policy import PolicyEvaluationResult, PolicySeverity, evaluate_deployment_policy
+from dpe_api.routes_connections import router as connections_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
 from dpe_store import ConflictError, StoreError, TenantSuspendedError
@@ -39,6 +41,7 @@ class PolicyEvaluateRequest(BaseModel):
 def create_app() -> FastAPI:
     app = FastAPI(title="DPE API", version="0.1.0")
     app.include_router(v1_router)
+    app.include_router(connections_router)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:
@@ -46,15 +49,22 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(ConflictError)
     async def _conflict(_: Request, exc: ConflictError) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
+        return JSONResponse(status_code=409, content={"detail": redactor.redact_text(str(exc))})
 
     @app.exception_handler(StoreError)
     async def _store_error(_: Request, exc: StoreError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"detail": str(exc)})
+        return JSONResponse(status_code=422, content={"detail": redactor.redact_text(str(exc))})
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # The default body echoes the submitted input, which may be a raw secret. Drop input and context.
+        errors = [{"loc": e.get("loc"), "msg": redactor.redact_text(str(e.get("msg"))), "type": e.get("type")}
+                  for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors})
 
     @app.exception_handler(ValueError)
     async def _value_error(_: Request, exc: ValueError) -> JSONResponse:
-        return JSONResponse(status_code=422, content={"detail": str(exc)})
+        return JSONResponse(status_code=422, content={"detail": redactor.redact_text(str(exc))})
 
     @app.get("/health")
     def health() -> dict[str, str]:

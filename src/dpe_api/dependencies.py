@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+
 from dpe import runner as dpe_runner
+from dpe.secrets import Redactor, SecretResolver
 from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
     Authenticator,
@@ -52,3 +55,25 @@ def get_authenticator() -> Authenticator:
             OidcAuthenticator(repo, verifier),
         ])
     return _authenticator
+
+
+redactor = Redactor()
+_secret_resolver: SecretResolver | None = None
+
+
+def get_redactor() -> Redactor:
+    return redactor
+
+
+def get_secret_resolver() -> SecretResolver:
+    """Cloud backends are injected by deployment; none are configured here. Env backend is dev mode only."""
+    global _secret_resolver
+    if _secret_resolver is None:
+        _secret_resolver = SecretResolver({}, dev_mode=os.getenv("DPE_DEV_MODE", "false").lower() == "true")
+    return _secret_resolver
+
+
+def get_connection_verifier():
+    from dpe_api.routes_connections import DefaultConnectionVerifier
+
+    return DefaultConnectionVerifier(get_secret_resolver(), get_redactor())

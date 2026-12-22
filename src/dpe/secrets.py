@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any
+from typing import Any, Mapping, Protocol, runtime_checkable
 
 SUPPORTED_SECRET_REF_SCHEMES = (
     "aws-secretsmanager://",
@@ -116,3 +116,112 @@ def redact_sensitive_mapping(mapping: dict) -> dict:
         else:
             redacted[key] = value
     return redacted
+
+
+REDACTED = "[REDACTED]"
+
+
+class SecretScopeError(Exception):
+    """The reference belongs to another tenant."""
+
+
+class SecretBackendUnavailable(Exception):
+    """No usable backend for the reference (not configured, or not allowed in this mode)."""
+
+
+class SecretValue:
+    """Holds secret material. Never prints it; call reveal() at the single point of use."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    def __repr__(self) -> str:
+        return REDACTED
+
+    def __str__(self) -> str:
+        return REDACTED
+
+
+@runtime_checkable
+class SecretRefLike(Protocol):
+    backend: str
+    name: str
+    scope: str
+
+
+class SecretBackend(Protocol):
+    def fetch(self, name: str) -> str: ...
+
+
+class EnvSecretBackend:
+    """Local development only: reads the value from an environment variable."""
+
+    def fetch(self, name: str) -> str:
+        value = os.environ.get(name)
+        if not value:
+            raise SecretBackendUnavailable("environment secret is not set")
+        return value
+
+
+class SecretResolver:
+    """Resolves a reference inside the job that needs it, only for the owning tenant."""
+
+    def __init__(self, backends: Mapping[str, SecretBackend] | None = None, dev_mode: bool = False) -> None:
+        self._backends = dict(backends or {})
+        self._dev_mode = dev_mode
+        if dev_mode:
+            self._backends.setdefault("env", EnvSecretBackend())
+
+    def check(self, ref: SecretRefLike, tenant_id: str) -> SecretBackend:
+        if ref.scope != tenant_id:
+            raise SecretScopeError("secret reference scope does not match the tenant")
+        if ref.backend == "env" and not self._dev_mode:
+            raise SecretBackendUnavailable("env secret backend is allowed only in local development mode")
+        backend = self._backends.get(ref.backend)
+        if backend is None:
+            raise SecretBackendUnavailable(f"secret backend {ref.backend} is not available")
+        return backend
+
+    def resolve(self, ref: SecretRefLike, tenant_id: str) -> SecretValue:
+        backend = self.check(ref, tenant_id)
+        try:
+            return SecretValue(backend.fetch(ref.name))
+        except SecretBackendUnavailable:
+            raise
+        except Exception:
+            raise SecretBackendUnavailable(f"secret backend {ref.backend} could not resolve the reference") from None
+
+
+class Redactor:
+    """Masks registered secret values in text and masks sensitive keys in mappings."""
+
+    def __init__(self) -> None:
+        self._values: set[str] = set()
+
+    def register(self, value: SecretValue) -> None:
+        raw = value.reveal()
+        if raw:
+            self._values.add(raw)
+
+    def redact_text(self, text: str) -> str:
+        for raw in sorted(self._values, key=len, reverse=True):
+            text = text.replace(raw, REDACTED)
+        return text
+
+    def redact_values(self, data: Any) -> Any:
+        """Mask registered values anywhere in nested data, leaving keys untouched."""
+        if isinstance(data, str):
+            return self.redact_text(data)
+        if isinstance(data, dict):
+            return {k: self.redact_values(v) for k, v in data.items()}
+        if isinstance(data, (list, tuple)):
+            return [self.redact_values(v) for v in data]
+        return data
+
+    def redact_mapping(self, mapping: dict) -> dict:
+        return self.redact_values(redact_sensitive_mapping(mapping))
