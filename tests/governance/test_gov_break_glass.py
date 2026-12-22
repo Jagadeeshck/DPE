@@ -4,6 +4,7 @@ import re
 from fastapi import HTTPException
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from gov_fakes import RecordingNotifier
 from gov_helpers import apply, approve, create_cr, ctx_for, plan_env, setup_project
 from dpe.secrets import Redactor
 from dpe.tenancy import Role, TenantContext
@@ -12,11 +13,6 @@ from dpe_api.governance.service import GovernanceService
 from dpe_api.tenant_state import TenantState
 from dpe_store import InMemoryRepository
 from dpe_store.models import ChangeRequestKind, ChangeRequestState, EnvironmentType, RunAction
-class RecordingNotifier:
-    def __init__(self) -> None:
-        self.events: list[tuple[str, dict]] = []
-    def notify(self, event: str, payload: dict) -> None:
-        self.events.append((event, payload))
 reasons = st.one_of(st.sampled_from(["", " ", "\t\n "]),
                     st.text(min_size=1, max_size=20, alphabet=st.characters(categories=["L", "N"])))
 def _fresh(role: Role):

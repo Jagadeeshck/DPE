@@ -33,7 +33,8 @@ def _ids(world, tenant: str = "a") -> dict:
     cr = world.client.post("/v1/change-requests", headers=world.headers(tenant), json={
         "environment_id": env.id, "plan_run_id": run["id"], "blueprint_version": bp["version"]})
     assert cr.status_code == 201, cr.text
-    return {"project": project.id, "env": env.id, "run": run["id"], "version": bp["version"], "cr": cr.json()["id"]}
+    return {"project": project.id, "env": env.id, "run": run["id"], "version": bp["version"], "cr": cr.json()["id"],
+            "tenant": world.tenant_ids[tenant]}
 def _profile() -> dict:
     return {"required_approvals": 2}
 def _requests(ids: dict, **overrides) -> dict:
@@ -50,13 +51,21 @@ def _requests(ids: dict, **overrides) -> dict:
                       {"environment_id": i["env"], "plan_run_id": i["run"], "blueprint_version": i["version"]}),
         "get_cr": ("GET", f"/v1/change-requests/{i['cr']}", None),
         "break_glass": ("POST", f"/v1/change-requests/{i['cr']}/break-glass", {"reason": "outage"}),
+        "create_package": ("POST", f"/v1/change-requests/{i['cr']}/package", {}),
+        "get_package": ("GET", f"/v1/change-requests/{i['cr']}/package", None),
+        "attach_ticket": ("POST", f"/v1/change-requests/{i['cr']}/ticket", {"ticket_ref": "CHG0001"}),
+        "put_integration": ("PUT", "/v1/integrations/servicenow", {
+            "instance_url": "https://acme.service-now.com",
+            "client_ref": {"backend": "aws-secretsmanager", "name": "dpe/servicenow", "scope": i["tenant"]}}),
     }
 def _send(world, tenant: str, spec: tuple, role: str = "admin", **body_extra):
     method, path, body = spec
     json = {**body, **body_extra} if body is not None else None
     return world.client.request(method, path, json=json, headers=world.headers(tenant, role))
-ROUTES = list(_requests({"env": "e", "project": "p", "run": "r", "version": 1, "cr": "c"}))
-WRITES = ["put_profile", "put_path", "freeze", "create_cr", "break_glass"]
+ROUTES = [r for r in _requests({"env": "e", "project": "p", "run": "r", "version": 1, "cr": "c", "tenant": "t"})
+          if r != "put_integration"]  # the integration is per tenant and has no id to probe
+WRITES = ["put_profile", "put_path", "freeze", "create_cr", "break_glass", "create_package", "attach_ticket",
+          "put_integration"]
 @pytest.mark.parametrize("name", ROUTES)
 def test_cross_tenant_access_looks_like_a_missing_id(world, name) -> None:
     ids = _ids(world, "a")
@@ -84,7 +93,9 @@ def test_suspended_tenant_cannot_write(world, name) -> None:
     assert resp.status_code == 403 and resp.json() == {"detail": "tenant_suspended"}
     assert _send(world, "a", _requests(ids)["get_cr"]).status_code == 200
 @pytest.mark.parametrize("name,allowed", [("put_profile", {"admin"}), ("put_path", {"admin"}), ("freeze", {"admin"}),
-                                          ("break_glass", {"admin"}), ("create_cr", {"builder", "approver"})])
+                                          ("break_glass", {"admin"}), ("create_cr", {"builder", "approver"}),
+                                          ("create_package", {"builder", "approver"}),
+                                          ("attach_ticket", {"builder", "approver"}), ("put_integration", {"admin"})])
 def test_roles_on_write_routes(world, name, allowed) -> None:
     ids = _ids(world, "a")
     for role in ("viewer", "builder", "approver"):
@@ -94,6 +105,25 @@ def test_roles_on_write_routes(world, name, allowed) -> None:
 @pytest.mark.parametrize("name", ["get_profile", "get_path", "get_cr"])
 def test_viewer_can_read(world, name) -> None:
     ids = _ids(world, "a")
+    assert _send(world, "a", _requests(ids)[name], role="viewer").status_code == 200
+def test_integration_and_tickets_of_one_tenant_are_invisible_to_another(world) -> None:
+    ids, other = _ids(world, "a"), _ids(world, "b")
+    assert _send(world, "a", _requests(ids)["put_integration"]).status_code == 200
+    assert world.repo.for_tenant(TenantContext(world.tenant_ids["b"], "b-admin", Role.admin)
+                                 ).integrations.get("servicenow") is None
+    # a tenant cannot point the integration at another tenant's secret reference
+    foreign = _requests({**other, "tenant": world.tenant_ids["a"]})["put_integration"]
+    assert _send(world, "b", foreign).status_code == 422
+    # a package of tenant a is not served to tenant b, and attaching a ticket there changes nothing for a
+    assert _send(world, "a", _requests(ids)["create_package"]).status_code == 201
+    assert _send(world, "b", _requests(ids)["get_package"]).status_code == 404
+    assert _send(world, "b", _requests(ids)["attach_ticket"]).status_code == 404
+    assert world.client.get(f"/v1/change-requests/{ids['cr']}", headers=world.headers("a")).json()["ticket_ref"] is None
+@pytest.mark.parametrize("name", ["get_package"])
+def test_package_is_404_until_one_is_built(world, name) -> None:
+    ids = _ids(world, "a")
+    assert _send(world, "a", _requests(ids)[name]).status_code == 404
+    assert _send(world, "a", _requests(ids)["create_package"]).status_code == 201
     assert _send(world, "a", _requests(ids)[name], role="viewer").status_code == 200
 def test_profile_floor_default_and_validation(world) -> None:
     ids = _ids(world, "a")

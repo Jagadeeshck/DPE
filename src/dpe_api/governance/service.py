@@ -16,6 +16,16 @@ from dpe_api.governance.gate import GovernanceGate, validate_break_glass
 from dpe_api.governance.models import ApprovalFact, ChangeRequest, GovernanceProfile, TicketCheck
 from dpe_api.governance.profiles import resolve_profile, with_freezes
 from dpe_api.governance.promotion import PromotionService
+from dpe_api.governance.servicenow.client import TicketSystemUnavailable
+from dpe_api.governance.servicenow.gate import check_ticket
+from dpe_api.governance.servicenow.mapping import SERVICENOW, ServiceNowMapping
+from dpe_api.governance.servicenow.models import TicketRef
+from dpe_api.governance.servicenow.package import (
+    BlueprintView,
+    ImplementationPackage,
+    ImplementationPackageBuilder,
+    PackageInputs,
+)
 from dpe_api.guards import not_found
 from dpe_api.policy_engine import RULES_BY_ID
 from dpe_api.tenant_state import TenantState
@@ -27,8 +37,11 @@ from dpe_store.models import (
     ChangeRequestRecord,
     DeploymentRun,
     Environment,
+    EnvironmentType,
     GovernanceProfileRecord,
+    ImplementationPackageRecord,
     RunAction,
+    RunStatus,
 )
 if TYPE_CHECKING:
     from dpe_api.governance.deps import GovernanceServices
@@ -57,7 +70,11 @@ class GovernanceService:
     def effective_profile(self, environment: Environment, now: datetime | None = None) -> GovernanceProfile:
         """The resolved profile with active freezes folded in."""
         now = now or self.services.clock()
-        return with_freezes(self.resolved_profile(environment), self.tenant_repo.freezes.list(), environment.id, now)
+        profile = with_freezes(self.resolved_profile(environment), self.tenant_repo.freezes.list(), environment.id, now)
+        if (environment.type == EnvironmentType.production and not profile.require_ticket
+                and self.tenant_repo.integrations.get(SERVICENOW) is not None):
+            profile = profile.model_copy(update={"require_ticket": True, "ticket_system": SERVICENOW})
+        return profile
     def _separation_of_duties(self) -> bool:
         tenant = self.repo.platform.tenants.get(self.ctx.tenant_id)
         return bool(tenant is not None and tenant.settings.get("separation_of_duties"))
@@ -71,11 +88,25 @@ class GovernanceService:
             return None
         return record
     def _ticket_check(self, record: ChangeRequestRecord | None) -> TicketCheck:
+        """Fetch the referenced ticket and run the pure ticket gate. An unreachable system gives ``unverified``."""
         if record is None or not record.ticket_ref:
             return TicketCheck(status="absent")
-        return TicketCheck(status="unverified")
-    def snapshot(self, plan_run: DeploymentRun, record: ChangeRequestRecord | None, action: str) -> ChangeRequest:
-        """Hydrate the gate input. Without a change request this is an implicit standard change."""
+        client = self.services.ticket_client_factory(self.tenant_repo, self.ctx)
+        if client is None:
+            return check_ticket(None, record.id, self.services.clock(), reachable=False)
+        integration = self.tenant_repo.integrations.get(SERVICENOW)
+        mapping = ServiceNowMapping.from_config(integration.config) if integration is not None else None
+        try:
+            state = client.get_change(TicketRef(number=record.ticket_ref))
+        except TicketSystemUnavailable:
+            return check_ticket(None, record.id, self.services.clock(), mapping, reachable=False)
+        return check_ticket(state, record.id, self.services.clock(), mapping)
+    def snapshot(self, plan_run: DeploymentRun, record: ChangeRequestRecord | None, action: str,
+                 profile: GovernanceProfile | None = None) -> ChangeRequest:
+        """Hydrate the gate input. Without a change request this is an implicit standard change.
+
+        The ticket is fetched only when the profile requires one and the request is not a break-glass.
+        """
         promotion = PromotionService(self.tenant_repo)
         predecessor = promotion.predecessor(plan_run.project_id, plan_run.environment_id)
         approvals = tuple(ApprovalFact(approver_id=a.approver) for a in self.tenant_repo.approvals.list(plan_run.id)
@@ -93,7 +124,8 @@ class GovernanceService:
             predecessor_applied_versions=promotion.applied_versions(predecessor) if predecessor else (),
             approvals=approvals,
             separation_of_duties=self._separation_of_duties(),
-            ticket=self._ticket_check(record),
+            ticket=TicketCheck(status="absent") if break_glass or (profile is not None and not profile.require_ticket)
+            else self._ticket_check(record),
             blocking_policy_rule_ids=tuple(sorted({r["rule_id"] for r in blocking})),
             non_overridable_blocking_rule_ids=tuple(sorted({r["rule_id"] for r in blocking
                                                             if r["rule_id"] in RULES_BY_ID
@@ -110,8 +142,9 @@ class GovernanceService:
         if plan_run is None or environment is None:
             return []
         now = self.services.clock()
-        result = GovernanceGate().evaluate(self.snapshot(plan_run, record, RunAction.apply.value),
-                                           self.effective_profile(environment, now), now)
+        profile = self.effective_profile(environment, now)
+        snapshot = self.snapshot(plan_run, record, RunAction.apply.value, profile)
+        result = GovernanceGate().evaluate(snapshot, profile, now)
         return list(result.unmet)
     # Apply path --------------------------------------------------------------------------------------------
     def governed_check_apply(self, plan_run: DeploymentRun | None, approval: Any | None, blueprint_version: int,
@@ -121,8 +154,8 @@ class GovernanceService:
             return check_apply(plan_run, approval, blueprint_version, action)
         record = self._usable(plan_run, change_request_id)
         now = self.services.clock()
-        governance = GovernanceInput(self.snapshot(plan_run, record, action),
-                                     self.effective_profile(environment, now), now)
+        profile = self.effective_profile(environment, now)
+        governance = GovernanceInput(self.snapshot(plan_run, record, action, profile), profile, now)
         decision = check_apply(plan_run, approval, blueprint_version, action, governance=governance)
         if decision.code not in (APPROVAL_REQUIRED, PLAN_STALE):
             self.tenant_repo.audit.append("governance.gate_evaluated", "deployment_run", plan_run.id, {
@@ -186,6 +219,75 @@ class GovernanceService:
             raise not_found()
         self._notify("break_glass", result[0], {"review_task_id": result[1].id})
         return result
+    # Implementation package and ticket --------------------------------------------------------------------
+    def _blueprint_view(self, blueprint: Any) -> BlueprintView:
+        return BlueprintView(version=blueprint.version, components=blueprint.components,
+                             constraints=blueprint.constraints)
+    def _package_inputs(self, record: ChangeRequestRecord, version: int) -> PackageInputs:
+        plan_run = self.tenant_repo.runs.get(record.plan_run_id)
+        environment = self.tenant_repo.environments.get(record.environment_id)
+        blueprint = self.tenant_repo.blueprints.get(plan_run.blueprint_id) if plan_run is not None else None
+        if plan_run is None or environment is None or blueprint is None:
+            raise not_found()
+        promotion = PromotionService(self.tenant_repo)
+        earlier = [v for v in promotion.applied_versions(environment.id) if v < blueprint.version]
+        previous = self.tenant_repo.blueprints.get_version(environment.id, earlier[-1]) if earlier else None
+        predecessor_id = promotion.predecessor(plan_run.project_id, environment.id)
+        predecessor = self.tenant_repo.environments.get(predecessor_id) if predecessor_id else None
+        runs, results = [], []
+        if predecessor is not None:
+            succeeded = self.tenant_repo.runs.list(environment_id=predecessor.id, status=RunStatus.succeeded)
+            ordered = sorted(succeeded, key=lambda r: (r.blueprint_version, r.created_at, r.id))
+            runs = [{"run_id": r.id, "action": r.action.value, "blueprint_version": r.blueprint_version}
+                    for r in ordered[-10:]]
+            plans = [r for r in ordered if r.action == RunAction.plan]
+            if plans:
+                results = [{k: r.get(k) for k in ("rule_id", "severity", "passed", "message")}
+                           for r in self.state.get_evaluation(self.ctx.tenant_id, plans[-1].id)]
+        details = record.details
+        return PackageInputs(
+            change_request_id=record.id, version=version, environment_name=environment.name,
+            environment_type=environment.type.value, blueprint=self._blueprint_view(blueprint),
+            previous_blueprint=self._blueprint_view(previous) if previous is not None else None,
+            plan_summary=details.get("plan_summary") or {}, policy_results=details.get("policy_results") or [],
+            cost_estimate=details.get("cost_estimate"),
+            predecessor_environment_name=predecessor.name if predecessor is not None else None,
+            predecessor_runs=runs, predecessor_policy_results=results)
+    def build_package(self, record: ChangeRequestRecord) -> ImplementationPackageRecord:
+        """Build and store the next package version for the change request."""
+        latest = self.tenant_repo.packages.latest(record.id)
+        pkg = ImplementationPackageBuilder(self.redactor).build(
+            self._package_inputs(record, latest.version + 1 if latest else 1))
+        stored = self.tenant_repo.packages.create(record.id, pkg.to_table_json(), pkg.checksum())
+        if stored is None:
+            raise not_found()
+        if record.ticket_ref:
+            stored = self.tenant_repo.packages.set_ticket_ref(stored.id, record.ticket_ref) or stored
+        return stored
+    def attach_ticket(self, record: ChangeRequestRecord, ticket_ref: str | None) -> ChangeRequestRecord:
+        """Attach ``ticket_ref``, or create the ticket through the tenant's ticket client."""
+        if ticket_ref is None:
+            client = self.services.ticket_client_factory(self.tenant_repo, self.ctx)
+            if client is None:
+                raise _error(status.HTTP_409_CONFLICT, "integration_not_configured",
+                             "No ticket system is configured for this tenant")
+            package = self.tenant_repo.packages.latest(record.id) or self.build_package(record)
+            try:
+                ref = client.create_change(ImplementationPackage.model_validate(package.content), record.kind)
+            except TicketSystemUnavailable:
+                raise _error(status.HTTP_409_CONFLICT, "ticket_unverified",
+                             "The ticket system could not be reached") from None
+            ticket_ref = ref.number
+        try:
+            updated = self.tenant_repo.change_requests.update(record.id, ticket_ref=ticket_ref)
+        except ImmutableRecordError:
+            raise _error(status.HTTP_409_CONFLICT, "change_request_terminal", "The change request is closed") from None
+        if updated is None:
+            raise not_found()
+        latest = self.tenant_repo.packages.latest(record.id)
+        if latest is not None:
+            self.tenant_repo.packages.set_ticket_ref(latest.id, ticket_ref)
+        return updated
     def _notify(self, event: str, record: ChangeRequestRecord, extra: dict[str, Any]) -> None:
         payload = {"tenant_id": self.ctx.tenant_id, "change_request_id": record.id,
                    "environment_id": record.environment_id, "reason": record.reason, **extra}
