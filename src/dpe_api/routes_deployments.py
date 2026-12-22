@@ -10,7 +10,8 @@ from pydantic import BaseModel
 from dpe.secrets import REDACTED, _SENSITIVE_KEY_MARKERS, Redactor
 from dpe.tenancy import ActorType, TenantContext
 from dpe_api.dependencies import get_redactor, get_repository, get_runner, get_tenant_state
-from dpe_api.governance import check_apply
+from dpe_api.governance.deps import get_governance
+from dpe_api.governance.service import GovernanceService
 from dpe_api.guards import Permission, check_body_tenant, not_found, require, separation_of_duties_ok
 from dpe_api.jobs import _write_api_config_file
 from dpe_api.policy_engine import Subject, evaluate, first_blocking
@@ -214,7 +215,8 @@ def plan(payload: PlanRequest, background_tasks: BackgroundTasks,
 
 
 def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: BackgroundTasks, ctx: TenantContext,
-                  repo: Any, state: TenantState, runner: Any, redactor: Redactor) -> dict[str, Any]:
+                  repo: Any, state: TenantState, runner: Any, redactor: Redactor,
+                  gov: GovernanceService) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     tenant_repo = repo.for_tenant(ctx)
     plan_run = tenant_repo.runs.get(payload.plan_run_id)
@@ -223,9 +225,14 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
     matching = [a for a in tenant_repo.approvals.list(plan_run.id) if a.type.value == action.value]
     approved = [a for a in matching if a.decision == ApprovalDecision.approved]
     approval = (approved or matching or [None])[-1]
-    decision = check_apply(plan_run, approval, payload.blueprint_version, action.value)
+    decision = gov.governed_check_apply(plan_run, approval, payload.blueprint_version, action.value,
+                                        payload.change_request_id)
     if not decision.allowed:
-        raise _conflict(decision.code or "approval_required", f"{action.value} is not allowed: {decision.code}")
+        extra: dict[str, Any] = {"unmet": list(decision.unmet)} if decision.unmet else {}
+        if decision.detail:
+            extra["detail"] = decision.detail
+        raise _conflict(decision.code or "approval_required", f"{action.value} is not allowed: {decision.code}",
+                        **extra)
     blueprint = tenant_repo.blueprints.get(plan_run.blueprint_id)
     environment = tenant_repo.environments.get(plan_run.environment_id)
     if blueprint is None or environment is None:
@@ -236,6 +243,7 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
                                   enforce_quota=True)
     if run is None:
         raise not_found()
+    gov.after_apply_started(plan_run, run, action.value, payload.change_request_id)
     background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint, action.value)
     return _run_body(run, state, redactor)
 
@@ -244,16 +252,18 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
 def apply(payload: ApplyRequest, background_tasks: BackgroundTasks,
           ctx: TenantContext = Depends(require(Permission.write)), repo=Depends(get_repository),
           state: TenantState = Depends(get_tenant_state), runner=Depends(get_runner),
-          redactor: Redactor = Depends(get_redactor)) -> dict[str, Any]:
-    return _start_change(RunAction.apply, payload, background_tasks, ctx, repo, state, runner, redactor)
+          redactor: Redactor = Depends(get_redactor),
+          gov: GovernanceService = Depends(get_governance)) -> dict[str, Any]:
+    return _start_change(RunAction.apply, payload, background_tasks, ctx, repo, state, runner, redactor, gov)
 
 
 @router.post("/deployments/destroy", status_code=status.HTTP_202_ACCEPTED)
 def destroy(payload: ApplyRequest, background_tasks: BackgroundTasks,
             ctx: TenantContext = Depends(require(Permission.write)), repo=Depends(get_repository),
             state: TenantState = Depends(get_tenant_state), runner=Depends(get_runner),
-            redactor: Redactor = Depends(get_redactor)) -> dict[str, Any]:
-    return _start_change(RunAction.destroy, payload, background_tasks, ctx, repo, state, runner, redactor)
+            redactor: Redactor = Depends(get_redactor),
+            gov: GovernanceService = Depends(get_governance)) -> dict[str, Any]:
+    return _start_change(RunAction.destroy, payload, background_tasks, ctx, repo, state, runner, redactor, gov)
 
 
 @router.get("/deployments/{run_id}")

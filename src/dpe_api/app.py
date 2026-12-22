@@ -11,7 +11,11 @@ from dpe_api.access import router as access_router
 from dpe_api.audit import create_audit_event
 from dpe_api.auth import AuthenticatedUser, Role, require_role
 from dpe_api.dependencies import get_runner, get_store, redactor
+<<<<<<< HEAD
 from dpe_api.incidents import router as incidents_router
+=======
+from dpe_api.governance.routes import router as governance_router
+>>>>>>> 82c1a50 (feat: governance gate, profiles, break-glass, routes and can_apply wiring)
 from dpe_api.jobs import run_deployment_job
 from dpe_api.models import (
     ApprovalResponse,
@@ -50,8 +54,12 @@ def create_app() -> FastAPI:
     app.include_router(policies_router)
     app.include_router(quotas_router)
     app.include_router(deployments_router)
+<<<<<<< HEAD
     app.include_router(incidents_router)
     app.include_router(access_router)
+=======
+    app.include_router(governance_router)
+>>>>>>> 82c1a50 (feat: governance gate, profiles, break-glass, routes and can_apply wiring)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:
