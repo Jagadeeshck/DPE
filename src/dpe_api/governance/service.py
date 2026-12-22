@@ -1,4 +1,5 @@
 """Governance service: builds gate snapshots from the repository and runs the governed apply check."""
+
 from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -46,52 +47,81 @@ from dpe_store.models import (
     RunStatus,
     TERMINAL_RUN_STATUSES,
 )
+
 if TYPE_CHECKING:
     from dpe_api.governance.deps import GovernanceServices
 _PROFILE_FIELDS = tuple(GovernanceProfile.model_fields)
-_OUTCOMES = {RunStatus.succeeded: ChangeRequestState.applied, RunStatus.failed: ChangeRequestState.failed,
-             RunStatus.cancelled: ChangeRequestState.cancelled}
+_OUTCOMES = {
+    RunStatus.succeeded: ChangeRequestState.applied,
+    RunStatus.failed: ChangeRequestState.failed,
+    RunStatus.cancelled: ChangeRequestState.cancelled,
+}
+
+
 def _error(code: int, name: str, message: str) -> HTTPException:
     return HTTPException(status_code=code, detail={"code": name, "message": message})
+
+
 def profile_from_record(record: GovernanceProfileRecord | None) -> GovernanceProfile | None:
     if record is None:
         return None
     return GovernanceProfile(**{name: getattr(record, name) for name in _PROFILE_FIELDS})
+
+
 class GovernanceService:
-    def __init__(self, repo: Any, tenant_repo: Any, ctx: TenantContext, state: TenantState,
-                 services: GovernanceServices, redactor: Redactor) -> None:
+    def __init__(
+        self,
+        repo: Any,
+        tenant_repo: Any,
+        ctx: TenantContext,
+        state: TenantState,
+        services: GovernanceServices,
+        redactor: Redactor,
+    ) -> None:
         self.repo = repo
         self.tenant_repo = tenant_repo
         self.ctx = ctx
         self.state = state
         self.services = services
         self.redactor = redactor
+
     # Profiles and snapshots --------------------------------------------------------------------------------
     def resolved_profile(self, environment: Environment) -> GovernanceProfile:
         """Environment profile, else tenant default, else built-in, with the production approval floor."""
         env_profile = profile_from_record(self.tenant_repo.governance_profiles.get(environment.id))
         tenant_default = profile_from_record(self.tenant_repo.governance_profiles.get(None))
         return resolve_profile(environment.type, env_profile, tenant_default)
+
     def effective_profile(self, environment: Environment, now: datetime | None = None) -> GovernanceProfile:
         """The resolved profile with active freezes folded in."""
         now = now or self.services.clock()
         profile = with_freezes(self.resolved_profile(environment), self.tenant_repo.freezes.list(), environment.id, now)
-        if (environment.type == EnvironmentType.production and not profile.require_ticket
-                and self.tenant_repo.integrations.get(SERVICENOW) is not None):
+        if (
+            environment.type == EnvironmentType.production
+            and not profile.require_ticket
+            and self.tenant_repo.integrations.get(SERVICENOW) is not None
+        ):
             profile = profile.model_copy(update={"require_ticket": True, "ticket_system": SERVICENOW})
         return profile
+
     def _separation_of_duties(self) -> bool:
         tenant = self.repo.platform.tenants.get(self.ctx.tenant_id)
         return bool(tenant is not None and tenant.settings.get("separation_of_duties"))
+
     def _usable(self, plan_run: DeploymentRun, change_request_id: str | None) -> ChangeRequestRecord | None:
         """A supplied change request counts only when it is open and belongs to this plan run."""
         if change_request_id is None:
             return None
         record = self.tenant_repo.change_requests.get(change_request_id)
-        if (record is None or record.plan_run_id != plan_run.id or record.environment_id != plan_run.environment_id
-                or record.state in TERMINAL_CHANGE_REQUEST_STATES):
+        if (
+            record is None
+            or record.plan_run_id != plan_run.id
+            or record.environment_id != plan_run.environment_id
+            or record.state in TERMINAL_CHANGE_REQUEST_STATES
+        ):
             return None
         return record
+
     def _ticket_check(self, record: ChangeRequestRecord | None) -> TicketCheck:
         """Fetch the referenced ticket and run the pure ticket gate. An unreachable system gives ``unverified``."""
         if record is None or not record.ticket_ref:
@@ -106,18 +136,30 @@ class GovernanceService:
         except TicketSystemUnavailable:
             return check_ticket(None, record.id, self.services.clock(), mapping, reachable=False)
         return check_ticket(state, record.id, self.services.clock(), mapping)
-    def snapshot(self, plan_run: DeploymentRun, record: ChangeRequestRecord | None, action: str,
-                 profile: GovernanceProfile | None = None) -> ChangeRequest:
+
+    def snapshot(
+        self,
+        plan_run: DeploymentRun,
+        record: ChangeRequestRecord | None,
+        action: str,
+        profile: GovernanceProfile | None = None,
+    ) -> ChangeRequest:
         """Hydrate the gate input. Without a change request this is an implicit standard change.
 
         The ticket is fetched only when the profile requires one and the request is not a break-glass.
         """
         promotion = PromotionService(self.tenant_repo)
         predecessor = promotion.predecessor(plan_run.project_id, plan_run.environment_id)
-        approvals = tuple(ApprovalFact(approver_id=a.approver) for a in self.tenant_repo.approvals.list(plan_run.id)
-                          if a.type.value == action and a.decision == ApprovalDecision.approved and a.approver)
-        blocking = [r for r in self.state.get_evaluation(self.ctx.tenant_id, plan_run.id)
-                    if not r["passed"] and r["severity"] == "blocking"]
+        approvals = tuple(
+            ApprovalFact(approver_id=a.approver)
+            for a in self.tenant_repo.approvals.list(plan_run.id)
+            if a.type.value == action and a.decision == ApprovalDecision.approved and a.approver
+        )
+        blocking = [
+            r
+            for r in self.state.get_evaluation(self.ctx.tenant_id, plan_run.id)
+            if not r["passed"] and r["severity"] == "blocking"
+        ]
         break_glass = record is not None and record.kind == ChangeRequestKind.break_glass
         return ChangeRequest(
             id=record.id if record else None,
@@ -129,15 +171,25 @@ class GovernanceService:
             predecessor_applied_versions=promotion.applied_versions(predecessor) if predecessor else (),
             approvals=approvals,
             separation_of_duties=self._separation_of_duties(),
-            ticket=TicketCheck(status="absent") if break_glass or (profile is not None and not profile.require_ticket)
-            else self._ticket_check(record),
+            ticket=(
+                TicketCheck(status="absent")
+                if break_glass or (profile is not None and not profile.require_ticket)
+                else self._ticket_check(record)
+            ),
             blocking_policy_rule_ids=tuple(sorted({r["rule_id"] for r in blocking})),
-            non_overridable_blocking_rule_ids=tuple(sorted({r["rule_id"] for r in blocking
-                                                            if r["rule_id"] in RULES_BY_ID
-                                                            and RULES_BY_ID[r["rule_id"]].non_overridable})),
+            non_overridable_blocking_rule_ids=tuple(
+                sorted(
+                    {
+                        r["rule_id"]
+                        for r in blocking
+                        if r["rule_id"] in RULES_BY_ID and RULES_BY_ID[r["rule_id"]].non_overridable
+                    }
+                )
+            ),
             reason=record.reason if record else None,
             break_glass_admin_approved=bool(break_glass and record.break_glass_approved_by),
         )
+
     def unmet_conditions(self, record: ChangeRequestRecord) -> list[str]:
         """Unmet gate conditions of an open change request, for display. Terminal requests report none."""
         if record.state in TERMINAL_CHANGE_REQUEST_STATES:
@@ -151,9 +203,16 @@ class GovernanceService:
         snapshot = self.snapshot(plan_run, record, RunAction.apply.value, profile)
         result = GovernanceGate().evaluate(snapshot, profile, now)
         return list(result.unmet)
+
     # Apply path --------------------------------------------------------------------------------------------
-    def governed_check_apply(self, plan_run: DeploymentRun | None, approval: Any | None, blueprint_version: int,
-                             action: str, change_request_id: str | None = None) -> ApplyDecision:
+    def governed_check_apply(
+        self,
+        plan_run: DeploymentRun | None,
+        approval: Any | None,
+        blueprint_version: int,
+        action: str,
+        change_request_id: str | None = None,
+    ) -> ApplyDecision:
         environment = self.tenant_repo.environments.get(plan_run.environment_id) if plan_run is not None else None
         if plan_run is None or environment is None:
             return check_apply(plan_run, approval, blueprint_version, action)
@@ -163,44 +222,70 @@ class GovernanceService:
         governance = GovernanceInput(self.snapshot(plan_run, record, action, profile), profile, now)
         decision = check_apply(plan_run, approval, blueprint_version, action, governance=governance)
         if decision.code not in (APPROVAL_REQUIRED, PLAN_STALE):
-            self.tenant_repo.audit.append("governance.gate_evaluated", "deployment_run", plan_run.id, {
-                "action": action, "allowed": decision.allowed, "code": decision.code, "unmet": list(decision.unmet),
-                "change_request_id": record.id if record else None, "kind": governance.cr.kind.value})
+            self.tenant_repo.audit.append(
+                "governance.gate_evaluated",
+                "deployment_run",
+                plan_run.id,
+                {
+                    "action": action,
+                    "allowed": decision.allowed,
+                    "code": decision.code,
+                    "unmet": list(decision.unmet),
+                    "change_request_id": record.id if record else None,
+                    "kind": governance.cr.kind.value,
+                },
+            )
         return decision
-    def after_apply_started(self, plan_run: DeploymentRun, apply_run: DeploymentRun, action: str,
-                            change_request_id: str | None = None) -> None:
+
+    def after_apply_started(
+        self, plan_run: DeploymentRun, apply_run: DeploymentRun, action: str, change_request_id: str | None = None
+    ) -> None:
         record = self._usable(plan_run, change_request_id)
         if record is None:
             return
         if record.apply_run_id is None:
             self.tenant_repo.change_requests.update(record.id, apply_run_id=apply_run.id)
         if record.kind == ChangeRequestKind.break_glass:
-            self.tenant_repo.audit.append("break_glass.apply", "change_request", record.id,
-                                          {"run_id": apply_run.id, "action": action})
+            self.tenant_repo.audit.append(
+                "break_glass.apply", "change_request", record.id, {"run_id": apply_run.id, "action": action}
+            )
             self._notify("break_glass.apply", record, {"run_id": apply_run.id, "action": action})
+
     # Change requests ---------------------------------------------------------------------------------------
-    def create_change_request(self, environment_id: str, plan_run_id: str, blueprint_version: int,
-                              ticket_ref: str | None = None) -> ChangeRequestRecord:
+    def create_change_request(
+        self, environment_id: str, plan_run_id: str, blueprint_version: int, ticket_ref: str | None = None
+    ) -> ChangeRequestRecord:
         plan_run = self.tenant_repo.runs.get(plan_run_id)
         if plan_run is None or self.tenant_repo.environments.get(environment_id) is None:
             raise not_found()
         if plan_run.environment_id != environment_id or plan_run.action != RunAction.plan:
-            raise _error(status.HTTP_422_UNPROCESSABLE_ENTITY, "plan_run_mismatch",
-                         "The plan run is not a plan of this environment")
+            raise _error(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "plan_run_mismatch",
+                "The plan run is not a plan of this environment",
+            )
         if plan_run.blueprint_version != blueprint_version:
             raise _error(status.HTTP_409_CONFLICT, "plan_stale", "blueprint_version does not match the plan run")
-        details = self.redactor.redact_mapping({
-            "plan_summary": {"run_id": plan_run.id, "blueprint_id": plan_run.blueprint_id,
-                             "blueprint_version": plan_run.blueprint_version, "status": plan_run.status.value},
-            "policy_results": self.state.get_evaluation(self.ctx.tenant_id, plan_run.id),
-            "cost_estimate": plan_run.outputs.get("cost_estimate"),
-            "security_findings": [],
-        })
-        record = self.tenant_repo.change_requests.create(environment_id, plan_run_id, blueprint_version, details,
-                                                         ticket_ref=ticket_ref)
+        details = self.redactor.redact_mapping(
+            {
+                "plan_summary": {
+                    "run_id": plan_run.id,
+                    "blueprint_id": plan_run.blueprint_id,
+                    "blueprint_version": plan_run.blueprint_version,
+                    "status": plan_run.status.value,
+                },
+                "policy_results": self.state.get_evaluation(self.ctx.tenant_id, plan_run.id),
+                "cost_estimate": plan_run.outputs.get("cost_estimate"),
+                "security_findings": [],
+            }
+        )
+        record = self.tenant_repo.change_requests.create(
+            environment_id, plan_run_id, blueprint_version, details, ticket_ref=ticket_ref
+        )
         if record is None:
             raise not_found()
         return record
+
     def request_break_glass(self, change_request_id: str, reason: str | None) -> tuple[ChangeRequestRecord, Any]:
         """Admin approval and a non-blank reason are required. Creates the review task and the audit event."""
         if self.ctx.role != Role.admin:
@@ -213,21 +298,28 @@ class GovernanceService:
         if record.state in TERMINAL_CHANGE_REQUEST_STATES:
             raise _error(status.HTTP_409_CONFLICT, "change_request_terminal", "The change request is closed")
         if record.kind == ChangeRequestKind.break_glass:
-            raise _error(status.HTTP_409_CONFLICT, "break_glass_already_accepted",
-                         "Break-glass was already accepted for this change request")
+            raise _error(
+                status.HTTP_409_CONFLICT,
+                "break_glass_already_accepted",
+                "Break-glass was already accepted for this change request",
+            )
         try:
             result = self.tenant_repo.change_requests.accept_break_glass(
-                change_request_id, self.redactor.redact_text(reason.strip()))
+                change_request_id, self.redactor.redact_text(reason.strip())
+            )
         except ImmutableRecordError:
             raise _error(status.HTTP_409_CONFLICT, "change_request_terminal", "The change request is closed") from None
         if result is None:
             raise not_found()
         self._notify("break_glass", result[0], {"review_task_id": result[1].id})
         return result
+
     # Implementation package and ticket --------------------------------------------------------------------
     def _blueprint_view(self, blueprint: Any) -> BlueprintView:
-        return BlueprintView(version=blueprint.version, components=blueprint.components,
-                             constraints=blueprint.constraints)
+        return BlueprintView(
+            version=blueprint.version, components=blueprint.components, constraints=blueprint.constraints
+        )
+
     def _package_inputs(self, record: ChangeRequestRecord, version: int) -> PackageInputs:
         plan_run = self.tenant_repo.runs.get(record.plan_run_id)
         environment = self.tenant_repo.environments.get(record.environment_id)
@@ -243,45 +335,62 @@ class GovernanceService:
         if predecessor is not None:
             succeeded = self.tenant_repo.runs.list(environment_id=predecessor.id, status=RunStatus.succeeded)
             ordered = sorted(succeeded, key=lambda r: (r.blueprint_version, r.created_at, r.id))
-            runs = [{"run_id": r.id, "action": r.action.value, "blueprint_version": r.blueprint_version}
-                    for r in ordered[-10:]]
+            runs = [
+                {"run_id": r.id, "action": r.action.value, "blueprint_version": r.blueprint_version}
+                for r in ordered[-10:]
+            ]
             plans = [r for r in ordered if r.action == RunAction.plan]
             if plans:
-                results = [{k: r.get(k) for k in ("rule_id", "severity", "passed", "message")}
-                           for r in self.state.get_evaluation(self.ctx.tenant_id, plans[-1].id)]
+                results = [
+                    {k: r.get(k) for k in ("rule_id", "severity", "passed", "message")}
+                    for r in self.state.get_evaluation(self.ctx.tenant_id, plans[-1].id)
+                ]
         details = record.details
         return PackageInputs(
-            change_request_id=record.id, version=version, environment_name=environment.name,
-            environment_type=environment.type.value, blueprint=self._blueprint_view(blueprint),
+            change_request_id=record.id,
+            version=version,
+            environment_name=environment.name,
+            environment_type=environment.type.value,
+            blueprint=self._blueprint_view(blueprint),
             previous_blueprint=self._blueprint_view(previous) if previous is not None else None,
-            plan_summary=details.get("plan_summary") or {}, policy_results=details.get("policy_results") or [],
+            plan_summary=details.get("plan_summary") or {},
+            policy_results=details.get("policy_results") or [],
             cost_estimate=details.get("cost_estimate"),
             predecessor_environment_name=predecessor.name if predecessor is not None else None,
-            predecessor_runs=runs, predecessor_policy_results=results)
+            predecessor_runs=runs,
+            predecessor_policy_results=results,
+        )
+
     def build_package(self, record: ChangeRequestRecord) -> ImplementationPackageRecord:
         """Build and store the next package version for the change request."""
         latest = self.tenant_repo.packages.latest(record.id)
         pkg = ImplementationPackageBuilder(self.redactor).build(
-            self._package_inputs(record, latest.version + 1 if latest else 1))
+            self._package_inputs(record, latest.version + 1 if latest else 1)
+        )
         stored = self.tenant_repo.packages.create(record.id, pkg.to_table_json(), pkg.checksum())
         if stored is None:
             raise not_found()
         if record.ticket_ref:
             stored = self.tenant_repo.packages.set_ticket_ref(stored.id, record.ticket_ref) or stored
         return stored
+
     def attach_ticket(self, record: ChangeRequestRecord, ticket_ref: str | None) -> ChangeRequestRecord:
         """Attach ``ticket_ref``, or create the ticket through the tenant's ticket client."""
         if ticket_ref is None:
             client = self.services.ticket_client_factory(self.tenant_repo, self.ctx)
             if client is None:
-                raise _error(status.HTTP_409_CONFLICT, "integration_not_configured",
-                             "No ticket system is configured for this tenant")
+                raise _error(
+                    status.HTTP_409_CONFLICT,
+                    "integration_not_configured",
+                    "No ticket system is configured for this tenant",
+                )
             package = self.tenant_repo.packages.latest(record.id) or self.build_package(record)
             try:
                 ref = client.create_change(ImplementationPackage.model_validate(package.content), record.kind)
             except TicketSystemUnavailable:
-                raise _error(status.HTTP_409_CONFLICT, "ticket_unverified",
-                             "The ticket system could not be reached") from None
+                raise _error(
+                    status.HTTP_409_CONFLICT, "ticket_unverified", "The ticket system could not be reached"
+                ) from None
             ticket_ref = ref.number
         try:
             updated = self.tenant_repo.change_requests.update(record.id, ticket_ref=ticket_ref)
@@ -293,6 +402,7 @@ class GovernanceService:
         if latest is not None:
             self.tenant_repo.packages.set_ticket_ref(latest.id, ticket_ref)
         return updated
+
     # Finalisation and evidence ----------------------------------------------------------------------------
     def finalize(self, change_request_id: str) -> ChangeRequestRecord | None:
         """Close an open change request whose apply run is terminal and store its evidence bundle.
@@ -309,25 +419,38 @@ class GovernanceService:
         outcome = _OUTCOMES[apply_run.status]
         stored = self.tenant_repo.evidence.get_for(record.id) or self._store_evidence(record, apply_run)
         try:
-            closed = self.tenant_repo.change_requests.close(record.id, outcome, f"evidence_bundles/{stored.id}",
-                                                            stored.checksum)
+            closed = self.tenant_repo.change_requests.close(
+                record.id, outcome, f"evidence_bundles/{stored.id}", stored.checksum
+            )
         except ImmutableRecordError:  # a concurrent finalize closed it first
             return self.tenant_repo.change_requests.get(record.id)
         if closed is None:
             return None
         self._update_ticket(closed, outcome, stored.checksum)
         return closed
+
     def _store_evidence(self, record: ChangeRequestRecord, apply_run: DeploymentRun) -> Any:
         plan_run = self.tenant_repo.runs.get(record.plan_run_id)
         if plan_run is None:
             raise not_found()
         tenant_id = self.ctx.tenant_id
         results = self.state.get_evaluation(tenant_id, plan_run.id) or record.details.get("policy_results") or []
-        logs = [{"run_id": run.id, "action": run.action.value, **line}
-                for run in (plan_run, apply_run) for line in self.state.logs(tenant_id, run.id)]
+        logs = [
+            {"run_id": run.id, "action": run.action.value, **line}
+            for run in (plan_run, apply_run)
+            for line in self.state.logs(tenant_id, run.id)
+        ]
         ticket = {"ref": record.ticket_ref, "system": SERVICENOW} if record.ticket_ref else None
-        bundle = evidence.build(record, plan_run, self.tenant_repo.approvals.list(plan_run.id), results,
-                                record.details.get("cost_estimate"), logs, ticket, self.redactor)
+        bundle = evidence.build(
+            record,
+            plan_run,
+            self.tenant_repo.approvals.list(plan_run.id),
+            results,
+            record.details.get("cost_estimate"),
+            logs,
+            ticket,
+            self.redactor,
+        )
         try:
             stored = self.tenant_repo.evidence.create(record.id, bundle.content, bundle.checksum)
         except ConflictError:  # a concurrent finalize stored it first
@@ -335,6 +458,7 @@ class GovernanceService:
         if stored is None:
             raise not_found()
         return stored
+
     def _update_ticket(self, record: ChangeRequestRecord, outcome: ChangeRequestState, checksum: str) -> None:
         """Post the outcome to the ticket of a production change. A ticket-system failure never undoes the close."""
         environment = self.tenant_repo.environments.get(record.environment_id)
@@ -345,14 +469,28 @@ class GovernanceService:
             if client is None:
                 return
             summary = self.redactor.redact_text(f"DPE apply {outcome.value}; evidence sha256 {checksum}")
-            client.update_change(TicketRef(number=record.ticket_ref), ChangeOutcome(
-                status=outcome.value, summary=summary, evidence_link=f"/v1/change-requests/{record.id}/evidence"))
+            client.update_change(
+                TicketRef(number=record.ticket_ref),
+                ChangeOutcome(
+                    status=outcome.value, summary=summary, evidence_link=f"/v1/change-requests/{record.id}/evidence"
+                ),
+            )
         except Exception as exc:  # TicketSystemUnavailable, a missing secret backend or an unexpected client error
-            self.tenant_repo.audit.append("governance.ticket_update_failed", "change_request", record.id,
-                                          {"ticket_ref": record.ticket_ref, "error_type": type(exc).__name__})
+            self.tenant_repo.audit.append(
+                "governance.ticket_update_failed",
+                "change_request",
+                record.id,
+                {"ticket_ref": record.ticket_ref, "error_type": type(exc).__name__},
+            )
+
     def _notify(self, event: str, record: ChangeRequestRecord, extra: dict[str, Any]) -> None:
-        payload = {"tenant_id": self.ctx.tenant_id, "change_request_id": record.id,
-                   "environment_id": record.environment_id, "reason": record.reason, **extra}
+        payload = {
+            "tenant_id": self.ctx.tenant_id,
+            "change_request_id": record.id,
+            "environment_id": record.environment_id,
+            "reason": record.reason,
+            **extra,
+        }
         try:
             self.services.notifier.notify(event, payload)
         except Exception:  # a channel outage must not undo a recorded break-glass

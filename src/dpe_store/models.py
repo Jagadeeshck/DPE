@@ -248,6 +248,7 @@ class AgentTaskRecord(TenantRecord):
 
 class GovernanceProfileRecord(TenantRecord):
     """Change governance settings of one environment, or the tenant default when ``environment_id`` is None."""
+
     environment_id: str | None = None
     required_approvals: int = Field(default=0, ge=0)
     allowed_windows: list[dict[str, Any]] = Field(default_factory=list)
@@ -259,20 +260,31 @@ class GovernanceProfileRecord(TenantRecord):
     require_predecessor_applied: bool = True
     allow_external_write: bool = False
     updated_at: datetime
+
+
 class PromotionPathRecord(TenantRecord):
     project_id: str
     ordered_environment_ids: list[str] = Field(default_factory=list)
     updated_at: datetime
+
+
 class ChangeRequestKind(str, Enum):
     standard = "standard"
     break_glass = "break_glass"
+
+
 class ChangeRequestState(str, Enum):
     open = "open"
     applied = "applied"
     failed = "failed"
     cancelled = "cancelled"
-TERMINAL_CHANGE_REQUEST_STATES = frozenset({ChangeRequestState.applied, ChangeRequestState.failed,
-                                            ChangeRequestState.cancelled})
+
+
+TERMINAL_CHANGE_REQUEST_STATES = frozenset(
+    {ChangeRequestState.applied, ChangeRequestState.failed, ChangeRequestState.cancelled}
+)
+
+
 class ChangeRequestRecord(TenantRecord):
     environment_id: str
     project_id: str
@@ -289,36 +301,50 @@ class ChangeRequestRecord(TenantRecord):
     evidence_ref: str | None = None
     evidence_checksum: str | None = None
     updated_at: datetime
+
+
 class ReviewTask(TenantRecord):
     change_request_id: str
     assignee: str | None = None
     state: Literal["open", "done"] = "open"
+
+
 class FreezeRecord(TenantRecord):
     environment_ids: list[str] = Field(default_factory=list)
     start: datetime
     end: datetime
     reason: str
+
+
 class IntegrationRecord(TenantRecord):
     kind: str
     config: dict[str, Any] = Field(default_factory=dict)
     secret_ref: SecretRef
     updated_at: datetime
+
+
 class ImplementationPackageRecord(TenantRecord):
     change_request_id: str
     version: int = Field(ge=1)
     content: dict[str, Any] = Field(default_factory=dict)
     checksum: str
     ticket_ref: str | None = None
+
+
 class EvidenceBundleRecord(TenantRecord):
     change_request_id: str
     content: dict[str, Any] = Field(default_factory=dict)
     checksum: str
+
+
 class DriftFindingRecord(TenantRecord):
     environment_id: str
     run_id: str | None = None
     summary: dict[str, Any] = Field(default_factory=dict)
     detected_at: datetime
     incident_id: str | None = None
+
+
 class UsageRecord(TenantRecord):
     kind: str
     quantity: float = Field(ge=0)

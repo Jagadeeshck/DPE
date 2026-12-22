@@ -1,4 +1,5 @@
 """The pure governance gate. Apply is allowed if and only if ``unmet`` is empty."""
+
 from __future__ import annotations
 from datetime import datetime
 from dpe.tenancy import Role
@@ -15,17 +16,28 @@ from dpe_api.governance.models import (
 )
 from dpe_api.governance.windows import window_contains
 from dpe_store.models import ChangeRequestKind
+
+
 def validate_break_glass(reason: str | None, role: Role) -> bool:
     """Break-glass is accepted only from an admin with a non-blank reason."""
     return role == Role.admin and bool(reason and reason.strip())
+
+
 def is_valid_break_glass(cr: ChangeRequest) -> bool:
-    return (cr.kind == ChangeRequestKind.break_glass and bool(cr.reason and cr.reason.strip())
-            and cr.break_glass_admin_approved)
+    return (
+        cr.kind == ChangeRequestKind.break_glass
+        and bool(cr.reason and cr.reason.strip())
+        and cr.break_glass_admin_approved
+    )
+
+
 def distinct_approvers(cr: ChangeRequest) -> set[str]:
     approvers = {a.approver_id for a in cr.approvals}
     if cr.separation_of_duties:
         approvers.discard(cr.requested_by)
     return approvers
+
+
 class GovernanceGate:
     def evaluate(self, cr: ChangeRequest, profile: GovernanceProfile, now: datetime) -> GateResult:
         unmet: list[str] = []
@@ -34,8 +46,11 @@ class GovernanceGate:
             if cr.non_overridable_blocking_rule_ids:
                 unmet.append(UNMET_POLICY)
             return GateResult(allowed=not unmet, unmet=unmet)
-        if (profile.require_predecessor_applied and cr.predecessor_environment_id is not None
-                and cr.blueprint_version not in cr.predecessor_applied_versions):
+        if (
+            profile.require_predecessor_applied
+            and cr.predecessor_environment_id is not None
+            and cr.blueprint_version not in cr.predecessor_applied_versions
+        ):
             unmet.append(UNMET_PREDECESSOR)
         if len(distinct_approvers(cr)) < profile.required_approvals:
             unmet.append(UNMET_APPROVALS)

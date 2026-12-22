@@ -61,23 +61,32 @@ def test_gate_can_block() -> None:
         False, "governance_blocked")
     assert can_apply(_plan(), _approval(), 1, "apply", gate=lambda *_: True)
 
+
 def _governance(profile: GovernanceProfile, **cr) -> GovernanceInput:
     base = dict(environment_id="e", blueprint_version=1, requested_by="u")
     return GovernanceInput(ChangeRequest(**{**base, **cr}), profile, NOW)
+
+
 def test_governance_gate_blocks_with_unmet_conditions() -> None:
     gov = _governance(GovernanceProfile(required_approvals=2, freeze_active=True),
                       approvals=(ApprovalFact(approver_id="a1"),))
     decision = check_apply(_plan(), _approval(), 1, "apply", governance=gov)
     assert decision == ApplyDecision(False, "governance_blocked", ("approvals", "freeze"))
     assert not can_apply(_plan(), _approval(), 1, "apply", governance=gov)
+
+
 def test_governance_gate_allows_when_everything_is_met() -> None:
     gov = _governance(GovernanceProfile(required_approvals=2),
                       approvals=(ApprovalFact(approver_id="a1"), ApprovalFact(approver_id="a2")))
     assert check_apply(_plan(), _approval(), 1, "apply", governance=gov) == ApplyDecision(True)
+
+
 def test_governance_runs_after_the_approval_and_stale_checks() -> None:
     gov = _governance(GovernanceProfile(freeze_active=True))
     assert check_apply(_plan(), None, 1, "apply", governance=gov).code == "approval_required"
     assert check_apply(_plan(), _approval(), 2, "apply", governance=gov).code == "plan_stale"
+
+
 def test_ticket_only_failures_use_ticket_codes() -> None:
     profile = GovernanceProfile(require_ticket=True)
     for status, code in (("absent", "ticket_invalid"), ("invalid", "ticket_invalid"),
@@ -87,6 +96,8 @@ def test_ticket_only_failures_use_ticket_codes() -> None:
         assert (decision.allowed, decision.code, decision.unmet) == (False, code, ("ticket",))
     both = _governance(GovernanceProfile(require_ticket=True, freeze_active=True))
     assert check_apply(_plan(), _approval(), 1, "apply", governance=both).code == "governance_blocked"
+
+
 def test_legacy_gate_still_runs_before_governance() -> None:
     gov = _governance(GovernanceProfile())
     assert check_apply(_plan(), _approval(), 1, "apply", gate=lambda *_: False, governance=gov) == ApplyDecision(

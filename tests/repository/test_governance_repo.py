@@ -4,14 +4,20 @@ import pytest
 from dpe_store import ConflictError, ImmutableRecordError, StoreError, TenantSuspendedError
 from dpe_store.models import ChangeRequestKind, ChangeRequestState, RunAction, SecretRef
 from dpe.tenancy import TenantStatus
+
+
 @pytest.fixture
 def cr_a(repo, ctx_a, env_a):
     t = repo.for_tenant(ctx_a)
     bp = t.blueprints.create_version(env_a.project_id, env_a.id, [])
     plan = t.runs.create(bp.id, RunAction.plan)
     return t.change_requests.create(env_a.id, plan.id, bp.version, {"plan_summary": "x"})
+
+
 def _ref(ctx) -> SecretRef:
     return SecretRef(backend="env", name="SERVICENOW_TOKEN", scope=ctx.tenant_id)
+
+
 def test_profiles_upsert_default_and_environment(repo, ctx_a, env_a):
     repos = repo.for_tenant(ctx_a).governance_profiles
     assert repos.get(None) is None and repos.get(env_a.id) is None
@@ -27,6 +33,8 @@ def test_profiles_upsert_default_and_environment(repo, ctx_a, env_a):
         repos.set(None, bogus=1)
     with pytest.raises(ValueError):
         repos.set(None, required_approvals=-1)
+
+
 def test_promotion_path_round_trip(repo, ctx_a, env_a):
     t = repo.for_tenant(ctx_a)
     prod = t.environments.create(env_a.project_id, "prod")
@@ -35,6 +43,8 @@ def test_promotion_path_round_trip(repo, ctx_a, env_a):
     updated = t.promotion_paths.set(env_a.project_id, [prod.id])
     assert updated.id == path.id and updated.ordered_environment_ids == [prod.id]
     assert t.promotion_paths.set(env_a.project_id, [env_a.id, "not-an-env"]) is None
+
+
 def test_change_request_round_trip_and_update(repo, ctx_a, env_a, cr_a):
     t = repo.for_tenant(ctx_a)
     assert cr_a.state == ChangeRequestState.open and cr_a.kind == ChangeRequestKind.standard
@@ -49,6 +59,8 @@ def test_change_request_round_trip_and_update(repo, ctx_a, env_a, cr_a):
         t.change_requests.update(cr_a.id, state="applied")
     assert t.change_requests.create(env_a.id, "missing", 1, {}) is None
     assert t.change_requests.create("missing", cr_a.plan_run_id, 1, {}) is None
+
+
 def test_terminal_change_request_is_immutable(repo, ctx_a, cr_a):
     t = repo.for_tenant(ctx_a)
     closed = t.change_requests.close(cr_a.id, ChangeRequestState.applied, "evidence/1", "abc")
@@ -60,9 +72,13 @@ def test_terminal_change_request_is_immutable(repo, ctx_a, cr_a):
     with pytest.raises(ImmutableRecordError):
         t.change_requests.accept_break_glass(cr_a.id, "outage")
     assert t.change_requests.get(cr_a.id) == closed
+
+
 def test_close_needs_a_terminal_state(repo, ctx_a, cr_a):
     with pytest.raises(ValueError):
         repo.for_tenant(ctx_a).change_requests.close(cr_a.id, ChangeRequestState.open, None, None)
+
+
 def test_accept_break_glass_is_atomic_with_review_task_and_audit(repo, ctx_a, cr_a):
     t = repo.for_tenant(ctx_a)
     before = len(t.audit.list())
@@ -77,6 +93,8 @@ def test_accept_break_glass_is_atomic_with_review_task_and_audit(repo, ctx_a, cr
     with pytest.raises(ValueError):
         t.change_requests.accept_break_glass(cr_a.id, "  ")
     assert t.audit.first_broken_link() is None
+
+
 def test_review_tasks(repo, ctx_a, cr_a):
     t = repo.for_tenant(ctx_a)
     task = t.review_tasks.create(cr_a.id, assignee="reviewer")
@@ -84,6 +102,8 @@ def test_review_tasks(repo, ctx_a, cr_a):
     done = t.review_tasks.set_state(task.id, "done")
     assert done.state == "done" and t.review_tasks.list() == [done]
     assert t.review_tasks.create("missing") is None
+
+
 def test_freezes(repo, ctx_a, env_a):
     t = repo.for_tenant(ctx_a)
     start = datetime.now(timezone.utc)
@@ -91,6 +111,8 @@ def test_freezes(repo, ctx_a, env_a):
     assert freeze.environment_ids == [env_a.id] and freeze.end - freeze.start == timedelta(hours=2)
     assert t.freezes.list() == [freeze]
     assert t.freezes.create(["missing"], start, start, "x") is None
+
+
 def test_integrations_upsert_and_scope(repo, ctx_a, ctx_b):
     t = repo.for_tenant(ctx_a)
     first = t.integrations.put("servicenow", {"base_url": "https://example.service-now.test"}, _ref(ctx_a))
@@ -101,6 +123,8 @@ def test_integrations_upsert_and_scope(repo, ctx_a, ctx_b):
     with pytest.raises(StoreError):
         t.integrations.put("servicenow", {}, _ref(ctx_b))
     assert repo.for_tenant(ctx_b).integrations.list() == []
+
+
 def test_package_versions_increment_and_ticket_ref(repo, ctx_a, cr_a):
     t = repo.for_tenant(ctx_a)
     p1 = t.packages.create(cr_a.id, {"a": 1}, "c1")
@@ -110,6 +134,8 @@ def test_package_versions_increment_and_ticket_ref(repo, ctx_a, cr_a):
     tagged = t.packages.set_ticket_ref(p2.id, "CHG0009")
     assert tagged.ticket_ref == "CHG0009" and t.packages.latest(cr_a.id) == tagged
     assert t.packages.create("missing", {}, "c") is None and t.packages.latest("missing") is None
+
+
 def test_second_evidence_bundle_conflicts(repo, ctx_a, cr_a):
     t = repo.for_tenant(ctx_a)
     assert t.evidence.get_for(cr_a.id) is None
@@ -119,6 +145,8 @@ def test_second_evidence_bundle_conflicts(repo, ctx_a, cr_a):
         t.evidence.create(cr_a.id, {"k": "w"}, "sum2")
     assert t.evidence.get_for(cr_a.id) == bundle
     assert t.evidence.create("missing", {}, "s") is None
+
+
 def test_drift_findings(repo, ctx_a, env_a):
     t = repo.for_tenant(ctx_a)
     incident = t.incidents.create("high", "drift")
@@ -128,6 +156,8 @@ def test_drift_findings(repo, ctx_a, env_a):
     assert t.drift_findings.list("missing") == []
     assert t.drift_findings.create("missing", {}) is None
     assert t.drift_findings.create(env_a.id, {}, incident_id="missing") is None
+
+
 def test_cross_tenant_access_looks_missing(repo, ctx_a, ctx_b, env_a, cr_a):
     a, b = repo.for_tenant(ctx_a), repo.for_tenant(ctx_b)
     task = a.review_tasks.create(cr_a.id)
@@ -157,6 +187,8 @@ def test_cross_tenant_access_looks_missing(repo, ctx_a, ctx_b, env_a, cr_a):
     assert b.freezes.list() == [] and b.integrations.list() == [] and b.integrations.get("servicenow") is None
     assert b.change_requests.list() == [] and b.review_tasks.list() == [] and b.drift_findings.list() == []
     assert b.change_requests.create(env_a.id, cr_a.plan_run_id, 1, {}) is None
+
+
 def test_suspended_tenant_cannot_write(repo, ctx_a, env_a, cr_a):
     t = repo.for_tenant(ctx_a)
     task = t.review_tasks.create(cr_a.id)

@@ -759,12 +759,15 @@ class _RunLogRepo:
 
 class _GovernanceProfileRepo:
     TABLE = "governance_profiles"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def set(self, environment_id: str | None, **fields: Any) -> GovernanceProfileRecord | None:
         unknown = set(fields) - PROFILE_FIELDS
         if unknown:
             raise ValueError(f"fields not settable: {sorted(unknown)}")
+
         def op() -> GovernanceProfileRecord | None:
             if environment_id is not None and self.s.get("environments", environment_id, Environment) is None:
                 return None
@@ -777,14 +780,20 @@ class _GovernanceProfileRepo:
                          {"environment_id": environment_id, "fields": sorted(fields)})
             return record
         return self.s.mutate(op)
+
     def get(self, environment_id: str | None) -> GovernanceProfileRecord | None:
         return next((p for p in self.list() if p.environment_id == environment_id), None)
+
     def list(self) -> list[GovernanceProfileRecord]:
         return self.s.list(self.TABLE, GovernanceProfileRecord)
+
+
 class _PromotionPathRepo:
     TABLE = "promotion_paths"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def set(self, project_id: str, ordered_environment_ids: list[str]) -> PromotionPathRecord | None:
         def op() -> PromotionPathRecord | None:
             if self.s.get("projects", project_id, Project) is None:
@@ -801,13 +810,18 @@ class _PromotionPathRepo:
                          {"project_id": project_id, "environments": len(record.ordered_environment_ids)})
             return record
         return self.s.mutate(op)
+
     def get(self, project_id: str) -> PromotionPathRecord | None:
         return next((p for p in self.s.list(self.TABLE, PromotionPathRecord) if p.project_id == project_id), None)
+
+
 class _ChangeRequestRepo:
     TABLE = "change_requests"
     UPDATABLE = CHANGE_REQUEST_UPDATABLE
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, environment_id: str, plan_run_id: str, blueprint_version: int, details: dict[str, Any],
                kind: ChangeRequestKind = ChangeRequestKind.standard,
                ticket_ref: str | None = None) -> ChangeRequestRecord | None:
@@ -827,22 +841,27 @@ class _ChangeRequestRepo:
                          {"environment_id": environment_id, "plan_run_id": plan_run_id, "kind": kind.value})
             return record
         return self.s.mutate(op)
+
     def get(self, change_request_id: str) -> ChangeRequestRecord | None:
         return self.s.get(self.TABLE, change_request_id, ChangeRequestRecord)
+
     def list(self, environment_id: str | None = None, plan_run_id: str | None = None) -> list[ChangeRequestRecord]:
         def match(c: ChangeRequestRecord) -> bool:
             return ((environment_id is None or c.environment_id == environment_id)
                     and (plan_run_id is None or c.plan_run_id == plan_run_id))
         return self.s.list(self.TABLE, ChangeRequestRecord, match)
+
     def _open(self, change_request_id: str) -> ChangeRequestRecord | None:
         record = self.get(change_request_id)
         if record is not None and record.state in TERMINAL_CHANGE_REQUEST_STATES:
             raise ImmutableRecordError("terminal change requests are immutable")
         return record
+
     def update(self, change_request_id: str, **changes: Any) -> ChangeRequestRecord | None:
         unknown = set(changes) - self.UPDATABLE
         if unknown:
             raise ValueError(f"fields not updatable: {sorted(unknown)}")
+
         def op() -> ChangeRequestRecord | None:
             record = self._open(change_request_id)
             if record is None:
@@ -855,9 +874,11 @@ class _ChangeRequestRepo:
             self.s.audit("change_request.updated", "change_request", change_request_id, {"fields": sorted(changes)})
             return updated
         return self.s.mutate(op)
+
     def accept_break_glass(self, change_request_id: str, reason: str) -> tuple[ChangeRequestRecord, ReviewTask] | None:
         if not reason.strip():
             raise ValueError("break-glass reason must not be blank")
+
         def op() -> tuple[ChangeRequestRecord, ReviewTask] | None:
             record = self._open(change_request_id)
             if record is None:
@@ -873,10 +894,12 @@ class _ChangeRequestRepo:
                          {"reason": reason, "review_task_id": task.id})
             return updated, task
         return self.s.mutate(op)
+
     def close(self, change_request_id: str, state: ChangeRequestState, evidence_ref: str | None,
               evidence_checksum: str | None) -> ChangeRequestRecord | None:
         if state not in TERMINAL_CHANGE_REQUEST_STATES:
             raise ValueError("close needs a terminal state")
+
         def op() -> ChangeRequestRecord | None:
             record = self._open(change_request_id)
             if record is None:
@@ -887,10 +910,14 @@ class _ChangeRequestRepo:
             self.s.audit("change_request.closed", "change_request", change_request_id, {"state": state.value})
             return updated
         return self.s.mutate(op)
+
+
 class _ReviewTaskRepo:
     TABLE = "review_tasks"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, change_request_id: str, assignee: str | None = None) -> ReviewTask | None:
         def op() -> ReviewTask | None:
             if self.s.get("change_requests", change_request_id, ChangeRequestRecord) is None:
@@ -901,11 +928,14 @@ class _ReviewTaskRepo:
             self.s.audit("review_task.created", "review_task", task.id, {"change_request_id": change_request_id})
             return task
         return self.s.mutate(op)
+
     def get(self, task_id: str) -> ReviewTask | None:
         return self.s.get(self.TABLE, task_id, ReviewTask)
+
     def list(self, change_request_id: str | None = None) -> list[ReviewTask]:
         return self.s.list(self.TABLE, ReviewTask,
                            lambda t: change_request_id is None or t.change_request_id == change_request_id)
+
     def set_state(self, task_id: str, state: Literal["open", "done"]) -> ReviewTask | None:
         def op() -> ReviewTask | None:
             task = self.get(task_id)
@@ -916,10 +946,14 @@ class _ReviewTaskRepo:
             self.s.audit("review_task.state_changed", "review_task", task_id, {"state": state})
             return updated
         return self.s.mutate(op)
+
+
 class _FreezeRepo:
     TABLE = "freezes"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, environment_ids: list[str], start: datetime, end: datetime,
                reason: str) -> FreezeRecord | None:
         def op() -> FreezeRecord | None:
@@ -931,15 +965,21 @@ class _FreezeRepo:
             self.s.audit("freeze.created", "freeze", freeze.id, {"environment_ids": list(environment_ids)})
             return freeze
         return self.s.mutate(op)
+
     def list(self) -> list[FreezeRecord]:
         return self.s.list(self.TABLE, FreezeRecord)
+
+
 class _IntegrationRepo:
     TABLE = "integrations"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def put(self, kind: str, config: dict[str, Any], secret_ref: SecretRef) -> IntegrationRecord:
         if secret_ref.scope != self.s.tenant_id:
             raise StoreError("secret reference scope does not match tenant")
+
         def op() -> IntegrationRecord:
             existing = self.get(kind)
             record = IntegrationRecord(id=existing.id if existing else _new_id(), tenant_id=self.s.tenant_id,
@@ -949,14 +989,20 @@ class _IntegrationRepo:
             self.s.audit("integration.put", "integration", record.id, {"kind": kind})
             return record
         return self.s.mutate(op)
+
     def get(self, kind: str) -> IntegrationRecord | None:
         return next((i for i in self.list() if i.kind == kind), None)
+
     def list(self) -> list[IntegrationRecord]:
         return self.s.list(self.TABLE, IntegrationRecord)
+
+
 class _PackageRepo:
     TABLE = "packages"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, change_request_id: str, content: dict[str, Any],
                checksum: str) -> ImplementationPackageRecord | None:
         def op() -> ImplementationPackageRecord | None:
@@ -972,14 +1018,18 @@ class _PackageRepo:
                          {"change_request_id": change_request_id, "version": record.version})
             return record
         return self.s.mutate(op)
+
     def get(self, package_id: str) -> ImplementationPackageRecord | None:
         return self.s.get(self.TABLE, package_id, ImplementationPackageRecord)
+
     def list(self, change_request_id: str) -> list[ImplementationPackageRecord]:
         rows = self.s.list(self.TABLE, ImplementationPackageRecord, lambda p: p.change_request_id == change_request_id)
         return sorted(rows, key=lambda p: p.version)
+
     def latest(self, change_request_id: str) -> ImplementationPackageRecord | None:
         rows = self.list(change_request_id)
         return rows[-1] if rows else None
+
     def set_ticket_ref(self, package_id: str, ticket_ref: str) -> ImplementationPackageRecord | None:
         def op() -> ImplementationPackageRecord | None:
             record = self.get(package_id)
@@ -990,10 +1040,14 @@ class _PackageRepo:
             self.s.audit("package.ticket_set", "implementation_package", package_id, {"ticket_ref": ticket_ref})
             return updated
         return self.s.mutate(op)
+
+
 class _EvidenceRepo:
     TABLE = "evidence"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, change_request_id: str, content: dict[str, Any], checksum: str) -> EvidenceBundleRecord | None:
         def op() -> EvidenceBundleRecord | None:
             if self.s.get("change_requests", change_request_id, ChangeRequestRecord) is None:
@@ -1007,13 +1061,18 @@ class _EvidenceRepo:
             self.s.audit("evidence.created", "evidence_bundle", record.id, {"change_request_id": change_request_id})
             return record
         return self.s.mutate(op)
+
     def get_for(self, change_request_id: str) -> EvidenceBundleRecord | None:
         return next((e for e in self.s.list(self.TABLE, EvidenceBundleRecord)
                      if e.change_request_id == change_request_id), None)
+
+
 class _DriftFindingRepo:
     TABLE = "drift_findings"
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, environment_id: str, summary: dict[str, Any], run_id: str | None = None,
                incident_id: str | None = None) -> DriftFindingRecord | None:
         def op() -> DriftFindingRecord | None:
@@ -1031,9 +1090,12 @@ class _DriftFindingRepo:
             self.s.audit("drift_finding.created", "drift_finding", record.id, {"environment_id": environment_id})
             return record
         return self.s.mutate(op)
+
     def list(self, environment_id: str | None = None) -> list[DriftFindingRecord]:
         return self.s.list(self.TABLE, DriftFindingRecord,
                            lambda d: environment_id is None or d.environment_id == environment_id)
+
+
 class _AuditRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope

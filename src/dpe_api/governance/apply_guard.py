@@ -13,18 +13,24 @@ TICKET_INVALID = "ticket_invalid"
 TICKET_UNVERIFIED = "ticket_unverified"
 # gate(plan_run, approval, action) -> True when governance (windows, freeze, ticket, N approvers) allows the change.
 Gate = Callable[[DeploymentRun, Any, str], bool]
+
+
 @dataclass(frozen=True)
 class GovernanceInput:
     """Everything the governance gate needs, already hydrated by the caller."""
     cr: ChangeRequest
     profile: GovernanceProfile
     now: datetime
+
+
 @dataclass(frozen=True)
 class ApplyDecision:
     allowed: bool
     code: str | None = None
     unmet: tuple[str, ...] = ()
     detail: dict | None = None
+
+
 def _governance_decision(governance: GovernanceInput) -> ApplyDecision:
     result = GovernanceGate().evaluate(governance.cr, governance.profile, governance.now)
     if result.allowed:
@@ -36,6 +42,8 @@ def _governance_decision(governance: GovernanceInput) -> ApplyDecision:
         return ApplyDecision(False, code, unmet, {"ticket_status": ticket.status,
                                                   "observed_state": ticket.observed_state})
     return ApplyDecision(False, GOVERNANCE_BLOCKED, unmet)
+
+
 def check_apply(plan_run: DeploymentRun | None, approval: Any | None, blueprint_version: int, action: str,
                 gate: Gate | None = None, governance: GovernanceInput | None = None) -> ApplyDecision:
     if plan_run is None or plan_run.action != RunAction.plan or plan_run.status != RunStatus.succeeded:
@@ -50,6 +58,8 @@ def check_apply(plan_run: DeploymentRun | None, approval: Any | None, blueprint_
     if governance is not None:
         return _governance_decision(governance)
     return ApplyDecision(True)
+
+
 def can_apply(plan_run: DeploymentRun | None, approval: Any | None, blueprint_version: int, action: str,
               gate: Gate | None = None, governance: GovernanceInput | None = None) -> bool:
     return check_apply(plan_run, approval, blueprint_version, action, gate, governance).allowed

@@ -1,4 +1,5 @@
 """Dependencies of the governance layer: injectable clock, ticket client factory and notifier."""
+
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -12,20 +13,31 @@ from dpe_api.governance.servicenow.client import ServiceNowTableClient, Transpor
 from dpe_api.governance.servicenow.mapping import SERVICENOW, ServiceNowMapping
 from dpe_api.guards import tenant_ctx
 from dpe_api.tenant_state import TenantState
+
+
 class Notifier(Protocol):
     """Channel notification (WS7 provides the real channels)."""
+
     def notify(self, event: str, payload: dict[str, Any]) -> None: ...
+
+
 class NoopNotifier:
     def notify(self, event: str, payload: dict[str, Any]) -> None:
         return None
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
-def build_ticket_client_factory(resolver_getter: Callable[[], SecretResolver] = get_secret_resolver,
-                                transport: Transport | None = None) -> Callable[[Any, TenantContext], Any | None]:
+
+
+def build_ticket_client_factory(
+    resolver_getter: Callable[[], SecretResolver] = get_secret_resolver, transport: Transport | None = None
+) -> Callable[[Any, TenantContext], Any | None]:
     """Factory of the tenant's ServiceNow client, or None when the tenant has no integration.
 
     The token is resolved from the integration's SecretRef inside each call, with the caller's tenant id.
     """
+
     def factory(tenant_repo: Any, ctx: TenantContext) -> Any | None:
         record = tenant_repo.integrations.get(SERVICENOW)
         if record is None:
@@ -34,21 +46,39 @@ def build_ticket_client_factory(resolver_getter: Callable[[], SecretResolver] = 
 
         def token() -> str:
             return resolver.resolve(record.secret_ref, ctx.tenant_id).reveal()
-        return ServiceNowTableClient(record.config["instance_url"], token, transport or UrllibTransport(),
-                                     ServiceNowMapping.from_config(record.config))
+
+        return ServiceNowTableClient(
+            record.config["instance_url"],
+            token,
+            transport or UrllibTransport(),
+            ServiceNowMapping.from_config(record.config),
+        )
+
     return factory
+
+
 @dataclass
 class GovernanceServices:
     clock: Callable[[], datetime] = _utcnow
     # ticket_client_factory(tenant_repo, ctx) returns a TicketClient, or None when no ticket system is configured.
     ticket_client_factory: Callable[[Any, TenantContext], Any | None] = field(
-        default_factory=build_ticket_client_factory)
+        default_factory=build_ticket_client_factory
+    )
     notifier: Notifier = field(default_factory=NoopNotifier)
+
+
 _services = GovernanceServices()
+
+
 def get_governance_services() -> GovernanceServices:
     return _services
-def get_governance(ctx: TenantContext = Depends(tenant_ctx), repo: Any = Depends(get_repository),
-                   state: TenantState = Depends(get_tenant_state),
-                   services: GovernanceServices = Depends(get_governance_services),
-                   redactor: Redactor = Depends(get_redactor)) -> GovernanceService:
+
+
+def get_governance(
+    ctx: TenantContext = Depends(tenant_ctx),
+    repo: Any = Depends(get_repository),
+    state: TenantState = Depends(get_tenant_state),
+    services: GovernanceServices = Depends(get_governance_services),
+    redactor: Redactor = Depends(get_redactor),
+) -> GovernanceService:
     return GovernanceService(repo, repo.for_tenant(ctx), ctx, state, services, redactor)

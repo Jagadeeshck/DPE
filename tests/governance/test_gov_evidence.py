@@ -1,4 +1,5 @@
 """Evidence bundles (Property 29) and finalisation of change requests, including the ServiceNow outcome update."""
+
 from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
@@ -23,11 +24,24 @@ from dpe_store.models import (
     RunAction,
     RunStatus,
 )
+
 NOW = datetime(2030, 6, 15, 12, 0, tzinfo=timezone.utc)
-OUTCOMES = {RunStatus.succeeded: ChangeRequestState.applied, RunStatus.failed: ChangeRequestState.failed,
-            RunStatus.cancelled: ChangeRequestState.cancelled}
-def _terminal_change_request(final: RunStatus, approvals: int, results: list, cost, log_lines: list[str],
-                             env_type: EnvironmentType = EnvironmentType.production, redactor: Redactor | None = None):
+OUTCOMES = {
+    RunStatus.succeeded: ChangeRequestState.applied,
+    RunStatus.failed: ChangeRequestState.failed,
+    RunStatus.cancelled: ChangeRequestState.cancelled,
+}
+
+
+def _terminal_change_request(
+    final: RunStatus,
+    approvals: int,
+    results: list,
+    cost,
+    log_lines: list[str],
+    env_type: EnvironmentType = EnvironmentType.production,
+    redactor: Redactor | None = None,
+):
     """A change request whose apply run reached ``final``, with a service bound to its tenant."""
     repo = InMemoryRepository()
     tenant = repo.platform.tenants.create("t")
@@ -45,29 +59,56 @@ def _terminal_change_request(final: RunStatus, approvals: int, results: list, co
     for _ in range(approvals):
         approval = tenant_repo.approvals.create(plan.id, ApprovalType.apply)
         tenant_repo.approvals.decide(approval.id, ApprovalDecision.approved, "ok")
-    record = tenant_repo.change_requests.create(env.id, plan.id, blueprint.version, {
-        "plan_summary": {"run_id": plan.id}, "policy_results": results, "cost_estimate": cost})
+    record = tenant_repo.change_requests.create(
+        env.id,
+        plan.id,
+        blueprint.version,
+        {"plan_summary": {"run_id": plan.id}, "policy_results": results, "cost_estimate": cost},
+    )
     tenant_repo.change_requests.update(record.id, apply_run_id=apply_run.id)
     if final == RunStatus.cancelled:
         tenant_repo.runs.transition(apply_run.id, RunStatus.cancelled)
     else:
         tenant_repo.runs.transition(apply_run.id, RunStatus.running)
         tenant_repo.runs.transition(apply_run.id, final)
-    service = GovernanceService(repo, tenant_repo, ctx, state, GovernanceServices(clock=lambda: NOW),
-                                redactor or Redactor())
+    service = GovernanceService(
+        repo, tenant_repo, ctx, state, GovernanceServices(clock=lambda: NOW), redactor or Redactor()
+    )
     return tenant_repo, service, record
+
+
 words = st.text(min_size=1, max_size=12, alphabet=st.characters(categories=["L", "N"]))
-rule_results = st.lists(st.fixed_dictionaries({"rule_id": words, "severity": st.sampled_from(["blocking", "warning"]),
-                                               "passed": st.booleans(), "message": words}), max_size=4)
-costs = st.none() | st.floats(min_value=0, max_value=1e6, allow_nan=False) | st.fixed_dictionaries(
-    {"monthly": st.integers(min_value=0, max_value=10**6), "currency": st.just("USD")})
+rule_results = st.lists(
+    st.fixed_dictionaries(
+        {
+            "rule_id": words,
+            "severity": st.sampled_from(["blocking", "warning"]),
+            "passed": st.booleans(),
+            "message": words,
+        }
+    ),
+    max_size=4,
+)
+costs = (
+    st.none()
+    | st.floats(min_value=0, max_value=1e6, allow_nan=False)
+    | st.fixed_dictionaries({"monthly": st.integers(min_value=0, max_value=10**6), "currency": st.just("USD")})
+)
+
+
 # Feature: dpe-multitenant-platform, Property 29: Evidence bundle integrity
 @settings(max_examples=150, deadline=None)
-@given(final=st.sampled_from(sorted(OUTCOMES, key=lambda s: s.value)), approvals=st.integers(0, 3),
-       results=rule_results, cost=costs, log_lines=st.lists(words, max_size=5),
-       env_type=st.sampled_from(list(EnvironmentType)))
+@given(
+    final=st.sampled_from(sorted(OUTCOMES, key=lambda s: s.value)),
+    approvals=st.integers(0, 3),
+    results=rule_results,
+    cost=costs,
+    log_lines=st.lists(words, max_size=5),
+    env_type=st.sampled_from(list(EnvironmentType)),
+)
 def test_every_terminal_change_request_has_a_bundle_whose_checksum_survives_export(
-        final, approvals, results, cost, log_lines, env_type) -> None:
+    final, approvals, results, cost, log_lines, env_type
+) -> None:
     tenant_repo, service, record = _terminal_change_request(final, approvals, results, cost, log_lines, env_type)
     closed = service.finalize(record.id)
     assert closed.state == OUTCOMES[final]
@@ -89,43 +130,57 @@ def test_every_terminal_change_request_has_a_bundle_whose_checksum_survives_expo
     assert evidence.checksum({**content, "extra": 1}) != stored.checksum
     # finalize is idempotent
     assert service.finalize(record.id) == closed and tenant_repo.evidence.get_for(record.id) == stored
+
+
 def test_logs_and_approval_comments_are_redacted_before_storage() -> None:
     secret = "hunter2-evidence-test-value"
     redactor = Redactor()
     redactor.add_known(secret)
     tenant_repo, service, record = _terminal_change_request(
-        RunStatus.succeeded, 0, [], None, [f"password is {secret}", "plain line"], redactor=redactor)
+        RunStatus.succeeded, 0, [], None, [f"password is {secret}", "plain line"], redactor=redactor
+    )
     service.finalize(record.id)
     stored = tenant_repo.evidence.get_for(record.id)
     assert secret not in json.dumps(stored.content) and "plain line" in json.dumps(stored.content)
     assert all(secret not in str(event.metadata) for event in tenant_repo.audit.list())
+
+
 def test_finalize_leaves_an_open_change_request_alone() -> None:
     tenant_repo, service, record = _terminal_change_request(RunStatus.succeeded, 0, [], None, [])
     tenant_repo.change_requests.update(record.id, apply_run_id=None)
     assert service.finalize(record.id).state == ChangeRequestState.open
     assert tenant_repo.evidence.get_for(record.id) is None
     assert service.finalize("00000000-0000-4000-8000-0000000000ff") is None
+
+
 # API ------------------------------------------------------------------------------------------------------
 class SwitchRunner:
     def __init__(self) -> None:
         self.fail_apply = False
+
     def __call__(self, config_path: str, working_dir: str, plan_only: bool = False) -> dict:
         if self.fail_apply and not plan_only:
             raise RuntimeError("apply failed")
         return {"outputs": {}}
+
+
 @pytest.fixture
 def switch(world, tmp_path, monkeypatch) -> SwitchRunner:
     monkeypatch.setenv("DPE_WORK_ROOT", str(tmp_path))
     runner = SwitchRunner()
     world.client.app.dependency_overrides[get_runner] = lambda: runner
     return runner
+
+
 def _production(world, fake: FakeServiceNow, env_type=EnvironmentType.production):
     world.services.ticket_client_factory = fake.factory()
     ids = setup_project(world, envs=(("env", env_type),))
     env = ids["envs"]["env"]
     if env_type == EnvironmentType.production:
-        assert put_profile(world, env, required_approvals=1, require_ticket=True,
-                           ticket_system="servicenow").status_code == 200
+        assert (
+            put_profile(world, env, required_approvals=1, require_ticket=True, ticket_system="servicenow").status_code
+            == 200
+        )
     _, run = plan_env(world, ids["project"], env)
     approve(world, run["id"])
     cr = create_cr(world, env, run, ticket_ref="CHG1")
@@ -133,8 +188,12 @@ def _production(world, fake: FakeServiceNow, env_type=EnvironmentType.production
     cr = cr.json()
     fake.set_ticket("CHG1", "approved", NOW - timedelta(hours=1), NOW + timedelta(hours=1), cr["id"])
     return env, run, cr
+
+
 def _get(world, cr_id: str, suffix: str = "", tenant: str = "a", role: str = "admin"):
     return world.client.get(f"/v1/change-requests/{cr_id}{suffix}", headers=world.headers(tenant, role))
+
+
 def test_production_outcome_is_posted_to_the_ticket_once(world, clock, switch) -> None:
     fake = FakeServiceNow()
     env, run, cr = _production(world, fake)
@@ -155,6 +214,8 @@ def test_production_outcome_is_posted_to_the_ticket_once(world, clock, switch) -
     assert set(body["content"]) >= {"plan", "policy_results", "approvals", "cost_estimate", "logs", "ticket", "notice"}
     assert body["content"]["ticket"] == {"ref": "CHG1", "system": "servicenow"} and "KJC InfoTech" in body["notice"]
     assert len(fake.updates) == 1
+
+
 def test_failed_apply_posts_a_failed_outcome(world, clock, switch) -> None:
     fake = FakeServiceNow()
     env, run, cr = _production(world, fake)
@@ -162,6 +223,8 @@ def test_failed_apply_posts_a_failed_outcome(world, clock, switch) -> None:
     assert apply(world, run, change_request_id=cr["id"]).status_code == 202
     assert _get(world, cr["id"]).json()["state"] == "failed"
     assert [(n, o.status) for n, o in fake.updates] == [("CHG1", "failed")]
+
+
 def test_non_production_change_closes_without_a_ticket_update(world, clock, switch) -> None:
     fake = FakeServiceNow()
     env, run, cr = _production(world, fake, EnvironmentType.development)
@@ -169,6 +232,8 @@ def test_non_production_change_closes_without_a_ticket_update(world, clock, swit
     body = _get(world, cr["id"]).json()
     assert body["state"] == "applied" and body["evidence_ref"] and fake.updates == []
     assert _get(world, cr["id"], "/evidence").status_code == 200
+
+
 def test_ticket_system_failure_does_not_undo_the_close(world, clock, switch) -> None:
     fake = FakeServiceNow()
     env, run, cr = _production(world, fake)
@@ -177,6 +242,8 @@ def test_ticket_system_failure_does_not_undo_the_close(world, clock, switch) -> 
     assert _get(world, cr["id"]).json()["state"] == "applied"
     assert "governance.ticket_update_failed" in audit_actions(world) and fake.updates == []
     assert _get(world, cr["id"], "/evidence").status_code == 200
+
+
 def test_evidence_is_404_for_a_change_request_without_an_apply_run(world, clock, switch) -> None:
     fake = FakeServiceNow()
     env, run, cr = _production(world, fake)

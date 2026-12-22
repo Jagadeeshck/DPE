@@ -824,9 +824,12 @@ class _StateBackendRepo:
         strategy = StateBackendStrategy(strategy)
 def _ids_exist(s: _Scope, conn: SAConnection, table: str, cls: type[T], ids: list[str]) -> bool:
     return all(s.get(conn, table, i, cls) is not None for i in ids)
+
+
 class _GovernanceProfileRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def _find(self, conn: SAConnection, environment_id: str | None) -> GovernanceProfileRecord | None:
         if environment_id is None:
             rows = self.s.list(conn, "governance_profiles", GovernanceProfileRecord, "environment_id IS NULL")
@@ -837,6 +840,7 @@ class _GovernanceProfileRepo:
             rows = self.s.list(conn, "governance_profiles", GovernanceProfileRecord, "environment_id = :e",
                                {"e": eid})
         return rows[0] if rows else None
+
     def set(self, environment_id: str | None, **fields: Any) -> GovernanceProfileRecord | None:
         unknown = set(fields) - PROFILE_FIELDS
         if unknown:
@@ -857,21 +861,27 @@ class _GovernanceProfileRepo:
             self.s.audit(conn, "governance_profile.set", "governance_profile", record.id,
                          {"environment_id": environment_id, "fields": sorted(fields)})
             return record
+
     def get(self, environment_id: str | None) -> GovernanceProfileRecord | None:
         with self.s.read() as conn:
             return self._find(conn, environment_id)
+
     def list(self) -> list[GovernanceProfileRecord]:
         with self.s.read() as conn:
             return self.s.list(conn, "governance_profiles", GovernanceProfileRecord)
+
+
 class _PromotionPathRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def _find(self, conn: SAConnection, project_id: str) -> PromotionPathRecord | None:
         pid = _uid(project_id)
         if pid is None:
             return None
         rows = self.s.list(conn, "promotion_paths", PromotionPathRecord, "project_id = :p", {"p": pid})
         return rows[0] if rows else None
+
     def set(self, project_id: str, ordered_environment_ids: list[str]) -> PromotionPathRecord | None:
         with self.s.write() as conn:
             if self.s.get(conn, "projects", project_id, Project) is None:
@@ -890,18 +900,24 @@ class _PromotionPathRepo:
             self.s.audit(conn, "promotion_path.set", "promotion_path", record.id,
                          {"project_id": project_id, "environments": len(ids)})
             return record
+
     def get(self, project_id: str) -> PromotionPathRecord | None:
         with self.s.read() as conn:
             return self._find(conn, project_id)
+
+
 class _ChangeRequestRepo:
     UPDATABLE = CHANGE_REQUEST_UPDATABLE
+
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def _open(self, conn: SAConnection, change_request_id: str) -> ChangeRequestRecord | None:
         record = self.s.get(conn, "change_requests", change_request_id, ChangeRequestRecord)
         if record is not None and record.state in TERMINAL_CHANGE_REQUEST_STATES:
             raise ImmutableRecordError("terminal change requests are immutable")
         return record
+
     def create(self, environment_id: str, plan_run_id: str, blueprint_version: int, details: dict[str, Any],
                kind: ChangeRequestKind = ChangeRequestKind.standard,
                ticket_ref: str | None = None) -> ChangeRequestRecord | None:
@@ -919,9 +935,11 @@ class _ChangeRequestRepo:
             self.s.audit(conn, "change_request.created", "change_request", record.id,
                          {"environment_id": environment_id, "plan_run_id": plan_run_id, "kind": kind.value})
             return record
+
     def get(self, change_request_id: str) -> ChangeRequestRecord | None:
         with self.s.read() as conn:
             return self.s.get(conn, "change_requests", change_request_id, ChangeRequestRecord)
+
     def list(self, environment_id: str | None = None, plan_run_id: str | None = None) -> list[ChangeRequestRecord]:
         clauses, params = [], {}
         for column, value in (("environment_id", environment_id), ("plan_run_id", plan_run_id)):
@@ -934,6 +952,7 @@ class _ChangeRequestRepo:
             params[column] = uid
         with self.s.read() as conn:
             return self.s.list(conn, "change_requests", ChangeRequestRecord, " AND ".join(clauses), params)
+
     def update(self, change_request_id: str, **changes: Any) -> ChangeRequestRecord | None:
         unknown = set(changes) - self.UPDATABLE
         if unknown:
@@ -950,6 +969,7 @@ class _ChangeRequestRepo:
             self.s.audit(conn, "change_request.updated", "change_request", change_request_id,
                          {"fields": sorted(changes)})
             return updated
+
     def accept_break_glass(self, change_request_id: str, reason: str) -> tuple[ChangeRequestRecord, ReviewTask] | None:
         if not reason.strip():
             raise ValueError("break-glass reason must not be blank")
@@ -979,9 +999,12 @@ class _ChangeRequestRepo:
                 "updated_at": _now()}, ChangeRequestRecord)
             self.s.audit(conn, "change_request.closed", "change_request", change_request_id, {"state": state.value})
             return updated
+
+
 class _ReviewTaskRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, change_request_id: str, assignee: str | None = None) -> ReviewTask | None:
         with self.s.write() as conn:
             if self.s.get(conn, "change_requests", change_request_id, ChangeRequestRecord) is None:
@@ -992,9 +1015,11 @@ class _ReviewTaskRepo:
             self.s.audit(conn, "review_task.created", "review_task", task.id,
                          {"change_request_id": change_request_id})
             return task
+
     def get(self, task_id: str) -> ReviewTask | None:
         with self.s.read() as conn:
             return self.s.get(conn, "review_tasks", task_id, ReviewTask)
+
     def list(self, change_request_id: str | None = None) -> list[ReviewTask]:
         with self.s.read() as conn:
             if change_request_id is None:
@@ -1003,6 +1028,7 @@ class _ReviewTaskRepo:
             if cid is None:
                 return []
             return self.s.list(conn, "review_tasks", ReviewTask, "change_request_id = :c", {"c": cid})
+
     def set_state(self, task_id: str, state: Literal["open", "done"]) -> ReviewTask | None:
         with self.s.write() as conn:
             task = self.s.get(conn, "review_tasks", task_id, ReviewTask)
@@ -1011,9 +1037,12 @@ class _ReviewTaskRepo:
             updated = self.s.update(conn, "review_tasks", task.id, {"state": state}, ReviewTask)
             self.s.audit(conn, "review_task.state_changed", "review_task", task_id, {"state": state})
             return updated
+
+
 class _FreezeRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, environment_ids: list[str], start: datetime, end: datetime,
                reason: str) -> FreezeRecord | None:
         with self.s.write() as conn:
@@ -1025,15 +1054,20 @@ class _FreezeRepo:
             self.s.insert(conn, "freezes", freeze.model_dump())
             self.s.audit(conn, "freeze.created", "freeze", freeze.id, {"environment_ids": freeze.environment_ids})
             return freeze
+
     def list(self) -> list[FreezeRecord]:
         with self.s.read() as conn:
             return self.s.list(conn, "freezes", FreezeRecord)
+
+
 class _IntegrationRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def _find(self, conn: SAConnection, kind: str) -> IntegrationRecord | None:
         rows = self.s.list(conn, "integrations", IntegrationRecord, "kind = :k", {"k": kind})
         return rows[0] if rows else None
+
     def put(self, kind: str, config: dict[str, Any], secret_ref: SecretRef) -> IntegrationRecord:
         if secret_ref.scope != self.s.tenant_id:
             raise StoreError("secret reference scope does not match tenant")
@@ -1049,15 +1083,20 @@ class _IntegrationRepo:
                                         "updated_at": _now()}, IntegrationRecord)
             self.s.audit(conn, "integration.put", "integration", record.id, {"kind": kind})
             return record
+
     def get(self, kind: str) -> IntegrationRecord | None:
         with self.s.read() as conn:
             return self._find(conn, kind)
+
     def list(self) -> list[IntegrationRecord]:
         with self.s.read() as conn:
             return self.s.list(conn, "integrations", IntegrationRecord)
+
+
 class _PackageRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, change_request_id: str, content: dict[str, Any],
                checksum: str) -> ImplementationPackageRecord | None:
         with self.s.write() as conn:
@@ -1074,9 +1113,11 @@ class _PackageRepo:
             self.s.audit(conn, "package.created", "implementation_package", record.id,
                          {"change_request_id": cr.id, "version": version})
             return record
+
     def get(self, package_id: str) -> ImplementationPackageRecord | None:
         with self.s.read() as conn:
             return self.s.get(conn, "implementation_packages", package_id, ImplementationPackageRecord)
+
     def list(self, change_request_id: str) -> list[ImplementationPackageRecord]:
         cid = _uid(change_request_id)
         if cid is None:
@@ -1084,9 +1125,11 @@ class _PackageRepo:
         with self.s.read() as conn:
             return self.s.list(conn, "implementation_packages", ImplementationPackageRecord,
                                "change_request_id = :c", {"c": cid}, order="version")
+
     def latest(self, change_request_id: str) -> ImplementationPackageRecord | None:
         rows = self.list(change_request_id)
         return rows[-1] if rows else None
+
     def set_ticket_ref(self, package_id: str, ticket_ref: str) -> ImplementationPackageRecord | None:
         with self.s.write() as conn:
             record = self.s.get(conn, "implementation_packages", package_id, ImplementationPackageRecord)
@@ -1097,9 +1140,12 @@ class _PackageRepo:
             self.s.audit(conn, "package.ticket_set", "implementation_package", package_id,
                          {"ticket_ref": ticket_ref})
             return updated
+
+
 class _EvidenceRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, change_request_id: str, content: dict[str, Any], checksum: str) -> EvidenceBundleRecord | None:
         with self.s.write() as conn:
             cr = self.s.get(conn, "change_requests", change_request_id, ChangeRequestRecord)
@@ -1112,6 +1158,7 @@ class _EvidenceRepo:
             self.s.insert(conn, "evidence_bundles", record.model_dump())
             self.s.audit(conn, "evidence.created", "evidence_bundle", record.id, {"change_request_id": cr.id})
             return record
+
     def get_for(self, change_request_id: str) -> EvidenceBundleRecord | None:
         cid = _uid(change_request_id)
         if cid is None:
@@ -1119,9 +1166,12 @@ class _EvidenceRepo:
         with self.s.read() as conn:
             rows = self.s.list(conn, "evidence_bundles", EvidenceBundleRecord, "change_request_id = :c", {"c": cid})
             return rows[0] if rows else None
+
+
 class _DriftFindingRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
+
     def create(self, environment_id: str, summary: dict[str, Any], run_id: str | None = None,
                incident_id: str | None = None) -> DriftFindingRecord | None:
         with self.s.write() as conn:
@@ -1218,6 +1268,7 @@ class _RunLogRepo:
             self.s.insert(conn, "drift_findings", record.model_dump())
             self.s.audit(conn, "drift_finding.created", "drift_finding", record.id, {"environment_id": env.id})
             return record
+
     def list(self, environment_id: str | None = None) -> list[DriftFindingRecord]:
         with self.s.read() as conn:
             if environment_id is None:
@@ -1226,6 +1277,8 @@ class _RunLogRepo:
             if eid is None:
                 return []
             return self.s.list(conn, "drift_findings", DriftFindingRecord, "environment_id = :e", {"e": eid})
+
+
 class _AuditRepo:
     """Append and read only. There is deliberately no update or delete."""
 

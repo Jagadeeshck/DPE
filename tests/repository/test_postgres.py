@@ -16,6 +16,8 @@ from repo_helpers import make_ctx
 
 GOVERNANCE_TABLES = {"governance_profiles", "promotion_paths", "change_requests", "review_tasks", "freezes",
                      "integrations", "implementation_packages", "evidence_bundles", "drift_findings"}
+
+
 @pytest.fixture
 def pg(postgres_url):
     from dpe_store.postgres import PostgresRepository
@@ -170,6 +172,7 @@ def test_workspace_and_environment_grants_are_exactly_those_of_migration_0004(pg
         got = conn.execute(text("SELECT has_table_privilege('dpe_app', :t, :p)"), {"t": table, "p": privilege}).scalar()
     assert got is allowed
 
+
 @pytest.mark.parametrize("table, privilege, allowed", [
     ("change_requests", "UPDATE", True),
     ("governance_profiles", "UPDATE", True),
@@ -187,6 +190,8 @@ def test_governance_grants_are_exactly_those_of_migration_0007(pg, table, privil
     with pg.engine.connect() as conn:
         got = conn.execute(text("SELECT has_table_privilege('dpe_app', :t, :p)"), {"t": table, "p": privilege}).scalar()
     assert got is allowed
+
+
 def test_governance_tables_have_forced_rls_and_tenant_id(pg):
     with pg.engine.connect() as conn:
         forced = {r[0] for r in conn.execute(text("SELECT relname FROM pg_class WHERE relforcerowsecurity"))}
@@ -194,6 +199,8 @@ def test_governance_tables_have_forced_rls_and_tenant_id(pg):
             "SELECT table_name FROM information_schema.columns WHERE column_name = 'tenant_id' "
             "AND is_nullable = 'NO' AND table_schema = 'public'"))}
     assert GOVERNANCE_TABLES <= forced and GOVERNANCE_TABLES <= with_tenant
+
+
 def test_rls_hides_other_tenants_change_requests(pg):
     a, b = make_ctx(pg, "rls-cr-a"), make_ctx(pg, "rls-cr-b")
     rows = {}
@@ -205,6 +212,8 @@ def test_rls_hides_other_tenants_change_requests(pg):
         rows[ctx.tenant_id] = t.change_requests.create(env.id, plan.id, bp.version, {}).id
     assert _as_app(pg, a.tenant_id, "SELECT id::text FROM change_requests") == [(rows[a.tenant_id],)]
     assert _as_app(pg, None, "SELECT * FROM change_requests") == []
+
+
 def test_database_rejects_changes_to_terminal_change_requests(pg):
     from dpe_store.models import ChangeRequestState
     ctx = make_ctx(pg, "terminal-cr")

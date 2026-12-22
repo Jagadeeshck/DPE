@@ -1,4 +1,5 @@
 """Break-glass: Property 27 through the service, plus the route behaviour."""
+
 from __future__ import annotations
 import re
 from fastapi import HTTPException
@@ -13,8 +14,12 @@ from dpe_api.governance.service import GovernanceService
 from dpe_api.tenant_state import TenantState
 from dpe_store import InMemoryRepository
 from dpe_store.models import ChangeRequestKind, ChangeRequestState, EnvironmentType, RunAction
-reasons = st.one_of(st.sampled_from(["", " ", "\t\n "]),
-                    st.text(min_size=1, max_size=20, alphabet=st.characters(categories=["L", "N"])))
+
+reasons = st.one_of(
+    st.sampled_from(["", " ", "\t\n "]), st.text(min_size=1, max_size=20, alphabet=st.characters(categories=["L", "N"]))
+)
+
+
 def _fresh(role: Role):
     repo = InMemoryRepository()
     tenant = repo.platform.tenants.create("t")
@@ -26,9 +31,12 @@ def _fresh(role: Role):
     record = admin.change_requests.create(env.id, plan.id, blueprint.version, {})
     ctx = TenantContext(tenant.id, f"{role.value}-user", role)
     notifier = RecordingNotifier()
-    service = GovernanceService(repo, repo.for_tenant(ctx), ctx, TenantState(), GovernanceServices(notifier=notifier),
-                                Redactor())
+    service = GovernanceService(
+        repo, repo.for_tenant(ctx), ctx, TenantState(), GovernanceServices(notifier=notifier), Redactor()
+    )
     return admin, service, record, notifier
+
+
 # Feature: dpe-multitenant-platform, Property 27: Break-glass requires admin approval and a reason
 @settings(max_examples=150, deadline=None)
 @given(role=st.sampled_from(list(Role)), reason=reasons)
@@ -51,13 +59,19 @@ def test_service_accepts_break_glass_only_for_admin_with_a_reason(role, reason) 
         assert admin.change_requests.get(record.id).kind == ChangeRequestKind.standard
         assert admin.review_tasks.list(record.id) == []
         assert "break_glass" not in [e.action for e in admin.audit.list()]
+
+
 def _cr(world):
     ids = setup_project(world)
     env = ids["envs"]["env"]
     _, run = plan_env(world, ids["project"], env)
     return env, run, create_cr(world, env, run).json()
+
+
 def _break_glass(world, cr_id: str, role: str = "admin", tenant: str = "a", **body):
     return world.client.post(f"/v1/change-requests/{cr_id}/break-glass", json=body, headers=world.headers(tenant, role))
+
+
 def test_break_glass_route_creates_review_task_and_audit_event(world, clock, runner) -> None:
     notifier = RecordingNotifier()
     world.services.notifier = notifier
@@ -72,6 +86,8 @@ def test_break_glass_route_creates_review_task_and_audit_event(world, clock, run
     assert [t.id for t in repo.review_tasks.list(cr["id"])] == [body["review_task_id"]]
     assert [e.action for e in repo.audit.list("change_request", cr["id"])].count("break_glass") == 1
     assert [event for event, _ in notifier.events] == ["break_glass"]
+
+
 def test_break_glass_validation_and_roles(world, clock, runner) -> None:
     env, run, cr = _cr(world)
     assert _break_glass(world, cr["id"], reason="   ").status_code == 422
@@ -81,6 +97,8 @@ def test_break_glass_validation_and_roles(world, clock, runner) -> None:
     repo = world.repo.for_tenant(ctx_for(world))
     assert repo.change_requests.get(cr["id"]).kind == ChangeRequestKind.standard
     assert repo.review_tasks.list(cr["id"]) == []
+
+
 def test_break_glass_conflicts(world, clock, runner) -> None:
     env, run, cr = _cr(world)
     assert _break_glass(world, cr["id"], reason="outage").status_code == 200
@@ -92,9 +110,12 @@ def test_break_glass_conflicts(world, clock, runner) -> None:
     repo.change_requests.close(closed["id"], ChangeRequestState.failed, None, None)
     terminal = _break_glass(world, closed["id"], reason="outage")
     assert terminal.status_code == 409 and terminal.json()["detail"]["code"] == "change_request_terminal"
+
+
 def test_break_glass_audit_does_not_hold_a_secret(world, clock, runner) -> None:
     env, run, cr = _cr(world)
     from dpe_api.dependencies import redactor
+
     redactor.add_known("hunter2-unit-test-value")
     try:
         resp = _break_glass(world, cr["id"], reason="rotate hunter2-unit-test-value now")
