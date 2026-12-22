@@ -27,7 +27,10 @@ from dpe_api.models import (
     sanitize_run,
 )
 from dpe_api.policy import PolicyEvaluationResult, PolicySeverity, evaluate_deployment_policy
+from dpe_api.policy_engine import router as policies_router
+from dpe_api.quotas import QuotaExceeded, router as quotas_router
 from dpe_api.routes_connections import router as connections_router
+from dpe_api.routes_deployments import router as deployments_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
 from dpe_store import ConflictError, StoreError, TenantSuspendedError
@@ -42,10 +45,18 @@ def create_app() -> FastAPI:
     app = FastAPI(title="DPE API", version="0.1.0")
     app.include_router(v1_router)
     app.include_router(connections_router)
+    app.include_router(policies_router)
+    app.include_router(quotas_router)
+    app.include_router(deployments_router)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:
         return JSONResponse(status_code=403, content={"detail": "tenant_suspended"})
+
+    @app.exception_handler(QuotaExceeded)
+    async def _quota(_: Request, exc: QuotaExceeded) -> JSONResponse:
+        return JSONResponse(status_code=429, content={"detail": {
+            "code": "quota_exceeded", "quota": exc.name, "limit": exc.limit, "message": f"Quota {exc.name} exceeded"}})
 
     @app.exception_handler(ConflictError)
     async def _conflict(_: Request, exc: ConflictError) -> JSONResponse:

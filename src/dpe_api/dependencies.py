@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 import os
+import weakref
+
+from typing import Any
+
+from fastapi import Depends
 
 from dpe import runner as dpe_runner
 from dpe.secrets import Redactor, SecretResolver
@@ -15,6 +20,7 @@ from dpe_api.authn import (
     TokenAuthenticator,
 )
 from dpe_api.store import FileStore
+from dpe_api.tenant_state import TenantState
 from dpe_store import InMemoryRepository
 
 store = FileStore()
@@ -55,6 +61,16 @@ def get_authenticator() -> Authenticator:
             OidcAuthenticator(repo, verifier),
         ])
     return _authenticator
+
+
+_tenant_states: "weakref.WeakKeyDictionary[Any, TenantState]" = weakref.WeakKeyDictionary()
+
+
+def get_tenant_state(repo: InMemoryRepository = Depends(get_repository)) -> TenantState:
+    """One TenantState per repository, until WS2 provides repository tables for it."""
+    if repo not in _tenant_states:
+        _tenant_states[repo] = TenantState()
+    return _tenant_states[repo]
 
 
 redactor = Redactor()

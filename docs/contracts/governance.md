@@ -1,6 +1,6 @@
 # Governance Contract
 
-- **Version:** 1.0.0
+- **Version:** 1.0.1
 - **Producer:** WS1 (`src/dpe_api/governance/`)
 - **Consumers:** WS3 (enforces gate result before apply), WS7 (change windows suppress alerts, drift incidents, Night_Shift standing approvals), WS9
 - **Requirements:** 10, 18, 19, 20, 16.7
@@ -39,6 +39,7 @@ class TicketClient(Protocol):
     def update_change(self, ref: TicketRef, outcome: ChangeOutcome) -> None: ...
 
 def can_apply(run_plan, approval, blueprint_version, action) -> bool: ...
+def check_apply(run_plan, approval, blueprint_version, action, gate=None) -> ApplyDecision: ...  # allowed, code
 ```
 
 ## Invariants
@@ -67,3 +68,4 @@ See `README.md` common rules. Additionally:
 ## Change log
 
 - 1.0.0: initial version.
+- 1.0.1: add `check_apply`, the companion of `can_apply` that returns the 409 code (`approval_required`, `plan_stale`, `governance_blocked`). `can_apply` is `check_apply(...).allowed`. The gate is an optional hook.

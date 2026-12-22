@@ -16,6 +16,7 @@ from dpe_api.guards import (
     require,
     tenant_ctx,
 )
+from dpe_api.quotas import check_quota
 from dpe_store.models import EnvironmentType
 
 router = APIRouter(prefix="/v1")
@@ -134,8 +135,10 @@ def list_projects(workspace_id: str | None = None, ctx: TenantContext = Depends(
 def create_project(payload: NamedInput, ctx: TenantContext = Depends(require(Permission.write)),
                    repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
-    project = repo.for_tenant(ctx).projects.create(payload.name, payload.description,
-                                                   workspace_id=payload.parent_id, labels=payload.labels)
+    tenant_repo = repo.for_tenant(ctx)
+    check_quota(tenant_repo, "projects")
+    project = tenant_repo.projects.create(payload.name, payload.description,
+                                          workspace_id=payload.parent_id, labels=payload.labels)
     return _dump(project, parent_id=project.workspace_id)
 
 
@@ -185,8 +188,10 @@ def create_environment(payload: EnvironmentCreate, ctx: TenantContext = Depends(
                        repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     env_type = EnvironmentType.production if payload.production else EnvironmentType.development
-    env = repo.for_tenant(ctx).environments.create(payload.project_id, payload.name, env_type,
-                                                   region=payload.region, account_id=payload.account_id)
+    tenant_repo = repo.for_tenant(ctx)
+    check_quota(tenant_repo, "environments")
+    env = tenant_repo.environments.create(payload.project_id, payload.name, env_type,
+                                          region=payload.region, account_id=payload.account_id)
     if env is None:
         raise not_found()
     return _dump(env)

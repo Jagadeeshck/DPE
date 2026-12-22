@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.0.0
+  version: 1.1.0
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.0.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.1.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -15,6 +15,9 @@ info:
 
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
+    Change log:
+    - 1.1.0: optional `type` on `Decision`, optional `account_id` on `PlanRequest`, `PUT /v1/quotas`, `totals` on `Usage`.
+    - 1.0.0: initial version.
     Copyright (c) KJC InfoTech Limited. Proprietary.
   license:
     name: Proprietary
@@ -1247,6 +1250,24 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/AuditEvent"}
+  /v1/quotas:
+    put:
+      tags: [usage]
+      operationId: putQuota
+      summary: Set a quota of the calling tenant (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/QuotaInput"}
+      responses:
+        "200":
+          description: Quota set
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/QuotaInput"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
   /v1/usage:
     get:
       tags: [usage]
@@ -1611,6 +1632,9 @@ components:
       properties:
         blueprint_id: {type: string}
         blueprint_version: {type: integer}
+        account_id:
+          type: string
+          description: Optional. When present it must be the account bound to the environment, else 409 `account_mismatch`.
     ApplyRequest:
       type: object
       required: [plan_run_id, blueprint_version]
@@ -1622,6 +1646,11 @@ components:
       type: object
       properties:
         comment: {type: string}
+        type:
+          type: string
+          enum: [apply, destroy]
+          default: apply
+          description: Approval type recorded by approve or reject. Destroy needs its own destroy approval.
     Approval:
       type: object
       required: [id, run_id, type, decision, approver]
@@ -1966,9 +1995,19 @@ components:
         metadata: {type: object, additionalProperties: true}
         prev_hash: {type: string}
         hash: {type: string}
+    QuotaInput:
+      type: object
+      required: [name, limit]
+      properties:
+        name: {type: string, enum: [projects, environments, concurrent_runs, agent_calls]}
+        limit: {type: integer, minimum: 0}
     Usage:
       type: object
       properties:
+        totals:
+          type: object
+          description: Sum of quantity by usage kind.
+          additionalProperties: {type: number}
         records:
           type: array
           items:

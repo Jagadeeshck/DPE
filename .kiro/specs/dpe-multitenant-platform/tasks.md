@@ -52,13 +52,13 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 3.5**
 
 - [ ] 3. Authentication, authorization and tenancy in the control plane [WS1]
-  - [~] 3.1 Implement `TenantContext` and authenticators
+  - [x] 3.1 Implement `TenantContext` and authenticators
     - `OidcAuthenticator` with JWKS cache and group-to-role mapping, `TokenAuthenticator` with hashed tokens, legacy env token mapping to default tenant
     - _Requirements: 1.2, 2.1, 2.5, 2.6, 2.7, 21.2_
-  - [~] 3.2 Implement permission matrix and request guards
+  - [x] 3.2 Implement permission matrix and request guards
     - `require(permission)`, separation of duties, suspended-tenant write block, tenant id mismatch rejection
     - _Requirements: 1.7, 1.8, 2.2, 2.3, 2.4_
-  - [~] 3.3 Implement tenant, workspace, project and environment routes under `/v1` with legacy aliases
+  - [x] 3.3 Implement tenant, workspace, project and environment routes under `/v1` with legacy aliases
     - Default tenant when none configured; legacy `/projects`, `/deployments` routes keep working; append audit event on each mutation
     - _Requirements: 1.1, 1.5, 3.3, 21.1, 21.2_
   - [ ]* 3.4 Write property test for tenant context derivation
@@ -78,10 +78,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 2.6**
 
 - [ ] 4. Secrets, connections and tenant accounts [WS1, WS3]
-  - [~] 4.1 Implement `SecretResolver`, `SecretValue` and `Redactor`
+  - [x] 4.1 Implement `SecretResolver`, `SecretValue` and `Redactor`
     - Backends: AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, `env` (dev only); tenant-scoped references; redaction of logs, errors and outputs
     - _Requirements: 4.4, 4.5, 4.6, 4.7_
-  - [~] 4.2 Implement connection and tenant account routes
+  - [x] 4.2 Implement connection and tenant account routes
     - Store only secret references; read-only verification before activation; supply-only accounts (no account creation); one account per environment; reject mismatched account on runs
     - _Requirements: 4.1, 4.2, 4.3, 4.8, 17.1, 17.2, 17.10_
   - [ ]* 4.3 Write property test for secret non-disclosure
@@ -112,10 +112,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 7.2**
 
 - [ ] 6. Policy engine and deployment lifecycle [WS1]
-  - [~] 6.1 Implement policy engine with default and tenant policies
+  - [x] 6.1 Implement policy engine with default and tenant policies
     - Blocking and advisory severities, rule ids and remediation messages, evaluation stored per run
     - _Requirements: 7.3, 7.4, 7.5, 7.6_
-  - [~] 6.2 Implement `can_apply` guard and plan, approve, apply, destroy, cancel routes
+  - [x] 6.2 Implement `can_apply` guard and plan, approve, apply, destroy, cancel routes
     - Approval type and plan reference checks, blueprint version match, separate destroy approval, outputs with sensitive values redacted
     - _Requirements: 8.1, 8.2, 8.3, 8.9, 8.10, 21.3_
   - [ ]* 6.3 Write property test for policy gating of approval
@@ -256,7 +256,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 10.7, 12.7, 13.2**
 
 - [ ] 13. Quotas and usage [WS1]
-  - [~] 13.1 Implement quotas, usage records and cost estimates
+  - [x] 13.1 Implement quotas, usage records and cost estimates
     - Per-tenant quotas on projects, environments, concurrent runs and agent calls; usage records; estimate attached to plans; tenant-scoped usage endpoint
     - _Requirements: 14.1, 14.2, 14.3, 14.4, 14.5_
   - [ ]* 13.2 Write property test for quota enforcement
