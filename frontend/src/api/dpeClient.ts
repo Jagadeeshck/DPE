@@ -1,127 +1,143 @@
 import { ApiError } from "./client";
 import type { DpeClient } from "./client";
-import type { ApiErrorBody } from "./types";
+import { createOperations } from "./generated/operations";
+import type { OperationDef } from "./generated/operations";
+import type {
+  AnomalyJob,
+  ApiErrorBody,
+  DeliveryRun,
+  Environment,
+  GatewayResult,
+  LineageGraph,
+  LogEntry,
+  MetricSeries,
+  ObservedResource,
+  QualityResult,
+  SecurityFinding,
+  StreamStat,
+  TraceSummary,
+} from "./types";
 
 const API_URL = import.meta.env.VITE_DPE_API_URL || "http://localhost:8000";
 
-/** Fetch implementation of DpeClient. The bearer token lives in memory, never in storage. */
+/**
+ * Fetch implementation of DpeClient. The bearer token lives in memory, never in storage.
+ * Operations in docs/contracts/rest-api-v1.yaml go through the generated, typed functions (`api`).
+ * Screens also use list endpoints the contract does not have yet. Those use `req` and are marked as assumptions
+ * in DpeClient.
+ */
 export function createDpeClient(baseUrl: string = API_URL): DpeClient {
   let token: string | null = null;
-
-  async function req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (init.body !== undefined) headers["Content-Type"] = "application/json";
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(`${baseUrl}${path}`, {
-      method: init.method ?? "GET",
-      headers,
-      body: init.body === undefined ? undefined : JSON.stringify(init.body),
-    });
+  async function send<T>(path: string, method: string, body: BodyInit | undefined, headers: Record<string, string>) {
+    const h: Record<string, string> = { Accept: "application/json", ...headers };
+    if (token) h.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${baseUrl}${path}`, { method, headers: h, body });
     if (!response.ok) {
-      let body: Partial<ApiErrorBody> = {};
+      let errBody: Partial<ApiErrorBody> = {};
       try {
-        body = (await response.json()) as Partial<ApiErrorBody>;
+        errBody = (await response.json()) as Partial<ApiErrorBody>;
       } catch {
         /* non-JSON error body */
       }
-      throw new ApiError(response.status, body.code ?? `http_${response.status}`, body.message);
+      throw new ApiError(response.status, errBody.code ?? `http_${response.status}`, errBody.message);
     }
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
-  async function upload<T>(path: string, form: FormData): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(`${baseUrl}${path}`, { method: "POST", headers, body: form });
-    if (!response.ok) {
-      let body: Partial<ApiErrorBody> = {};
-      try {
-        body = (await response.json()) as Partial<ApiErrorBody>;
-      } catch {
-        /* non-JSON error body */
-      }
-      throw new ApiError(response.status, body.code ?? `http_${response.status}`, body.message);
-    }
-    return (await response.json()) as T;
+  const enc = encodeURIComponent;
+  async function req<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+    const json = init.body !== undefined;
+    return send<T>(path, init.method ?? "GET", json ? JSON.stringify(init.body) : undefined, json ? { "Content-Type": "application/json" } : {});
   }
   const post = <T>(path: string, body: unknown) => req<T>(path, { method: "POST", body });
-  const enc = encodeURIComponent;
-  const range = (r: { from?: string; to?: string } | undefined) =>
-    [r?.from ? `from=${enc(r.from)}` : "", r?.to ? `to=${enc(r.to)}` : ""].filter(Boolean);
-  const query = (...parts: string[]) => (parts.filter(Boolean).length ? `?${parts.filter(Boolean).join("&")}` : "");
-
+  /** Transport for the generated operation functions: fills path parameters, query and JSON body. */
+  const api = createOperations(<T>(op: OperationDef, args: { path?: object; query?: object; body?: unknown }) => {
+    const values = (args.path ?? {}) as Record<string, string>;
+    const path = op.path.replace(/\{([^}]+)\}/g, (_m, name: string) => enc(values[name] ?? ""));
+    const query = Object.entries((args.query ?? {}) as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined && v !== "")
+      .map(([k, v]) => `${enc(k)}=${enc(String(v))}`);
+    return req<T>(`${path}${query.length ? `?${query.join("&")}` : ""}`, { method: op.method.toUpperCase(), body: args.body });
+  });
+  /**
+   * The contract types some responses loosely (`data: unknown`, open objects). Screens use the narrower shapes in
+   * types.ts. Requests stay checked against the contract. Only the response type is narrowed here.
+   */
+  const as = <T>(p: Promise<unknown>) => p as Promise<T>;
+  const upload = <T>(path: string, form: FormData) => send<T>(path, "POST", form, {});
   return {
     setToken: (t) => {
       token = t;
     },
-    getMe: () => req("/v1/me"),
-    listProviders: () => req("/v1/providers"),
-    createProject: (name) => post("/v1/projects", { name }),
-    createEnvironment: (input) => post("/v1/environments", input),
-    validateBlueprint: (input) => post("/v1/blueprints/validate", input),
-    createBlueprintVersion: (input) => post("/v1/blueprints", input),
+    getMe: () => api.getMe(),
+    listProviders: () => api.listProviders(),
+    createProject: (name) => api.createProject({ body: { name } }),
+    createEnvironment: (input) => api.createEnvironment({ body: input }),
+    validateBlueprint: (input) => api.validateBlueprint({ body: input }),
+    createBlueprintVersion: (input) => api.createBlueprintVersion({ body: input }),
     planDeployment: (blueprintId, blueprintVersion) =>
-      post("/v1/deployments/plan", { blueprint_id: blueprintId, blueprint_version: blueprintVersion }),
-    getDeployment: (id) => req(`/v1/deployments/${enc(id)}`),
-    getDeploymentLogs: (id, afterSeq) =>
-      req(`/v1/deployments/${enc(id)}/logs${afterSeq === undefined ? "" : `?after_seq=${afterSeq}`}`),
-    approveDeployment: (id, comment) => post(`/v1/deployments/${enc(id)}/approve`, { comment }),
-    rejectDeployment: (id, comment) => post(`/v1/deployments/${enc(id)}/reject`, { comment }),
+      api.planDeployment({ body: { blueprint_id: blueprintId, blueprint_version: blueprintVersion } }),
+    getDeployment: (id) => api.getDeployment({ path: { id } }),
+    getDeploymentLogs: (id, afterSeq) => api.getDeploymentLogs({ path: { id }, query: { after_seq: afterSeq } }),
+    approveDeployment: (id, comment) => api.approveDeployment({ path: { id }, body: { comment } }),
+    rejectDeployment: (id, comment) => api.rejectDeployment({ path: { id }, body: { comment } }),
     listObservedResources: (environmentId) =>
-      req(`/v1/observability/resources${environmentId ? `?environment_id=${enc(environmentId)}` : ""}`),
-    listIncidents: (state) => req(`/v1/incidents${state ? `?state=${enc(state)}` : ""}`),
-    listEnvironments: () => req("/v1/environments"),
+      as<GatewayResult<ObservedResource[]>>(api.listObservedResources({ query: { environment_id: environmentId } })),
+    listIncidents: (state) => api.listIncidents({ query: { state } }),
+    listEnvironments: () => as<Environment[]>(api.listEnvironments()),
     listDeployments: () => req("/v1/deployments"),
     listAccounts: () => req("/v1/accounts"),
-    verifyAccount: (id) => post(`/v1/accounts/${enc(id)}/verify`, {}),
-    putStateBackend: (environmentId, input) =>
-      req(`/v1/environments/${enc(environmentId)}/state-backend`, { method: "PUT", body: input }),
-    verifyStateBackend: (id) => post(`/v1/state-backends/${enc(id)}/verify`, {}),
-    listSecurityFindings: () => req("/v1/security/findings"),
+    verifyAccount: (id) => api.verifyAccount({ path: { id } }),
+    putStateBackend: (environmentId, input) => api.putStateBackend({ path: { id: environmentId }, body: input }),
+    verifyStateBackend: (id) => api.verifyStateBackend({ path: { id } }),
+    listSecurityFindings: () => as<SecurityFinding[]>(api.listSecurityFindings()),
     getMetrics: (resourceId, metric, r) =>
-      req(`/v1/observability/metrics${query(`resource_id=${enc(resourceId)}`, `metric=${enc(metric)}`, ...range(r))}`),
-    getLogs: (resourceId, r) => req(`/v1/observability/logs${query(`resource_id=${enc(resourceId)}`, ...range(r))}`),
+      as<GatewayResult<MetricSeries>>(
+        api.getMetrics({ query: { resource_id: resourceId, metric, from: r?.from, to: r?.to } }),
+      ),
+    getLogs: (resourceId, r) =>
+      as<GatewayResult<LogEntry[]>>(api.getLogs({ query: { resource_id: resourceId, from: r?.from, to: r?.to } })),
     getTraces: (resourceId, r) =>
-      req(`/v1/observability/traces${query(resourceId ? `resource_id=${enc(resourceId)}` : "", ...range(r))}`),
-    getStreams: (r) => req(`/v1/observability/streams${query(...range(r))}`),
-    getQuality: (r) => req(`/v1/observability/quality${query(...range(r))}`),
-    getLineage: () => req("/v1/observability/lineage"),
+      as<GatewayResult<TraceSummary[]>>(api.getTraces({ query: { resource_id: resourceId, from: r?.from, to: r?.to } })),
+    getStreams: (r) => as<GatewayResult<StreamStat[]>>(api.getStreams({ query: { from: r?.from, to: r?.to } })),
+    getQuality: (r) => as<GatewayResult<QualityResult[]>>(api.getQuality({ query: { from: r?.from, to: r?.to } })),
+    getLineage: () => as<GatewayResult<LineageGraph>>(api.getLineage()),
     registerResource: (input) => post("/v1/observability/resources", input),
-    listDeliveryRuns: () => req("/v1/delivery/runs"),
-    getDora: (r) => req(`/v1/delivery/dora${query(...range(r))}`),
-    listSlos: () => req("/v1/slos"),
-    listAnomalyJobs: () => req("/v1/anomaly-jobs"),
-    getAlertZeroMetrics: (r) => req(`/v1/alerts/zero-metrics${query(...range(r))}`),
+    listDeliveryRuns: () => as<DeliveryRun[]>(api.listDeliveryRuns()),
+    getDora: (r) => api.getDora({ query: { from: r?.from, to: r?.to } }),
+    listSlos: () => api.listSlos(),
+    listAnomalyJobs: () => as<AnomalyJob[]>(api.listAnomalyJobs()),
+    getAlertZeroMetrics: (r) => api.getAlertZeroMetrics({ query: { from: r?.from, to: r?.to } }),
     listOncallSchedules: () => req("/v1/oncall/schedules"),
     listStandingApprovals: () => req("/v1/standing-approvals"),
-    createStandingApproval: (input) => post("/v1/standing-approvals", input),
-    listHandovers: () => req("/v1/nightshift/handovers"),
-    analyzeIncident: (id) => post(`/v1/incidents/${enc(id)}/analyze`, {}),
-    proposeRemediations: (id) => post(`/v1/incidents/${enc(id)}/remediations`, {}),
-    createChangeRequest: (input) => post("/v1/change-requests", input),
+    createStandingApproval: (input) => api.createStandingApproval({ body: input }),
+    listHandovers: () => api.listHandovers(),
+    analyzeIncident: (id) => api.analyzeIncident({ path: { id } }),
+    proposeRemediations: (id) => api.proposeRemediations({ path: { id } }),
+    createChangeRequest: (input) => api.createChangeRequest({ body: input }),
     listChangeRequests: () => req("/v1/change-requests"),
-    getChangeRequest: (id) => req(`/v1/change-requests/${enc(id)}`),
-    getEvidence: (id) => req(`/v1/change-requests/${enc(id)}/evidence`),
-    buildImplementationPackage: (id) => post(`/v1/change-requests/${enc(id)}/package`, {}),
-    getImplementationPackage: (id) => req(`/v1/change-requests/${enc(id)}/package?format=json`),
+    getChangeRequest: (id) => api.getChangeRequest({ path: { id } }),
+    getEvidence: (id) => api.getEvidence({ path: { id } }),
+    buildImplementationPackage: (id) => api.buildImplementationPackage({ path: { id } }),
+    getImplementationPackage: (id) => api.getImplementationPackage({ path: { id }, query: { format: "json" } }),
     createChangeTicket: (id, ticketRef) =>
-      post(`/v1/change-requests/${enc(id)}/ticket`, ticketRef ? { ticket_ref: ticketRef } : {}),
-    breakGlass: (id, reason) => post(`/v1/change-requests/${enc(id)}/break-glass`, { reason }),
-    getGovernanceProfile: (environmentId) => req(`/v1/governance/profiles/${enc(environmentId)}`),
+      api.createChangeTicket({ path: { id }, body: ticketRef ? { ticket_ref: ticketRef } : {} }),
+    breakGlass: (id, reason) => api.breakGlass({ path: { id }, body: { reason } }),
+    getGovernanceProfile: (environmentId) => api.getGovernanceProfile({ path: { environment_id: environmentId } }),
     putGovernanceProfile: (environmentId, profile) =>
-      req(`/v1/governance/profiles/${enc(environmentId)}`, { method: "PUT", body: profile }),
-    getPromotionPath: (projectId) => req(`/v1/projects/${enc(projectId)}/promotion-path`),
-    putPromotionPath: (projectId, path) =>
-      req(`/v1/projects/${enc(projectId)}/promotion-path`, { method: "PUT", body: path }),
+      api.putGovernanceProfile({ path: { environment_id: environmentId }, body: profile }),
+    getPromotionPath: (projectId) => api.getPromotionPath({ path: { id: projectId } }),
+    putPromotionPath: (projectId, path) => api.putPromotionPath({ path: { id: projectId }, body: path }),
     listFreezes: () => req("/v1/freezes"),
-    createFreeze: (input) => post("/v1/freezes", input),
+    createFreeze: (input) => api.createFreeze({ body: input }),
     listDriftFindings: () => req("/v1/drift/findings"),
     listConnections: () => req("/v1/connections"),
-    createConnection: (input) => post("/v1/connections", input),
-    verifyConnection: (id) => post(`/v1/connections/${enc(id)}/verify`, {}),
-    createAccount: (input) => post("/v1/accounts", input),
-    listPolicies: () => req("/v1/policies"),
-    getUsage: () => req("/v1/usage"),
-    listConnectors: () => req("/v1/connectors"),
+    createConnection: (input) => api.createConnection({ body: input }),
+    verifyConnection: (id) => api.verifyConnection({ path: { id } }),
+    createAccount: (input) => api.createAccount({ body: input }),
+    listPolicies: () => api.listPolicies(),
+    getUsage: () => api.getUsage(),
+    listConnectors: () => api.listConnectors(),
     listConnectorPlugins: () => req("/v1/connector-plugins"),
     installConnectorPlugin: (pkg, signature) => {
       const form = new FormData();
@@ -129,15 +145,14 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
       form.append("signature", signature);
       return upload("/v1/connector-plugins", form);
     },
-    listAccessRequests: () => req("/v1/access-requests"),
-    createAccessRequest: (input) => post("/v1/access-requests", input),
-    getAccessRequest: (id) => req(`/v1/access-requests/${enc(id)}`),
-    approveAccessRequest: (id, comment) => post(`/v1/access-requests/${enc(id)}/approve`, { comment }),
-    rejectAccessRequest: (id, comment) => post(`/v1/access-requests/${enc(id)}/reject`, { comment }),
-    revokeAccessRequest: (id) => post(`/v1/access-requests/${enc(id)}/revoke`, {}),
-    listAccessGrants: () => req("/v1/access-grants"),
-    listAuditEvents: (resourceType) =>
-      req(`/v1/audit/events${resourceType ? `?resource_type=${enc(resourceType)}` : ""}`),
+    listAccessRequests: () => api.listAccessRequests(),
+    createAccessRequest: (input) => api.createAccessRequest({ body: input }),
+    getAccessRequest: (id) => api.getAccessRequest({ path: { id } }),
+    approveAccessRequest: (id, comment) => api.approveAccessRequest({ path: { id }, body: { comment } }),
+    rejectAccessRequest: (id, comment) => api.rejectAccessRequest({ path: { id }, body: { comment } }),
+    revokeAccessRequest: (id) => api.revokeAccessRequest({ path: { id } }),
+    listAccessGrants: () => api.listAccessGrants(),
+    listAuditEvents: (resourceType) => api.listAuditEvents({ query: { resource_type: resourceType } }),
   };
 }
 

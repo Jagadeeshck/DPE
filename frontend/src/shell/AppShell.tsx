@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useSession } from "../auth/SessionProvider";
-import { Badge, Button, StatusBanner, notice, useTheme } from "../design";
+import { Button, StatusBanner, notice, useTheme } from "../design";
 import { AboutDialog } from "./AboutDialog";
 import { CommandPalette } from "./CommandPalette";
 import type { PaletteItem } from "./CommandPalette";
 import { Logo } from "./Logo";
 import { NAV_ITEMS } from "./nav";
+import { TenantSwitcher } from "./TenantSwitcher";
 
 export function AppShell() {
   const { me, hasRole, signOut } = useSession();
@@ -45,11 +46,7 @@ export function AppShell() {
         <Button variant="ghost" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">
           Search (Ctrl+K)
         </Button>
-        {me ? (
-          <Badge tone="info">
-            Tenant {me.tenant_id} · {me.role}
-          </Badge>
-        ) : null}
+        {me ? <TenantSwitcher active={me} /> : null}
         <Button variant="ghost" onClick={toggle} aria-pressed={theme === "dark"}>
           {theme === "dark" ? "Dark theme" : "Light theme"}
         </Button>

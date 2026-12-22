@@ -381,3 +381,8 @@ a.dpe-button {
   overflow-x: auto;
   white-space: pre;
 }
+.dpe-tenant {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dpe-space-2);
+}

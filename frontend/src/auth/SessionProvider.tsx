@@ -1,7 +1,8 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError, useClient } from "../api/client";
 import type { Me, Permission, Role } from "../api/types";
+import type { OidcClient } from "./oidc/oidcClient";
 
 export type SessionStatus = "loading" | "signedOut" | "ready" | "error";
 
@@ -16,7 +17,14 @@ interface SessionValue {
   status: SessionStatus;
   /** Sign in with an API token (held in memory) or a mock demo token such as "demo:viewer". */
   signIn: (token: string) => Promise<void>;
+  /** Ends the session. With SSO it also drops the in-memory tokens and visits the provider's end-session page. */
   signOut: () => void;
+  /** True when an OIDC provider is configured. */
+  ssoAvailable: boolean;
+  /** Redirects to the identity provider (authorization-code flow with PKCE). `returnTo` is an in-app path. */
+  signInWithSso: (returnTo?: string) => Promise<void>;
+  /** Handles the redirect back from the provider. Resolves to the in-app path to open next. */
+  completeSso: (search: string) => Promise<string>;
   can: (permission: Permission) => boolean;
   hasRole: (min: Role) => boolean;
   /** False for a suspended tenant (read-only) or when the user lacks write permission. */
@@ -25,19 +33,22 @@ interface SessionValue {
 
 const SessionContext = createContext<SessionValue | null>(null);
 
-export function SessionProvider({ children }: { children: ReactNode }) {
+export function SessionProvider({ children, oidc = null }: { children: ReactNode; oidc?: OidcClient | null }) {
   const client = useClient();
+  const signedInWithSso = useRef(false);
   const [me, setMe] = useState<Me | null>(null);
   const [status, setStatus] = useState<SessionStatus>("loading");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     setStatus("loading");
     try {
       setMe(await client.getMe());
       setStatus("ready");
+      return true;
     } catch (e) {
       setMe(null);
       setStatus(e instanceof ApiError && e.status === 401 ? "signedOut" : "error");
+      return false;
     }
   }, [client]);
 
@@ -53,11 +64,49 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [client, load],
   );
 
+  useEffect(() => {
+    if (!oidc) return undefined;
+    // Refreshed tokens replace the bearer in memory. A null means the session ended (expiry or a failed refresh).
+    return oidc.subscribe((bearer) => {
+      client.setToken(bearer);
+      if (bearer === null && signedInWithSso.current) {
+        signedInWithSso.current = false;
+        setMe(null);
+        setStatus("signedOut");
+      }
+    });
+  }, [oidc, client]);
+  const signInWithSso = useCallback(
+    async (returnTo?: string) => {
+      if (!oidc) throw new Error("SSO is not configured");
+      await oidc.startLogin(returnTo);
+    },
+    [oidc],
+  );
+  const completeSso = useCallback(
+    async (search: string) => {
+      if (!oidc) throw new Error("SSO is not configured");
+      const { returnTo } = await oidc.completeLogin(search);
+      signedInWithSso.current = true;
+      client.setToken(oidc.bearer());
+      if (!(await load())) {
+        signedInWithSso.current = false;
+        oidc.discardSession();
+        throw new Error("DPE did not accept this sign-in. Ask a tenant admin whether your account has access.");
+      }
+      return returnTo;
+    },
+    [oidc, client, load],
+  );
   const signOut = useCallback(() => {
     client.setToken(null);
     setMe(null);
     setStatus("signedOut");
-  }, [client]);
+    if (signedInWithSso.current && oidc) {
+      signedInWithSso.current = false;
+      void oidc.signOut();
+    }
+  }, [client, oidc]);
 
   const value = useMemo<SessionValue>(() => {
     const can = (p: Permission) => Boolean(me?.permissions.includes(p));
@@ -66,11 +115,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       status,
       signIn,
       signOut,
+      ssoAvailable: oidc !== null,
+      signInWithSso,
+      completeSso,
       can,
       hasRole: (min) => (me ? roleAtLeast(me.role, min) : false),
       writable: me !== null && me.tenant_status === "active" && can("write"),
     };
-  }, [me, status, signIn, signOut]);
+  }, [me, status, signIn, signOut, oidc, signInWithSso, completeSso]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

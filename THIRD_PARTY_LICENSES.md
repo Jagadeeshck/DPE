@@ -56,6 +56,8 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | @types/react | ^18.3.3 | MIT |
 | @types/react-dom | ^18.3.0 | MIT |
 | prettier | ^3.3.3 | MIT |
+| openapi-typescript | ^7.13.0 | MIT (build-time generator for `frontend/src/api/generated/schema.ts` from `docs/contracts/rest-api-v1.yaml`; not shipped in the bundle) |
+| js-yaml | ^4.3.3 | MIT (reads the contract in `frontend/scripts/generate-api.mjs`; already installed as a dependency of openapi-typescript) |
 
 ## Tools invoked, not distributed
 

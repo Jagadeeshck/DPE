@@ -9,16 +9,16 @@ import { Logo } from "./Logo";
 const DEMO_ROLES: Role[] = ["viewer", "builder", "approver", "admin"];
 
 export function SignInPage() {
-  const { status, signIn } = useSession();
+  const { status, signIn, ssoAvailable, signInWithSso } = useSession();
   const location = useLocation();
   const [token, setToken] = useState("");
   const [demoRole, setDemoRole] = useState<Role>("admin");
   const [failed, setFailed] = useState(false);
-  const oidcAuthority = import.meta.env.VITE_DPE_OIDC_AUTHORITY as string | undefined;
+  const [ssoError, setSsoError] = useState<string | null>(null);
   const mock = import.meta.env.VITE_DPE_USE_MOCK === "true";
 
+  const from = (location.state as { from?: string } | null)?.from;
   if (status === "ready") {
-    const from = (location.state as { from?: string } | null)?.from;
     return <Navigate to={from ?? "/"} replace />;
   }
 
@@ -31,6 +31,14 @@ export function SignInPage() {
     setFailed(true);
   };
 
+  const sso = async () => {
+    setSsoError(null);
+    try {
+      await signInWithSso(from ?? "/");
+    } catch (e) {
+      setSsoError(e instanceof Error ? e.message : "Could not start single sign-on.");
+    }
+  };
   const demo = async () => {
     setFailed(false);
     await signIn(`demo:${demoRole}`);
@@ -46,11 +54,12 @@ export function SignInPage() {
           <Logo height={40} />
           <h1>Sign in to DPE</h1>
           <p className="dpe-field__hint">DPE (Data Platforms Engine) by KJC InfoTech</p>
-          {oidcAuthority ? (
-            <Button variant="primary" onClick={() => window.location.assign(oidcAuthority)}>
+          {ssoAvailable ? (
+            <Button variant="primary" onClick={sso}>
               Sign in with SSO
             </Button>
           ) : null}
+          {ssoError ? <StatusBanner tone="error">{ssoError}</StatusBanner> : null}
           <form onSubmit={submit}>
             <Field label="API token" hint="Kept in memory for this tab only. It is never stored.">
               <input

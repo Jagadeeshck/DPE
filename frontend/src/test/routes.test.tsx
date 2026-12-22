@@ -47,7 +47,7 @@ async function settle() {
 }
 describe("route table", () => {
   it("covers every path segment declared in routes/index.tsx", () => {
-    const declared = [...routesSource.matchAll(/path="([^"]+)"/g)].map((m) => m[1]).filter((p) => p !== "*" && p !== "forbidden" && p !== "/signin");
+    const declared = [...routesSource.matchAll(/path="([^"]+)"/g)].map((m) => m[1]).filter((p) => p !== "*" && p !== "forbidden" && p !== "/signin" && p !== "/auth/callback");
     const listed = ROUTES.map(([p]) => p.split("/").filter(Boolean));
     const missing = declared.filter((d) => {
       const segs = d.split("/");

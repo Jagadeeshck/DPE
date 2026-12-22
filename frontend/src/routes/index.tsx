@@ -1,4 +1,5 @@
 import { Link, Route, Routes } from "react-router-dom";
+import AuthCallbackPage from "../auth/oidc/AuthCallbackPage";
 import { RequireRole } from "../auth/RequireRole";
 import AdminLayout from "../features/admin/AdminLayout";
 import AuditPage from "../features/admin/AuditPage";
@@ -64,6 +65,7 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/signin" element={<SignInPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
       <Route
         element={
           <RequireRole>
