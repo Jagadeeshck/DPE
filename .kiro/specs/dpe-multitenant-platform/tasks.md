@@ -63,19 +63,19 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Partial: workspace and environment PUT/DELETE are implemented (cleanup wave 1). Remaining: tenant token provisioning, a JWKS fetcher for OIDC and a separate platform-operator role. The default tenant cannot be suspended._
     - Default tenant when none configured; legacy `/projects`, `/deployments` routes keep working; append audit event on each mutation
     - _Requirements: 1.1, 1.5, 3.3, 21.1, 21.2_
-  - [ ]* 3.4 Write property test for tenant context derivation
+  - [x]* 3.4 Write property test for tenant context derivation
     - **Property 2: Tenant context comes only from the credential**
     - **Validates: Requirements 1.2, 1.7**
-  - [ ]* 3.5 Write property test for suspended tenants
+  - [x]* 3.5 Write property test for suspended tenants
     - **Property 3: Suspended tenants cannot write**
     - **Validates: Requirements 1.8**
-  - [ ]* 3.6 Write property test for role permissions
+  - [x]* 3.6 Write property test for role permissions
     - **Property 5: Role permissions and separation of duties**
     - **Validates: Requirements 2.2, 2.3, 2.4**
-  - [ ]* 3.7 Write property test for invalid credentials
+  - [x]* 3.7 Write property test for invalid credentials
     - **Property 6: Invalid credentials are rejected**
     - **Validates: Requirements 2.5**
-  - [ ]* 3.8 Write property test for identity provider group mapping
+  - [x]* 3.8 Write property test for identity provider group mapping
     - **Property 7: Identity provider group mapping**
     - **Validates: Requirements 2.6**
 
