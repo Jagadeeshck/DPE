@@ -155,6 +155,16 @@ def test_environment_rename_to_a_taken_name_conflicts_but_keeping_the_name_is_fi
         t.environments.update(other.id, project_id="x")
 
 
+def test_update_with_no_changes_returns_the_record_without_an_audit_event(repo, ctx_a, env_a):
+    t = repo.for_tenant(ctx_a)
+    ws = t.workspaces.create("ws")
+    assert t.workspaces.update(ws.id) == ws
+    assert t.environments.update(env_a.id) == env_a
+    assert _actions(t, ws.id) == ["workspace.created"]
+    assert _actions(t, env_a.id) == ["environment.created"]
+    assert t.workspaces.update("00000000-0000-0000-0000-000000000000") is None
+
+
 def test_environment_with_blueprints_or_runs_cannot_be_deleted(repo, ctx_a, env_a):
     t = repo.for_tenant(ctx_a)
     t.blueprints.create_version(env_a.project_id, env_a.id, [])

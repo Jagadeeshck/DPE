@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from dpe.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantStatus
 from dpe_api.dependencies import get_repository
 from dpe_api.guards import (
+    PERMISSIONS,
     Permission,
     check_body_tenant,
     not_found,
@@ -218,7 +219,13 @@ def update_environment(environment_id: str, payload: EnvironmentCreate,
         changes["region"] = payload.region
     if "production" in payload.model_fields_set:
         changes["type"] = EnvironmentType.production if payload.production else EnvironmentType.development
-    env = repo.for_tenant(ctx).environments.update(environment_id, **changes)
+    environments = repo.for_tenant(ctx).environments
+    if changes.get("type") == EnvironmentType.development and ctx.role not in PERMISSIONS[Permission.admin]:
+        # Demoting a production environment switches off the production-only policy rules, so only admins may.
+        current = environments.get(environment_id)
+        if current is not None and current.type == EnvironmentType.production:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
+    env = environments.update(environment_id, **changes)
     if env is None:
         raise not_found()
     return _dump(env)

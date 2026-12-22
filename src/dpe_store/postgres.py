@@ -290,8 +290,11 @@ class _WorkspaceRepo:
         if unknown:
             raise ValueError(f"fields not updatable: {sorted(unknown)}")
         with self.s.write() as conn:
-            if self.s.get(conn, "workspaces", workspace_id, Workspace) is None:
+            current = self.s.get(conn, "workspaces", workspace_id, Workspace)
+            if current is None:
                 return None
+            if not changes:
+                return current
             updated = self.s.update(conn, "workspaces", _uid(workspace_id) or "", changes, Workspace)
             self.s.audit(conn, "workspace.updated", "workspace", workspace_id, {"fields": sorted(changes)})
             return updated
@@ -421,6 +424,8 @@ class _EnvironmentRepo:
             env = self.s.get(conn, "environments", environment_id, Environment)
             if env is None:
                 return None
+            if not changes:
+                return env
             new_name = changes.get("name", env.name)
             if any(e.id != env.id for e in self.s.list(conn, "environments", Environment,
                                                        "project_id = :p AND name = :n",

@@ -175,6 +175,8 @@ class _WorkspaceRepo:
             ws = self.get(workspace_id)
             if ws is None:
                 return None
+            if not changes:
+                return ws
             updated = ws.model_copy(update=changes)
             self.s.put(self.TABLE, updated)
             self.s.audit("workspace.updated", "workspace", workspace_id, {"fields": sorted(changes)})
@@ -296,6 +298,8 @@ class _EnvironmentRepo:
             env = self.get(environment_id)
             if env is None:
                 return None
+            if not changes:
+                return env
             new_name = changes.get("name", env.name)
             if any(e.name == new_name and e.id != environment_id for e in self.list(env.project_id)):
                 raise ConflictError("environment name already used in project")

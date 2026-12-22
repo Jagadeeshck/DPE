@@ -53,6 +53,23 @@ def test_environment_put_keeps_type_unless_production_is_sent(world):
     assert back.json()["type"] == "development"
 
 
+def test_only_admins_can_demote_a_production_environment(world):
+    ids = _create(world)
+    c = world.client
+    url = f"/v1/environments/{ids['environments']}"
+    body = {"name": "dev", "project_id": ids["projects"]}
+    made_prod = c.put(url, json={**body, "production": True}, headers=world.headers("a", "builder"))
+    assert made_prod.json()["type"] == "production"
+    for role in ("builder", "approver"):
+        denied = c.put(url, json={**body, "production": False}, headers=world.headers("a", role))
+        assert denied.status_code == 403
+    assert c.get(url, headers=world.headers("a")).json()["type"] == "production"
+    assert c.put(url, json=body, headers=world.headers("a", "builder")).json()["type"] == "production"
+    ok = c.put(url, json={**body, "production": False}, headers=world.headers("a"))
+    assert ok.status_code == 200 and ok.json()["type"] == "development"
+    assert c.put(url, json={**body, "production": False}, headers=world.headers("a", "builder")).status_code == 200
+
+
 def test_environment_delete_then_missing(world):
     ids = _create(world)
     h = world.headers("a")
