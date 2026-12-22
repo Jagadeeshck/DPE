@@ -397,6 +397,14 @@ Observation, not fixed here: `quota_used("agent_calls")` sums usage kind `agent.
 - Each property test carries the tag `Feature: dpe-multitenant-platform, Property N` and runs at least 100 examples.
 - Adding Snowflake-like platforms later needs a new connector and a conformance run. Adding VMware or other targets later needs a new adapter, Terraform modules and a conformance run, and no change to the control plane or frontend.
 
+## Decided follow-ups (not yet implemented)
+
+- **Tenant selection (contract gap found in 15.1).** Add `memberships: [{tenant_id, name, role, tenant_status, oidc_issuer, oidc_client_id}]` to `Me` in `rest-api-v1.yaml` (minor version). The console re-runs the OIDC flow against the chosen tenant's issuer through `TenantSwitcher.onSelect`. Tenant identity still comes only from the credential, and no route accepts a tenant id to choose scope. Owners: WS1 (contract, `/v1/me`) and WS9 (wire the switcher).
+- **SSO bearer token.** The API accepts the OIDC **access token** as the bearer, with audience equal to the tenant's `oidc_audience`. ID tokens are not accepted as bearers. Document this in `tenancy.md` and `rest-api-v1.yaml`, and set the frontend default `VITE_DPE_OIDC_BEARER=access_token`.
+- Add the `VITE_DPE_OIDC_*` variables to the root `.env.example`.
+- Replace the remaining `$` end anchors with `\Z` in identifier checks in `src/dpe_providers/base.py`, `src/dpe/secrets.py` and `src/dpe_store/postgres.py`. A trailing newline currently passes those checks.
+- Limit plugin network permission ports to 1–65535 in `connector-contract.md` and the plugin validator.
+
 ## Task Dependency Graph
 
 ```json
