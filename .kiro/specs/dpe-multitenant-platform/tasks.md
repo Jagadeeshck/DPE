@@ -304,10 +304,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 8.2, 13.3, 18.3, 18.15, 20.9, 22.7, 22.9_
 
 - [ ] 17. External platform connectors [WS11]
-  - [~] 17.1 Implement `Connector` contract, registry and plugin loader
+  - [x] 17.1 Implement `Connector` contract, registry and plugin loader
     - Capability declaration, `plan_grant`, `apply_grant`, `revoke_grant`, `health`, `usage_telemetry`; registry keyed by platform id; plugin manifest schema, signature verification and sandboxed execution in the worker
     - _Requirements: 22.1, 22.17, 22.18, 22.20_
-  - [~] 17.2 Implement the Snowflake connector
+  - [x] 17.2 Implement the Snowflake connector
     - Key-pair and OAuth auth via secret references; dedicated role per request; privilege mapping for read and write; scope-limited grants; previewable SQL; revoke drops role and grants; `ACCOUNT_USAGE` telemetry; Private Link settings; conformance tests with a fake Snowflake
     - _Requirements: 22.2, 22.8, 22.9, 22.10, 22.16_
   - [~] 17.3 Implement access request lifecycle and governance

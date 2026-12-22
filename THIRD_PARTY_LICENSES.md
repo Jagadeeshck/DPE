@@ -13,6 +13,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | uvicorn | >=0.27,<1.0 | BSD-3-Clause |
 | pydantic | >=2.0,<3.0 | MIT |
 | Jinja2 | >=3.1,<4.0 | BSD-3-Clause |
+| cryptography | >=42.0,<52.0 | Apache-2.0 OR BSD-3-Clause (Ed25519 verification of connector plugin signatures) |
 
 ## Python development and test
 
