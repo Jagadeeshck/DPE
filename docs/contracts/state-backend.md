@@ -1,6 +1,6 @@
 # State Backend Contract
 
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 - **Producer:** WS3 (`src/dpe_state/`, `src/dpe_worker/`)
 - **Consumers:** WS1 (verify routes), WS4, WS5, WS6 (`ProviderAdapter.backend_config`)
 - **Requirements:** 8, 17, 16.7
@@ -37,18 +37,35 @@ class JobRunner(Protocol):
     def run(self, job: Job, ctx: TenantContext, secrets: SecretResolver) -> JobResult: ...
 ```
 
+### Additive in 1.1.0
+```python
+class JobQueue(Protocol):   # the five methods above plus
+    def enqueue(self, run_id: str, ctx: TenantContext, *, account_id: str | None = None,
+                max_attempts: int | None = None) -> Job: ...   # now returns the Job
+    def get(self, job_id: str, tenant_id: str | None = None) -> Job | None: ...
+    def get_for_run(self, tenant_id: str, run_id: str) -> Job | None: ...
+    def requeue(self, job_id: str, delay_seconds: float, error: str | None = None) -> None: ...
+    def recover_stale(self, stale_before: datetime, worker_id: str | None = None) -> list[Job]: ...
+    def resolve_interrupted(self, job_id: str, status: JobStatus) -> None: ...   # queued | needs_review
+```
+- `enqueue` snapshots the run's action and account (`account_id` defaults to the environment's bound account). A run of another tenant, or a missing run, raises `JobNotFoundError`. A suspended tenant raises `TenantSuspendedError`. A run with an active job raises `ConflictError`.
+- `get(job_id, tenant_id)`, `get_for_run` and `request_cancel(job_id, tenant_id)` return `None` for another tenant's job, exactly like a missing one. `cancel_run(queue, repository, ctx, run_id)` is the tenant-bound entry point for the control plane.
+- `heartbeat` returns `False` unless the job is `running`. `recover_stale` interrupts running jobs with a stale heartbeat, or held by `worker_id` (restart), and returns every interrupted job.
+- `BackendCheck(access, lock, encryption)` is the return type of `verify` (`passed` is true only when all three pass). `release_lock(handle)` is provided by every backend. `bootstrap_reference(provider)` names the Terraform module that creates the state bucket (and lock table) for a provider.
+- `ModePolicy` allows `platform_managed` only in development mode or for a proof-of-concept tenant. A tenant is a proof-of-concept tenant when `Tenant.settings["poc"]` is exactly `true`.
+
 ## Invariants
 
-1. State key is `tenants/{tenant}/projects/{project}/envs/{environment}` within the environment's backend. It is injective per triple and no key is a prefix of another.
-2. Before any run the worker checks: the run's account equals the account bound to the environment, the backend status is `active`, and the lock can be acquired. Any failure ends the run before Terraform changes anything, with `state_backend_unavailable` or `account_mismatch`.
+1. State key is `tenants/{tenant}/projects/{project}/envs/{environment}` within the environment's backend. It is injective per triple and no key is a prefix of another. Tenant, project, environment and run ids are canonical lowercase UUIDs (a fixed id length is what makes the key prefix-free); other ids raise `InvalidIdentifierError`.
+2. Before any run the worker checks: the run's account equals the account bound to the environment, the backend status is `active`, and the lock can be acquired. Any failure ends the run before Terraform changes anything, with `state_backend_unavailable`, `account_mismatch` or `secret_unavailable`. The run's account is the job's `account_id`, snapshotted at enqueue and compared with the environment's current account. Retryable: backend unreachable or lock held. Not retryable: missing, inactive or foreign backend, strategy not allowed in this mode, account mismatch (including credentials for another account), unresolvable credentials. The run ends `failed` with the code in `run.error`.
 3. A job assumes one role in one account. It never receives credentials for a second account.
 4. `state_backends.config` holds no secrets (bucket, table, workspace id only).
 5. `platform_managed` is refused outside development mode.
 6. `verify` checks access, lock and encryption and reports each separately. A backend is `active` only after `verify` passes.
 7. Configuration is OpenTofu compatible.
-8. A job runs with an empty environment plus the resolved credentials of its tenant connection. Logs are redacted before write.
+8. A job runs with an empty environment plus the resolved credentials of its tenant connection. Logs are redacted before write. The child process environment is exactly `TF_IN_AUTOMATION`, `TF_INPUT` and the job credentials; the child runs in its own session and is stopped with SIGTERM, then SIGKILL after a grace period.
 9. Claiming uses `SELECT ... FOR UPDATE SKIP LOCKED`. A job is held by at most one worker.
-10. Retryable errors (network, throttling, lock contention) retry with exponential backoff up to `max_attempts`. Validation and policy errors never retry.
+10. Retryable errors (network, throttling, lock contention) retry with exponential backoff up to `max_attempts`, which is the retry limit N: a job that fails with a retryable error every time runs N + 1 times. A retry requeues the job only and the run stays `running`. Validation and policy errors never retry.
 11. A stale heartbeat marks the job `interrupted`: plan jobs are requeued, apply jobs go to `needs_review` and are never blindly re-applied.
 12. Drift jobs run `plan -refresh-only` and never apply.
 
@@ -63,3 +80,4 @@ See `README.md` common rules. Additionally:
 ## Change log
 
 - 1.0.0: initial version.
+- 1.1.0: additive. Extra `JobQueue` methods and `enqueue(..., account_id, max_attempts)`; `max_attempts` means retries; pre-run failure codes with retry classes (adds `secret_unavailable`); UUID requirement for key derivation; proof-of-concept tenant definition; `BackendCheck`, `release_lock` and bootstrap references.

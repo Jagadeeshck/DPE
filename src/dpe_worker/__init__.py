@@ -1,0 +1,33 @@
+"""Job queue, isolated job runner and worker (docs/contracts/state-backend.md)."""
+from __future__ import annotations
+
+from dpe_worker.credentials import (
+    CredentialIssuer, JobCredentials, JsonEnvCredentialIssuer, SecretUnavailableError,
+)
+from dpe_worker.logs import RunLogger, read_logs
+from dpe_worker.models import (
+    ACCOUNT_MISMATCH, SECRET_UNAVAILABLE, STATE_BACKEND_UNAVAILABLE, Job, JobResult, JobStatus, RetryPolicy,
+    job_context,
+)
+from dpe_worker.preflight import PreflightFailure, PreflightOutcome, run_preflight
+from dpe_worker.process import ProcessExecutor, ProcessResult, ProcessSpec, SubprocessExecutor
+from dpe_worker.queue import InMemoryJobQueue, JobNotFoundError, JobQueue
+from dpe_worker.service import cancel_run
+from dpe_worker.terraform_runner import TerraformJobRunner, build_commands
+from dpe_worker.worker import JobRunner, Worker
+
+__all__ = [
+    "ACCOUNT_MISMATCH", "CredentialIssuer", "InMemoryJobQueue", "Job", "JobCredentials", "JobNotFoundError",
+    "JobQueue", "JobResult", "JobRunner", "JobStatus", "JsonEnvCredentialIssuer", "PostgresJobQueue",
+    "PreflightFailure", "PreflightOutcome", "ProcessExecutor", "ProcessResult", "ProcessSpec", "RetryPolicy",
+    "RunLogger", "SECRET_UNAVAILABLE", "STATE_BACKEND_UNAVAILABLE", "SecretUnavailableError", "SubprocessExecutor",
+    "TerraformJobRunner", "Worker", "build_commands", "cancel_run", "job_context", "read_logs", "run_preflight",
+]
+
+
+def __getattr__(name: str):
+    # Loaded lazily so in-memory use does not require the PostgreSQL driver.
+    if name == "PostgresJobQueue":
+        from dpe_worker.queue_pg import PostgresJobQueue
+        return PostgresJobQueue
+    raise AttributeError(name)

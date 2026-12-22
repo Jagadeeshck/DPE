@@ -133,28 +133,28 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - Ensure all tests pass, ask the user if questions arise.
 
 - [ ] 8. State backends and worker [WS3]
-  - [~] 8.1 Implement `StateBackend` strategies
+  - [x] 8.1 Implement `StateBackend` strategies
     - `tenant_account` (role assumption, state and lock in tenant account), `tfc_workspace` (tenant HCP Terraform workspace), `platform_managed` (dev and PoC only); `verify` checks access, lock and encryption; bootstrap module for tenant accounts
     - _Requirements: 17.3, 17.4, 17.5, 17.6, 17.7_
-  - [~] 8.2 Implement job queue and isolated job runner
+  - [x] 8.2 Implement job queue and isolated job runner
     - `SKIP LOCKED` claim, heartbeat, subprocess isolation, retries with backoff, cancel, interrupted-job recovery, redacted structured logs
     - _Requirements: 1.5, 8.4, 8.5, 8.6, 8.7, 15.5, 15.6_
-  - [~] 8.3 Implement path and state key derivation and pre-run checks
+  - [x] 8.3 Implement path and state key derivation and pre-run checks
     - Per tenant, project and environment working directory and state key; refuse jobs when account mismatches, backend inactive, or lock unavailable; single-account credentials per job
     - _Requirements: 1.6, 17.8, 17.9, 17.11_
-  - [ ]* 8.4 Write property test for work and state location injectivity
+  - [x]* 8.4 Write property test for work and state location injectivity
     - **Property 4: Work and state locations are injective per tenant, project, environment**
     - **Validates: Requirements 1.5, 1.6**
-  - [ ]* 8.5 Write property test for the retry bound
+  - [x]* 8.5 Write property test for the retry bound
     - **Property 19: Retry bound**
     - **Validates: Requirements 8.6**
-  - [ ]* 8.6 Write property test for run log round trip
+  - [x]* 8.6 Write property test for run log round trip
     - **Property 20: Run logs round trip**
     - **Validates: Requirements 8.7**
-  - [ ]* 8.7 Write property test for account and backend binding
+  - [x]* 8.7 Write property test for account and backend binding
     - **Property 30: Account and backend binding**
     - **Validates: Requirements 17.2, 17.9, 17.10, 17.11**
-  - [ ]* 8.8 Write property test for state backend activation
+  - [x]* 8.8 Write property test for state backend activation
     - **Property 31: State backend activation and mode restriction**
     - **Validates: Requirements 17.6, 17.7**
 
