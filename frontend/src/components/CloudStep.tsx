@@ -21,7 +21,7 @@ export function CloudStep({
   };
   return (
     <div>
-      <h3>Cloud</h3>
+      <h2>Cloud</h2>
       <select aria-label="cloud provider" value={state.cloudProvider} onChange={(e) => choose(e.target.value)}>
         {ids.map((id) => (
           <option key={id} value={id}>

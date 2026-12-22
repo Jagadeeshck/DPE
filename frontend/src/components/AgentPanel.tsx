@@ -12,7 +12,7 @@ export function AgentPanel({ state }: { state: BuilderState }) {
     tips.push("Search + Spark may increase cost.");
   return (
     <div>
-      <h3>Guidance</h3>
+      <h2>Guidance</h2>
       <ul>
         {tips.map((t) => (
           <li key={t}>{t}</li>

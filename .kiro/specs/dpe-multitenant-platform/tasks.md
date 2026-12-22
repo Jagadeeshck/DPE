@@ -273,8 +273,8 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
 - [~] 14. Checkpoint: backend feature complete
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 15. Frontend console [WS9]
-  - [~] 15.1 Add auth, tenant context, generated API client and role guards
+- [x] 15. Frontend console [WS9]
+  - [x] 15.1 Add auth, tenant context, generated API client and role guards
     - OIDC login, tenant switcher, client generated from `rest-api-v1.yaml`, mock client retained, permission-driven route guards
     - _Requirements: 11.5, 8.1_
   - [x] 15.2 Extend the build wizard
@@ -292,7 +292,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 15.6 Build governance and admin screens
     - Governance profiles, promotion path, change requests with evidence, implementation package download and ServiceNow ticket creation, freezes, break-glass, drift findings, users and roles, connections, accounts, policies, quotas, channels, observability mode
     - _Requirements: 11.6, 18.1, 18.2, 18.4, 18.9, 18.11, 18.12, 18.17, 18.18, 18.19_
-  - [~] 15.7 Write frontend tests
+  - [x] 15.7 Write frontend tests
     - Component, route, role-rendering and accessibility tests (WCAG 2.1 AA for wizard, approval, monitoring and incident screens)
     - _Requirements: 11.5, 11.7_
 
@@ -347,17 +347,17 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Property 48: Copyright notice in generated documents**
     - **Validates: Requirements 23.7**
 
-- [ ] 19. UI design system and branded experience [WS9]
+- [x] 19. UI design system and branded experience [WS9]
   - [x] 19.1 Build the design system and branded app shell
     - Tokens, light and dark themes with persisted choice, reduced motion support, shared components, app shell with KJC InfoTech logo, tenant badge, footer notice, sign-in page, about dialog, favicon and title
     - _Requirements: 24.1, 24.2, 24.3, 24.8, 24.10, 24.12, 23.6_
   - [x] 19.2 Build the command center, topology diagram, states and command palette
     - Command center home, interactive Blueprint topology with health overlays, loading, empty, error and no-data states, command palette, responsive layouts
     - _Requirements: 24.4, 24.5, 24.6, 24.7_
-  - [~] 19.3 Build the connector catalog and access request screens
+  - [x] 19.3 Build the connector catalog and access request screens
     - Connector catalog, guided access request with SQL preview, approval screen, active grants, review tasks, revoke, plugin management
     - _Requirements: 22.19_
-  - [~] 19.4 Add UI quality checks
+  - [x] 19.4 Add UI quality checks
     - Storybook, visual regression for both themes, axe contrast checks, Lighthouse budget for first meaningful paint under 2 seconds
     - _Requirements: 24.9, 24.11_
 

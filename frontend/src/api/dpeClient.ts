@@ -28,6 +28,21 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     }
     return (await response.json()) as T;
   }
+  async function upload<T>(path: string, form: FormData): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(`${baseUrl}${path}`, { method: "POST", headers, body: form });
+    if (!response.ok) {
+      let body: Partial<ApiErrorBody> = {};
+      try {
+        body = (await response.json()) as Partial<ApiErrorBody>;
+      } catch {
+        /* non-JSON error body */
+      }
+      throw new ApiError(response.status, body.code ?? `http_${response.status}`, body.message);
+    }
+    return (await response.json()) as T;
+  }
   const post = <T>(path: string, body: unknown) => req<T>(path, { method: "POST", body });
   const enc = encodeURIComponent;
   const range = (r: { from?: string; to?: string } | undefined) =>
@@ -106,6 +121,21 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     createAccount: (input) => post("/v1/accounts", input),
     listPolicies: () => req("/v1/policies"),
     getUsage: () => req("/v1/usage"),
+    listConnectors: () => req("/v1/connectors"),
+    listConnectorPlugins: () => req("/v1/connector-plugins"),
+    installConnectorPlugin: (pkg, signature) => {
+      const form = new FormData();
+      form.append("package", pkg);
+      form.append("signature", signature);
+      return upload("/v1/connector-plugins", form);
+    },
+    listAccessRequests: () => req("/v1/access-requests"),
+    createAccessRequest: (input) => post("/v1/access-requests", input),
+    getAccessRequest: (id) => req(`/v1/access-requests/${enc(id)}`),
+    approveAccessRequest: (id, comment) => post(`/v1/access-requests/${enc(id)}/approve`, { comment }),
+    rejectAccessRequest: (id, comment) => post(`/v1/access-requests/${enc(id)}/reject`, { comment }),
+    revokeAccessRequest: (id) => post(`/v1/access-requests/${enc(id)}/revoke`, {}),
+    listAccessGrants: () => req("/v1/access-grants"),
     listAuditEvents: (resourceType) =>
       req(`/v1/audit/events${resourceType ? `?resource_type=${enc(resourceType)}` : ""}`),
   };

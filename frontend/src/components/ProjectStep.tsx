@@ -8,7 +8,7 @@ export function ProjectStep({
 }) {
   return (
     <div>
-      <h3>Project</h3>
+      <h2>Project</h2>
       <input
         aria-label="project name"
         value={state.projectName}

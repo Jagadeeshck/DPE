@@ -143,7 +143,7 @@ export default function WizardPage() {
       {step === 6 && (
         <>
           <BlueprintPreview config={config} />
-          <h3>Topology</h3>
+          <h2>Topology</h2>
           <TopologyDiagram
             nodes={buildBlueprintInput(state, state.projectName, state.environmentName, providers).components.map((c) => ({
               id: c.type,

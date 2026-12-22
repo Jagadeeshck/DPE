@@ -7,7 +7,7 @@ export function ValidationPanel({
 }) {
   return (
     <div>
-      <h4>Validation</h4>
+      <h2>Validation</h2>
       {valid === null ? "Not run" : valid ? "Valid" : "Invalid"}
       {errors.map((e) => (
         <div key={e} className="error">

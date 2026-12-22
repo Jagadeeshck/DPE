@@ -359,3 +359,25 @@ a.dpe-button {
   margin: var(--dpe-space-3) 0;
   padding: var(--dpe-space-3);
 }
+.dpe-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--dpe-space-2) var(--dpe-space-4);
+}
+.dpe-kv dt {
+  font-weight: 600;
+}
+.dpe-kv dd {
+  margin: 0;
+}
+.dpe-code {
+  font-family: var(--dpe-font-mono);
+  font-size: var(--dpe-text-sm);
+  background: var(--dpe-surface-raised);
+  color: var(--dpe-text);
+  border: 1px solid var(--dpe-border);
+  border-radius: var(--dpe-radius);
+  padding: var(--dpe-space-3);
+  overflow-x: auto;
+  white-space: pre;
+}

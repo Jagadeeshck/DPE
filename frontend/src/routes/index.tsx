@@ -13,6 +13,14 @@ import DriftPage from "../features/governance/DriftPage";
 import FreezesPage from "../features/governance/FreezesPage";
 import GovernanceLayout from "../features/governance/GovernanceLayout";
 import ProfilesPage from "../features/governance/ProfilesPage";
+import CatalogPage from "../features/connectors/CatalogPage";
+import ConnectorsLayout from "../features/connectors/ConnectorsLayout";
+import GrantsPage from "../features/connectors/GrantsPage";
+import PluginsPage from "../features/connectors/PluginsPage";
+import RequestDetailPage from "../features/connectors/RequestDetailPage";
+import RequestsPage from "../features/connectors/RequestsPage";
+import RequestWizardPage from "../features/connectors/RequestWizardPage";
+import ReviewsPage from "../features/connectors/ReviewsPage";
 import ApprovalsPage from "../features/approvals/ApprovalsPage";
 import DeliveryPage from "../features/delivery/DeliveryPage";
 import SrePage from "../features/delivery/SrePage";
@@ -79,6 +87,22 @@ export function AppRoutes() {
           <Route path="pipelines" element={<PipelinesPage />} />
           <Route path="quality" element={<QualityPage />} />
           <Route path="lineage" element={<LineagePage />} />
+        </Route>
+        <Route path="connectors" element={<ConnectorsLayout />}>
+          <Route index element={<CatalogPage />} />
+          <Route path="request" element={<RequestWizardPage />} />
+          <Route path="requests" element={<RequestsPage />} />
+          <Route path="requests/:id" element={<RequestDetailPage />} />
+          <Route path="grants" element={<GrantsPage />} />
+          <Route path="reviews" element={<ReviewsPage />} />
+          <Route
+            path="plugins"
+            element={
+              <RequireRole min="admin">
+                <PluginsPage />
+              </RequireRole>
+            }
+          />
         </Route>
         <Route path="delivery" element={<DeliveryPage />} />
         <Route path="sre" element={<SrePage />} />

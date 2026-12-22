@@ -27,7 +27,7 @@ export function StateBackendStep({
   const setRef = (patch: Partial<SecretRef>) => set({ secretRef: { ...draft.secretRef, ...patch } });
   return (
     <div>
-      <h3>State backend</h3>
+      <h2>State backend</h2>
       <Field label="Backend kind">
         <select value={draft.strategy} onChange={(e) => set({ strategy: e.target.value as BackendDraft["strategy"] })}>
           <option value="tenant_account">Tenant account bucket</option>

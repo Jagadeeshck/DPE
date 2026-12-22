@@ -19,7 +19,7 @@ export function ComponentsStep({
 }) {
   return (
     <div>
-      <h3>Components</h3>
+      <h2>Components</h2>
       {keys.map(([k, l]) => {
         const modes = modesFor(providers, state.cloudProvider, COMPONENT_TYPE[k]);
         const supported = modes.length > 0;

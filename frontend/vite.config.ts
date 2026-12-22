@@ -5,6 +5,7 @@ export default defineConfig({
   server: { fs: { allow: [".."] } },
   test: {
     environment: "jsdom",
+    css: { include: [/design\.css/] },
     globals: true,
     setupFiles: "./src/test/setup.ts",
     env: { VITE_DPE_USE_MOCK: "true" }

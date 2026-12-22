@@ -9,7 +9,7 @@ export function DeploymentPanel({
 }) {
   return (
     <div>
-      <h4>Deployment</h4>
+      <h2>Deployment</h2>
       <div>ID: {deploymentId || "-"}</div>
       <div>
         Status: <span className="badge">{status || "-"}</span>

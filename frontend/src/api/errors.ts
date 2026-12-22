@@ -15,6 +15,7 @@ export const ERROR_MESSAGES: Record<string, string> = {
   external_write_prohibited: "Writing to external production platforms is not allowed by this environment's profile.",
   separation_of_duties: "Separation of duties: the requester cannot decide on their own request.",
   tenant_suspended: "Your tenant is suspended. The console is read-only.",
+  plugin_rejected: "The plugin was rejected: it is unsigned or its signature is not valid. Only signed connector plugins can be installed.",
   forbidden: "Your role does not allow this action.",
   not_found: "That item does not exist.",
 };

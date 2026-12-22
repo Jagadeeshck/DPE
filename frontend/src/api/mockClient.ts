@@ -1,6 +1,10 @@
 import { ApiError } from "./client";
 import type { DpeClient } from "./client";
 import type {
+  AccessGrant,
+  AccessRequest,
+  ConnectorInfo,
+  ConnectorPlugin,
   Account,
   AuditEvent,
   ChangeRequest,
@@ -196,6 +200,90 @@ const MOCK_CONNECTIONS: Connection[] = [
   { id: "conn-1", provider_id: "aws", secret_ref: { backend: "aws_secrets_manager", name: "dpe/aws-role", scope: MOCK_TENANT }, status: "verified", verified_at: OBSERVED_AT },
   { id: "conn-2", provider_id: "gcp", secret_ref: { backend: "gcp_secret_manager", name: "dpe-gcp-wif", scope: MOCK_TENANT }, status: "unverified" },
 ];
+const MOCK_CONNECTORS: ConnectorInfo[] = [
+  {
+    platform_id: "snowflake",
+    contract_version: "1.0",
+    capabilities: { access_modes: ["read", "write"], scope_types: ["database", "schema", "table"], auth_methods: ["key_pair", "oauth"] },
+    data_owner: "data-owner@acme-demo.example",
+  },
+];
+const MOCK_PLUGINS: ConnectorPlugin[] = [
+  { id: "plug-1", platform_id: "snowflake", version: "1.0.0", signature_valid: true, installed_at: OBSERVED_AT },
+  { id: "plug-2", platform_id: "legacy-warehouse", version: "0.3.1", signature_valid: false, installed_at: OBSERVED_AT },
+];
+/** Statements are secret-free. They name roles and objects only. */
+export function mockPlanPreview(mode: "read" | "write", scope: Record<string, unknown>): string[] {
+  const db = String(scope.database ?? "ANALYTICS");
+  const schema = String(scope.schema ?? "PUBLIC");
+  const role = "DPE_TENANT_ACME_DEMO";
+  const base = [
+    `GRANT USAGE ON DATABASE ${db} TO ROLE ${role};`,
+    `GRANT USAGE ON SCHEMA ${db}.${schema} TO ROLE ${role};`,
+    `GRANT SELECT ON ALL TABLES IN SCHEMA ${db}.${schema} TO ROLE ${role};`,
+  ];
+  return mode === "write" ? [...base, `GRANT INSERT, UPDATE ON ALL TABLES IN SCHEMA ${db}.${schema} TO ROLE ${role};`] : base;
+}
+const MOCK_ACCESS_REQUESTS: AccessRequest[] = [
+  {
+    id: "ar-1",
+    platform_id: "snowflake",
+    access_mode: "read",
+    scope: { database: "ANALYTICS", schema: "PUBLIC" },
+    justification: "Weekly sales reporting",
+    duration: "P30D",
+    requested_by: "builder@acme-demo.example",
+    state: "pending_approval",
+    policy_results: [{ rule_id: "connector.scope_allowed", severity: "blocking", passed: true, message: "Scope is within the tenant allow list" }],
+    plan_preview: mockPlanPreview("read", { database: "ANALYTICS", schema: "PUBLIC" }),
+    approvals: [],
+  },
+  {
+    id: "ar-2",
+    platform_id: "snowflake",
+    access_mode: "write",
+    scope: { database: "ANALYTICS", schema: "STAGING" },
+    justification: "Load curated aggregates",
+    duration: "P7D",
+    requested_by: "builder@acme-demo.example",
+    state: "pending_approval",
+    policy_results: [{ rule_id: "connector.write_needs_owner", severity: "blocking", passed: false, message: "Write access needs data owner approval", remediation: "Ask data-owner@acme-demo.example to approve." }],
+    plan_preview: mockPlanPreview("write", { database: "ANALYTICS", schema: "STAGING" }),
+    approvals: [{ approver: "approver@acme-demo.example", kind: "tenant_approver", decision: "approved", comment: "Fine from our side" }],
+  },
+  {
+    id: "ar-3",
+    platform_id: "snowflake",
+    access_mode: "read",
+    scope: { database: "FINANCE", schema: "PUBLIC" },
+    justification: "Quarter close checks",
+    duration: "P90D",
+    requested_by: "builder@acme-demo.example",
+    state: "active",
+    policy_results: [{ rule_id: "connector.scope_allowed", severity: "blocking", passed: true }],
+    plan_preview: mockPlanPreview("read", { database: "FINANCE", schema: "PUBLIC" }),
+    approvals: [{ approver: "approver@acme-demo.example", kind: "tenant_approver", decision: "approved" }],
+    decided_at: OBSERVED_AT,
+  },
+  {
+    id: "ar-4",
+    platform_id: "snowflake",
+    access_mode: "read",
+    scope: { database: "MARKETING", schema: "PUBLIC" },
+    justification: "Campaign analysis",
+    duration: "P180D",
+    requested_by: "builder@acme-demo.example",
+    state: "review_due",
+    policy_results: [{ rule_id: "connector.scope_allowed", severity: "blocking", passed: true }],
+    plan_preview: mockPlanPreview("read", { database: "MARKETING", schema: "PUBLIC" }),
+    approvals: [{ approver: "approver@acme-demo.example", kind: "tenant_approver", decision: "approved" }],
+    decided_at: OBSERVED_AT,
+  },
+];
+const MOCK_ACCESS_GRANTS: AccessGrant[] = [
+  { id: "gr-1", request_id: "ar-3", platform_id: "snowflake", state: "active", granted_mode: "read", granted_scope: { database: "FINANCE", schema: "PUBLIC" }, expires_at: "2026-04-15T10:00:00Z", next_review_at: "2026-03-15T10:00:00Z" },
+  { id: "gr-2", request_id: "ar-4", platform_id: "snowflake", state: "review_due", granted_mode: "read", granted_scope: { database: "MARKETING", schema: "PUBLIC" }, expires_at: "2026-07-15T10:00:00Z", next_review_at: "2026-01-10T10:00:00Z" },
+];
 const MOCK_TENANT_POLICIES: Policy[] = [
   { id: "tags.required", scope: "default", severity: "blocking", non_overridable: true, rule: { require_tags: ["dpe_tenant", "dpe_project", "dpe_environment"] } },
   { id: "network.private_default", scope: "default", severity: "blocking", non_overridable: true, rule: { public_access: false } },
@@ -262,6 +350,14 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
   ];
   const connections = [...MOCK_CONNECTIONS];
   const accounts = [...MOCK_ACCOUNTS];
+  const accessRequests: AccessRequest[] = MOCK_ACCESS_REQUESTS.map((r) => ({ ...r, approvals: [...(r.approvals ?? [])] }));
+  const accessGrants: AccessGrant[] = MOCK_ACCESS_GRANTS.map((g) => ({ ...g }));
+  const plugins = [...MOCK_PLUGINS];
+  const findRequest = (id: string) => {
+    const r = accessRequests.find((a) => a.id === id);
+    if (!r) throw new ApiError(404, "not_found");
+    return r;
+  };
   const findCr = (id: string) => {
     const cr = changeRequests.find((c) => c.id === id);
     if (!cr) throw new ApiError(404, "not_found");
@@ -620,6 +716,93 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
     getUsage: async (): Promise<Usage> => {
       requireSession();
       return MOCK_USAGE;
+    },
+    listConnectors: async () => {
+      requireSession();
+      return MOCK_CONNECTORS;
+    },
+    listConnectorPlugins: async () => {
+      requireSession();
+      return [...plugins];
+    },
+    installConnectorPlugin: async (pkg, signature) => {
+      requireWrite("admin");
+      if (signature.size === 0) throw new ApiError(422, "plugin_rejected", "Signature is missing or invalid");
+      const plugin: ConnectorPlugin = {
+        id: nextId("plug"),
+        platform_id: pkg.name.replace(/\.[^.]+$/, ""),
+        version: "1.0.0",
+        signature_valid: true,
+        installed_at: OBSERVED_AT,
+      };
+      plugins.push(plugin);
+      return plugin;
+    },
+    listAccessRequests: async () => {
+      requireSession();
+      return accessRequests.map((r) => ({ ...r }));
+    },
+    createAccessRequest: async (input) => {
+      requireWrite("write");
+      const r: AccessRequest = {
+        ...input,
+        id: nextId("ar"),
+        requested_by: `${role}@acme-demo.example`,
+        state: "pending_approval",
+        policy_results: [{ rule_id: "connector.scope_allowed", severity: "blocking", passed: true }],
+        plan_preview: mockPlanPreview(input.access_mode, input.scope),
+        approvals: [],
+      };
+      accessRequests.push(r);
+      return { ...r };
+    },
+    getAccessRequest: async (id) => {
+      requireSession();
+      return { ...findRequest(id) };
+    },
+    approveAccessRequest: async (id, comment) => {
+      requireWrite("approve");
+      const r = findRequest(id);
+      if (r.state !== "pending_approval") throw new ApiError(409, "conflict", "Request is not waiting for approval");
+      const hasTenant = (r.approvals ?? []).some((a) => a.kind === "tenant_approver");
+      const kind = r.access_mode === "write" && hasTenant ? "data_owner" : "tenant_approver";
+      r.approvals = [...(r.approvals ?? []), { approver: `${role}@acme-demo.example`, kind, decision: "approved", comment }];
+      if (r.access_mode === "read" || kind === "data_owner") {
+        r.state = "active";
+        r.decided_at = OBSERVED_AT;
+        accessGrants.push({
+          id: nextId("gr"),
+          request_id: r.id,
+          platform_id: r.platform_id,
+          state: "active",
+          granted_mode: r.access_mode,
+          granted_scope: r.scope,
+          expires_at: "2026-04-15T10:00:00Z",
+          next_review_at: "2026-03-15T10:00:00Z",
+        });
+      }
+      return { ...r };
+    },
+    rejectAccessRequest: async (id, comment) => {
+      requireWrite("approve");
+      const r = findRequest(id);
+      if (r.state !== "pending_approval") throw new ApiError(409, "conflict", "Request is not waiting for approval");
+      r.approvals = [...(r.approvals ?? []), { approver: `${role}@acme-demo.example`, kind: "tenant_approver", decision: "rejected", comment }];
+      r.state = "rejected";
+      r.decided_at = OBSERVED_AT;
+      return { ...r };
+    },
+    revokeAccessRequest: async (id) => {
+      requireWrite("approve");
+      const r = findRequest(id);
+      if (r.state !== "active" && r.state !== "review_due") throw new ApiError(409, "conflict", "Only an active grant can be revoked");
+      r.state = "revoked";
+      accessGrants.filter((g) => g.request_id === id).forEach((g) => (g.state = "revoked"));
+      return { ...r };
+    },
+    listAccessGrants: async () => {
+      requireSession();
+      return accessGrants.map((g) => ({ ...g }));
     },
     listAuditEvents: async (resourceType) => {
       requireSession();

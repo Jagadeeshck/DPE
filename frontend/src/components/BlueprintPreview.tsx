@@ -5,7 +5,7 @@ export function BlueprintPreview({
 }) {
   return (
     <div>
-      <h3>Blueprint Preview</h3>
+      <h2>Blueprint Preview</h2>
       <p>
         Secrets use <code>value_from_env</code>.
       </p>

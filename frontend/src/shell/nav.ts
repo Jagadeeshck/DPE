@@ -15,6 +15,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: "/delivery", label: "Delivery", min: "viewer" },
   { to: "/sre", label: "SRE", min: "viewer" },
   { to: "/incidents", label: "Incidents", min: "viewer" },
+  { to: "/connectors", label: "Connectors", min: "viewer" },
   { to: "/approvals", label: "Approvals", min: "approver" },
   { to: "/governance", label: "Governance", min: "approver" },
   { to: "/admin", label: "Admin", min: "admin" },

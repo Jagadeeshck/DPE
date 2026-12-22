@@ -1,6 +1,11 @@
 import { createContext, createElement, useContext } from "react";
 import type { ReactNode } from "react";
 import type {
+  AccessGrant,
+  AccessRequest,
+  AccessRequestInput,
+  ConnectorInfo,
+  ConnectorPlugin,
   Account,
   AccountInput,
   Connection,
@@ -144,6 +149,18 @@ export interface DpeClient {
   listPolicies(): Promise<Policy[]>;
   getUsage(): Promise<Usage>;
   listAuditEvents(resourceType?: string): Promise<AuditEvent[]>;
+  listConnectors(): Promise<ConnectorInfo[]>;
+  /** Assumption: GET /v1/connector-plugins lists installed plugins. The contract only has POST. */
+  listConnectorPlugins(): Promise<ConnectorPlugin[]>;
+  /** POST /v1/connector-plugins (multipart). The API rejects an invalid signature with 422 plugin_rejected. */
+  installConnectorPlugin(pkg: File, signature: File): Promise<ConnectorPlugin>;
+  listAccessRequests(): Promise<AccessRequest[]>;
+  createAccessRequest(input: AccessRequestInput): Promise<AccessRequest>;
+  getAccessRequest(id: string): Promise<AccessRequest>;
+  approveAccessRequest(id: string, comment?: string): Promise<AccessRequest>;
+  rejectAccessRequest(id: string, comment?: string): Promise<AccessRequest>;
+  revokeAccessRequest(id: string): Promise<AccessRequest>;
+  listAccessGrants(): Promise<AccessGrant[]>;
 }
 
 const ClientContext = createContext<DpeClient | null>(null);

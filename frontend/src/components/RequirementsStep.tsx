@@ -8,7 +8,7 @@ export function RequirementsStep({
 }) {
   return (
     <div>
-      <h3>Requirements</h3>
+      <h2>Requirements</h2>
       <input
         aria-label="data volume"
         type="number"

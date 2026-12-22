@@ -36,7 +36,7 @@ export function EnvironmentStep({
   };
   return (
     <div>
-      <h3>Environment and account</h3>
+      <h2>Environment and account</h2>
       <Field label="Environment" hint="Pick an existing environment or create one from the project step.">
         <select value={envId} onChange={(e) => onChange({ envId: e.target.value, accountId })}>
           <option value="">Create a new environment</option>
