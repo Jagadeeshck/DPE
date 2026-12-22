@@ -1,3 +1,4 @@
+# Tenant tags (dpe_tenant, dpe_project, dpe_environment) are merged in through local.dpe_tags (variables.tf).
 variable "grafana_workspace_name" {
   description = "Name for the managed Grafana workspace"
   type        = string
@@ -10,6 +11,7 @@ resource "aws_grafana_workspace" "grafana" {
   name                     = var.grafana_workspace_name
   authentication_providers = ["AWS_SSO"]
   permission_type          = "SERVICE_MANAGED"
+  tags                     = local.dpe_tags
 }
 
 resource "aws_opensearch_domain" "observability" {
@@ -30,10 +32,10 @@ resource "aws_opensearch_domain" "observability" {
   node_to_node_encryption {
     enabled = true
   }
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "Observability"
-  }
+  })
 }
 
 resource "aws_elasticsearch_domain" "observability" {
@@ -54,8 +56,8 @@ resource "aws_elasticsearch_domain" "observability" {
   node_to_node_encryption {
     enabled = true
   }
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "Observability"
-  }
+  })
 }

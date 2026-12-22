@@ -1,3 +1,4 @@
+# Tenant tags (dpe_tenant, dpe_project, dpe_environment) are merged in through local.dpe_tags (variables.tf).
 ###
 ### Self‑managed search cluster for observability and search
 ###
@@ -38,10 +39,10 @@ resource "aws_security_group" "search_self_managed" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "Search"
-  }
+  })
 }
 
 ## EC2 instances forming the self‑managed search cluster.  The number of
@@ -64,11 +65,11 @@ resource "aws_instance" "search_self_managed" {
     delete_on_termination = true
   }
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Name    = "dpe-search-${count.index}"
     Project = "DPE"
     Service = "Search"
-  }
+  })
 
   # TODO: Add `user_data` or provisioner scripts to install and configure
   # Elasticsearch or OpenSearch.  Alternatively use Ansible or Puppet roles

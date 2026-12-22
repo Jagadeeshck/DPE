@@ -1,3 +1,4 @@
+# Tenant tags (dpe_tenant, dpe_project, dpe_environment) are merged in through local.dpe_tags (variables.tf).
 #############################################
 # AWS Serverless Spark
 #
@@ -39,9 +40,9 @@ resource "aws_emrserverless_application" "spark" {
   #   memory = var.spark_maximum_memory
   # }
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project    = "DPE"
     Service    = "Spark"
     Deployment = "Serverless"
-  }
+  })
 }

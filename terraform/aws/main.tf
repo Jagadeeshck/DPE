@@ -1,3 +1,4 @@
+# Tenant tags (dpe_tenant, dpe_project, dpe_environment) are merged in through local.dpe_tags (variables.tf).
 provider "aws" {
   region = var.aws_region
 }
@@ -20,6 +21,7 @@ resource "aws_security_group" "kafka" {
   count  = var.enable_kafka ? 1 : 0
   name   = "${var.kafka_cluster_name}-sg"
   vpc_id = var.vpc_id
+  tags   = local.dpe_tags
 
   egress {
     from_port   = 0
@@ -56,10 +58,10 @@ resource "aws_msk_cluster" "kafka" {
     }
   }
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "Kafka"
-  }
+  })
 }
 
 resource "aws_db_instance" "rdbms" {
@@ -75,10 +77,10 @@ resource "aws_db_instance" "rdbms" {
   skip_final_snapshot    = true
   storage_encrypted      = true
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "RDBMS"
-  }
+  })
 }
 
 #############################################
@@ -117,20 +119,20 @@ resource "aws_opensearch_domain" "elasticsearch" {
     enabled = true
   }
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "Elasticsearch"
-  }
+  })
 }
 
 resource "aws_s3_bucket" "object_storage" {
   count  = var.enable_object_storage ? 1 : 0
   bucket = var.bucket_name
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "ObjectStorage"
-  }
+  })
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "object_storage_encryption" {
@@ -170,10 +172,10 @@ resource "aws_emr_cluster" "spark" {
   service_role = var.emr_service_role
   log_uri      = var.emr_log_uri
 
-  tags = {
+  tags = merge(local.dpe_tags, {
     Project = "DPE"
     Service = "Spark"
-  }
+  })
 }
 
 # Optional Grafana workspace for observability
