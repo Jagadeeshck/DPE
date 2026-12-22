@@ -83,6 +83,31 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     analyzeIncident: (id) => post(`/v1/incidents/${enc(id)}/analyze`, {}),
     proposeRemediations: (id) => post(`/v1/incidents/${enc(id)}/remediations`, {}),
     createChangeRequest: (input) => post("/v1/change-requests", input),
+    listChangeRequests: () => req("/v1/change-requests"),
+    getChangeRequest: (id) => req(`/v1/change-requests/${enc(id)}`),
+    getEvidence: (id) => req(`/v1/change-requests/${enc(id)}/evidence`),
+    buildImplementationPackage: (id) => post(`/v1/change-requests/${enc(id)}/package`, {}),
+    getImplementationPackage: (id) => req(`/v1/change-requests/${enc(id)}/package?format=json`),
+    createChangeTicket: (id, ticketRef) =>
+      post(`/v1/change-requests/${enc(id)}/ticket`, ticketRef ? { ticket_ref: ticketRef } : {}),
+    breakGlass: (id, reason) => post(`/v1/change-requests/${enc(id)}/break-glass`, { reason }),
+    getGovernanceProfile: (environmentId) => req(`/v1/governance/profiles/${enc(environmentId)}`),
+    putGovernanceProfile: (environmentId, profile) =>
+      req(`/v1/governance/profiles/${enc(environmentId)}`, { method: "PUT", body: profile }),
+    getPromotionPath: (projectId) => req(`/v1/projects/${enc(projectId)}/promotion-path`),
+    putPromotionPath: (projectId, path) =>
+      req(`/v1/projects/${enc(projectId)}/promotion-path`, { method: "PUT", body: path }),
+    listFreezes: () => req("/v1/freezes"),
+    createFreeze: (input) => post("/v1/freezes", input),
+    listDriftFindings: () => req("/v1/drift/findings"),
+    listConnections: () => req("/v1/connections"),
+    createConnection: (input) => post("/v1/connections", input),
+    verifyConnection: (id) => post(`/v1/connections/${enc(id)}/verify`, {}),
+    createAccount: (input) => post("/v1/accounts", input),
+    listPolicies: () => req("/v1/policies"),
+    getUsage: () => req("/v1/usage"),
+    listAuditEvents: (resourceType) =>
+      req(`/v1/audit/events${resourceType ? `?resource_type=${enc(resourceType)}` : ""}`),
   };
 }
 

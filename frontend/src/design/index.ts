@@ -10,6 +10,8 @@ export { Tabs } from "./components/Tabs";
 export type { TabItem } from "./components/Tabs";
 export { Table } from "./components/Table";
 export type { Column } from "./components/Table";
+export { SecretRefField, validateSecretName, SECRET_BACKENDS } from "./components/SecretRefField";
+export type { SecretRefDraft } from "./components/SecretRefField";
 export { Field } from "./components/Field";
 export { ThemeProvider, useTheme } from "./ThemeProvider";
 export { notice, OWNER, OWNER_SHORT, PRODUCT } from "./notice";

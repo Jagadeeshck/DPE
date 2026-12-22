@@ -289,7 +289,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 15.5 Build the fix flow
     - Incident detail, analysis with evidence links, remediation proposals, linked change request flow and cleared status
     - _Requirements: 12.7, 13.2, 13.3, 13.6, 11.8_
-  - [~] 15.6 Build governance and admin screens
+  - [x] 15.6 Build governance and admin screens
     - Governance profiles, promotion path, change requests with evidence, implementation package download and ServiceNow ticket creation, freezes, break-glass, drift findings, users and roles, connections, accounts, policies, quotas, channels, observability mode
     - _Requirements: 11.6, 18.1, 18.2, 18.4, 18.9, 18.11, 18.12, 18.17, 18.18, 18.19_
   - [~] 15.7 Write frontend tests

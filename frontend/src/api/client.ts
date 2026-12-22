@@ -2,6 +2,18 @@ import { createContext, createElement, useContext } from "react";
 import type { ReactNode } from "react";
 import type {
   Account,
+  AccountInput,
+  Connection,
+  ConnectionInput,
+  AuditEvent,
+  DriftFinding,
+  EvidenceBundle,
+  Freeze,
+  GovernanceProfile,
+  ImplementationPackage,
+  Policy,
+  PromotionPath,
+  Usage,
   AgentResult,
   AlertZeroMetrics,
   AnomalyJob,
@@ -107,6 +119,31 @@ export interface DpeClient {
   analyzeIncident(id: string): Promise<AgentResult>;
   proposeRemediations(id: string): Promise<RemediationAction[]>;
   createChangeRequest(input: ChangeRequestInput): Promise<ChangeRequest>;
+  /** Assumption: GET /v1/change-requests lists the tenant's change requests. */
+  listChangeRequests(): Promise<ChangeRequest[]>;
+  getChangeRequest(id: string): Promise<ChangeRequest>;
+  getEvidence(id: string): Promise<EvidenceBundle>;
+  buildImplementationPackage(id: string): Promise<ImplementationPackage>;
+  getImplementationPackage(id: string): Promise<ImplementationPackage>;
+  createChangeTicket(id: string, ticketRef?: string): Promise<ChangeRequest>;
+  breakGlass(id: string, reason: string): Promise<ChangeRequest>;
+  getGovernanceProfile(environmentId: string): Promise<GovernanceProfile>;
+  putGovernanceProfile(environmentId: string, profile: GovernanceProfile): Promise<GovernanceProfile>;
+  getPromotionPath(projectId: string): Promise<PromotionPath>;
+  putPromotionPath(projectId: string, path: PromotionPath): Promise<PromotionPath>;
+  /** Assumption: GET /v1/freezes lists freezes. The contract only has POST. */
+  listFreezes(): Promise<Freeze[]>;
+  createFreeze(input: Freeze): Promise<Freeze>;
+  /** Assumption: GET /v1/drift/findings. */
+  listDriftFindings(): Promise<DriftFinding[]>;
+  /** Assumption: GET /v1/connections lists connections. The contract only has POST. */
+  listConnections(): Promise<Connection[]>;
+  createConnection(input: ConnectionInput): Promise<Connection>;
+  verifyConnection(id: string): Promise<Check>;
+  createAccount(input: AccountInput): Promise<Account>;
+  listPolicies(): Promise<Policy[]>;
+  getUsage(): Promise<Usage>;
+  listAuditEvents(resourceType?: string): Promise<AuditEvent[]>;
 }
 
 const ClientContext = createContext<DpeClient | null>(null);

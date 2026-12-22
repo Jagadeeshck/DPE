@@ -2,6 +2,16 @@ import { ApiError } from "./client";
 import type { DpeClient } from "./client";
 import type {
   Account,
+  AuditEvent,
+  ChangeRequest,
+  Connection,
+  DriftFinding,
+  Freeze,
+  GovernanceProfile,
+  ImplementationPackage,
+  Policy,
+  PromotionPath,
+  Usage,
   AnomalyJob,
   DeliveryRun,
   GatewayResult,
@@ -182,6 +192,30 @@ const MOCK_POLICIES: PolicyResult[] = [
   { rule_id: "cost.budget", severity: "warning", passed: false, message: "Estimate is above 80% of budget", remediation: "Reduce retention or pick a smaller tier." },
 ];
 const planOutputs = () => ({ plan_summary: { add: 6, change: 1, destroy: 0 }, cost_estimate: { monthly: 1240, currency: "USD" } });
+const MOCK_CONNECTIONS: Connection[] = [
+  { id: "conn-1", provider_id: "aws", secret_ref: { backend: "aws_secrets_manager", name: "dpe/aws-role", scope: MOCK_TENANT }, status: "verified", verified_at: OBSERVED_AT },
+  { id: "conn-2", provider_id: "gcp", secret_ref: { backend: "gcp_secret_manager", name: "dpe-gcp-wif", scope: MOCK_TENANT }, status: "unverified" },
+];
+const MOCK_TENANT_POLICIES: Policy[] = [
+  { id: "tags.required", scope: "default", severity: "blocking", non_overridable: true, rule: { require_tags: ["dpe_tenant", "dpe_project", "dpe_environment"] } },
+  { id: "network.private_default", scope: "default", severity: "blocking", non_overridable: true, rule: { public_access: false } },
+  { id: "cost.budget", scope: "tenant", severity: "warning", rule: { max_monthly_usd: 2000 } },
+];
+const MOCK_DRIFT: DriftFinding[] = [
+  { id: "drift-1", environment_id: "env-prod", resource: "aws_s3_bucket.lake_raw", summary: "Versioning was disabled outside DPE", detected_at: OBSERVED_AT },
+];
+const MOCK_USAGE: Usage = {
+  records: [{ kind: "deployment_runs", quantity: 12, ts: OBSERVED_AT }],
+  quotas: [
+    { name: "environments", limit: 10, used: 2 },
+    { name: "deployment_runs_per_month", limit: 200, used: 12 },
+  ],
+};
+const MOCK_EVIDENCE_CONTENT = {
+  plan_run_id: "run-seed",
+  approvals: [{ approver: "approver@acme-demo.example", decision: "approved" }],
+  policy_results: [{ rule_id: "tags.required", passed: true }],
+};
 export interface MockOptions {
   /** Gateway scenario for every /v1/observability/* read. Default "ok". */
   gateway?: "ok" | "degraded" | "unsupported_version";
@@ -216,6 +250,23 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
   const standing: StandingApproval[] = [
     { id: "sa-seed", created_by: "admin@acme-demo.example", scope: { environment_ids: ["env-dev"] }, risk_ceiling: "low", expires_at: "2026-12-31T00:00:00Z", max_uses: 5, uses: 1 },
   ];
+  const profiles = new Map<string, GovernanceProfile>([
+    ["env-dev", { required_approvals: 0 }],
+    ["env-prod", { required_approvals: 2, require_ticket: true, ticket_system: "servicenow", allow_standing_approvals: false, allowed_windows: [{ start: "2026-02-01T22:00:00Z", end: "2026-02-02T04:00:00Z" }] }],
+  ]);
+  const promotion = new Map<string, PromotionPath>([["proj-demo", { ordered_environment_ids: ["env-dev", "env-prod"] }]]);
+  const freezes: Freeze[] = [{ environment_ids: ["env-prod"], start: "2026-12-20T00:00:00Z", end: "2027-01-02T00:00:00Z", reason: "Year end freeze" }];
+  const changeRequests: ChangeRequest[] = [
+    { id: "cr-1", environment_id: "env-prod", kind: "standard", state: "awaiting_approval", blueprint_version: 1, plan_run_id: "run-seed", unmet_conditions: ["approvals", "ticket"], evidence_ref: "ev-1", evidence_checksum: "sha256:9f2c" },
+    { id: "cr-2", environment_id: "env-dev", kind: "standard", state: "applied", blueprint_version: 1, plan_run_id: "run-seed", ticket_ref: "CHG0010001", evidence_ref: "ev-2", evidence_checksum: "sha256:41ab" },
+  ];
+  const connections = [...MOCK_CONNECTIONS];
+  const accounts = [...MOCK_ACCOUNTS];
+  const findCr = (id: string) => {
+    const cr = changeRequests.find((c) => c.id === id);
+    if (!cr) throw new ApiError(404, "not_found");
+    return cr;
+  };
   const gateway = <T>(data: T | undefined): GatewayResult<T> => {
     const status = options.gateway ?? "ok";
     return status === "ok" ? { observability_status: "ok", data } : { observability_status: status };
@@ -350,11 +401,11 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
     },
     listAccounts: async () => {
       requireSession();
-      return MOCK_ACCOUNTS;
+      return [...accounts];
     },
     verifyAccount: async (id) => {
       requireSession();
-      const ok = MOCK_ACCOUNTS.find((a) => a.id === id)?.status === "verified";
+      const ok = accounts.find((a) => a.id === id)?.status === "verified";
       return { ok, checks: [{ name: "assume_role", ok, message: ok ? "Role assumed" : "Account not verified" }] };
     },
     putStateBackend: async (environmentId, input) => {
@@ -461,7 +512,122 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
     },
     createChangeRequest: async (input) => {
       requireWrite();
-      return { id: nextId("cr"), kind: "standard", state: "draft", ...input };
+      const cr: ChangeRequest = { id: nextId("cr"), kind: "standard", state: "draft", ...input };
+      changeRequests.push(cr);
+      return cr;
+    },
+    listChangeRequests: async () => {
+      requireSession();
+      return changeRequests.map((c) => ({ ...c }));
+    },
+    getChangeRequest: async (id) => {
+      requireSession();
+      return { ...findCr(id) };
+    },
+    getEvidence: async (id) => {
+      requireSession();
+      const cr = findCr(id);
+      return {
+        checksum: cr.evidence_checksum ?? "sha256:none",
+        content: { change_request_id: id, ...MOCK_EVIDENCE_CONTENT },
+        notice: "Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.",
+      };
+    },
+    buildImplementationPackage: async (id): Promise<ImplementationPackage> => {
+      requireWrite("approve");
+      const cr = findCr(id);
+      return { id: `pkg-${id}`, change_request_id: id, version: 1, content: { steps: ["plan", "approve", "apply"] }, checksum: "sha256:77d0", ticket_ref: cr.ticket_ref };
+    },
+    getImplementationPackage: async (id): Promise<ImplementationPackage> => {
+      requireSession();
+      const cr = findCr(id);
+      return { id: `pkg-${id}`, change_request_id: id, version: 1, content: { steps: ["plan", "approve", "apply"] }, checksum: "sha256:77d0", ticket_ref: cr.ticket_ref };
+    },
+    createChangeTicket: async (id, ticketRef) => {
+      requireWrite("approve");
+      const cr = findCr(id);
+      cr.ticket_ref = ticketRef ?? "CHG0010099";
+      cr.unmet_conditions = cr.unmet_conditions?.filter((c) => c !== "ticket");
+      return { ...cr };
+    },
+    breakGlass: async (id, reason) => {
+      requireWrite("approve");
+      if (!reason.trim()) throw new ApiError(422, "reason_required", "A reason is required");
+      const cr = findCr(id);
+      Object.assign(cr, { kind: "break_glass", state: "approved", reason, unmet_conditions: [] });
+      return { ...cr };
+    },
+    getGovernanceProfile: async (environmentId) => {
+      requireSession();
+      const p = profiles.get(environmentId);
+      if (!p) throw new ApiError(404, "not_found");
+      return { ...p };
+    },
+    putGovernanceProfile: async (environmentId, profile) => {
+      requireWrite("admin");
+      profiles.set(environmentId, profile);
+      return { ...profile };
+    },
+    getPromotionPath: async (projectId) => {
+      requireSession();
+      const p = promotion.get(projectId);
+      if (!p) throw new ApiError(404, "not_found");
+      return { ordered_environment_ids: [...p.ordered_environment_ids] };
+    },
+    putPromotionPath: async (projectId, path) => {
+      requireWrite("admin");
+      promotion.set(projectId, path);
+      return path;
+    },
+    listFreezes: async () => {
+      requireSession();
+      return [...freezes];
+    },
+    createFreeze: async (input) => {
+      requireWrite("admin");
+      freezes.push(input);
+      return input;
+    },
+    listDriftFindings: async () => {
+      requireSession();
+      return MOCK_DRIFT;
+    },
+    listConnections: async () => {
+      requireSession();
+      return [...connections];
+    },
+    createConnection: async (input) => {
+      requireWrite("admin");
+      const c: Connection = { ...input, id: nextId("conn"), status: "unverified" };
+      connections.push(c);
+      return c;
+    },
+    verifyConnection: async (id) => {
+      requireSession();
+      const ok = connections.find((c) => c.id === id)?.status === "verified";
+      return { ok, checks: [{ name: "secret_resolves", ok, message: ok ? "Reference resolves" : "Connection not verified" }] };
+    },
+    createAccount: async (input) => {
+      requireWrite("admin");
+      const a: Account = { ...input, id: nextId("acct"), status: "unverified" };
+      accounts.push(a);
+      return a;
+    },
+    listPolicies: async () => {
+      requireSession();
+      return MOCK_TENANT_POLICIES;
+    },
+    getUsage: async (): Promise<Usage> => {
+      requireSession();
+      return MOCK_USAGE;
+    },
+    listAuditEvents: async (resourceType) => {
+      requireSession();
+      const events: AuditEvent[] = [
+        { id: "au-1", seq: 1, tenant_id: MOCK_TENANT, actor_type: "user", actor_id: "admin@acme-demo.example", action: "environment.create", resource_type: "environment", resource_id: "env-dev", ts: OBSERVED_AT, hash: "h1a2b3" },
+        { id: "au-2", seq: 2, tenant_id: MOCK_TENANT, actor_type: "user", actor_id: "approver@acme-demo.example", action: "deployment.approve", resource_type: "deployment", resource_id: "run-seed", ts: OBSERVED_AT, prev_hash: "h1a2b3", hash: "h4d5e6" },
+      ];
+      return events.filter((e) => !resourceType || e.resource_type === resourceType);
     },
   };
 }

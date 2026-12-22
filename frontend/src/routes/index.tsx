@@ -1,5 +1,18 @@
 import { Link, Route, Routes } from "react-router-dom";
 import { RequireRole } from "../auth/RequireRole";
+import AdminLayout from "../features/admin/AdminLayout";
+import AuditPage from "../features/admin/AuditPage";
+import ConnectionsPage from "../features/admin/ConnectionsPage";
+import PoliciesPage from "../features/admin/PoliciesPage";
+import SettingsPage from "../features/admin/SettingsPage";
+import UsagePage from "../features/admin/UsagePage";
+import UsersPage from "../features/admin/UsersPage";
+import ChangeRequestDetailPage from "../features/governance/ChangeRequestDetailPage";
+import ChangeRequestsPage from "../features/governance/ChangeRequestsPage";
+import DriftPage from "../features/governance/DriftPage";
+import FreezesPage from "../features/governance/FreezesPage";
+import GovernanceLayout from "../features/governance/GovernanceLayout";
+import ProfilesPage from "../features/governance/ProfilesPage";
 import ApprovalsPage from "../features/approvals/ApprovalsPage";
 import DeliveryPage from "../features/delivery/DeliveryPage";
 import SrePage from "../features/delivery/SrePage";
@@ -80,6 +93,35 @@ export function AppRoutes() {
             </RequireRole>
           }
         />
+        <Route
+          path="governance"
+          element={
+            <RequireRole min="approver">
+              <GovernanceLayout />
+            </RequireRole>
+          }
+        >
+          <Route index element={<ProfilesPage />} />
+          <Route path="change-requests" element={<ChangeRequestsPage />} />
+          <Route path="change-requests/:id" element={<ChangeRequestDetailPage />} />
+          <Route path="freezes" element={<FreezesPage />} />
+          <Route path="drift" element={<DriftPage />} />
+        </Route>
+        <Route
+          path="admin"
+          element={
+            <RequireRole min="admin">
+              <AdminLayout />
+            </RequireRole>
+          }
+        >
+          <Route index element={<UsersPage />} />
+          <Route path="connections" element={<ConnectionsPage />} />
+          <Route path="policies" element={<PoliciesPage />} />
+          <Route path="usage" element={<UsagePage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="audit" element={<AuditPage />} />
+        </Route>
         <Route path="forbidden" element={<ForbiddenPage />} />
         <Route path="*" element={<NotFoundPage />} />
       </Route>

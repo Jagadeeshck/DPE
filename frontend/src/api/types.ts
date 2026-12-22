@@ -42,6 +42,8 @@ export interface Me {
   permissions: Permission[];
   /** Tenant setting `refresh_interval` in seconds. Absent means the console default (15). */
   refresh_interval?: number;
+  /** Assumption: tenant setting `observability_mode` is echoed by GET /v1/me. Absent means not reported. */
+  observability_mode?: "shared" | "dedicated";
 }
 
 export interface ApiErrorBody {
@@ -459,4 +461,42 @@ export interface ChangeRequestInput {
 export interface AgentResult {
   output: Record<string, unknown>;
   fallback: boolean;
+}
+
+export interface ConnectionInput {
+  provider_id: string;
+  secret_ref: SecretRef;
+  metadata?: Record<string, unknown>;
+}
+export type Connection = ConnectionInput & { id: string; status: string; verified_at?: string };
+export interface AccountInput {
+  provider_id: string;
+  external_id: string;
+  connection_id: string;
+}
+export interface Policy {
+  id: string;
+  scope?: "default" | "tenant";
+  severity: "info" | "warning" | "blocking";
+  non_overridable?: boolean;
+  rule: Record<string, unknown>;
+}
+export interface PromotionPath {
+  ordered_environment_ids: string[];
+}
+export interface ImplementationPackage {
+  id: string;
+  change_request_id: string;
+  version: number;
+  content: Record<string, unknown>;
+  checksum: string;
+  ticket_ref?: string;
+}
+/** Assumption: GET /v1/drift/findings. Drift detection only reports, it never applies. */
+export interface DriftFinding {
+  id: string;
+  environment_id: string;
+  resource: string;
+  summary: string;
+  detected_at: string;
 }

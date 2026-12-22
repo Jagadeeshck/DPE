@@ -339,3 +339,23 @@ a.dpe-button {
 .dpe-dl dd {
   margin: 0 0 var(--dpe-space-2);
 }
+.dpe-check {
+  display: flex;
+  align-items: center;
+  gap: var(--dpe-space-2);
+  margin: var(--dpe-space-2) 0;
+}
+.dpe-pre {
+  overflow: auto;
+  max-height: 20rem;
+  padding: var(--dpe-space-3);
+  background: var(--dpe-surface-raised);
+  border: 1px solid var(--dpe-border);
+  border-radius: var(--dpe-radius-sm);
+}
+.dpe-secretref {
+  border: 1px solid var(--dpe-border);
+  border-radius: var(--dpe-radius-sm);
+  margin: var(--dpe-space-3) 0;
+  padding: var(--dpe-space-3);
+}
