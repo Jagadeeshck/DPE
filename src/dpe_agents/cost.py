@@ -15,7 +15,8 @@ class CostAgent(BaseAgent):
         drivers = [c.name for c in blueprint.components if c.name in {"kafka", "spark", "elasticsearch"}]
         if summary.normalized_requirement.retention_days and summary.normalized_requirement.retention_days > 180:
             drivers.append("retention")
-        if summary.normalized_requirement.availability_target and "99.9" in summary.normalized_requirement.availability_target:
+        availability = summary.normalized_requirement.availability_target
+        if availability and "99.9" in availability:
             drivers.append("high availability")
 
         size = "low"

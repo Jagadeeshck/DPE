@@ -9,6 +9,7 @@ from dpe_agents.models import AgentResult, GeneratedConfig, PlatformBlueprint
 
 class IaCAgent(BaseAgent):
     name = "iac"
+    permissions = frozenset({"read", "generate"})
     description = "Generates DPE config from blueprint using secret references."
 
     def run(self, context: dict) -> AgentResult:

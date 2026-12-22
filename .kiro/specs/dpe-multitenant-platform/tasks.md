@@ -245,7 +245,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [~] 12.1 Implement incident intake and remediation flow
     - Signed DataObs webhook mapped to tenant; incident list; remediation creates a normal change request; link run to incident; notification channels without secrets; day-2 operations as blueprint changes
     - _Requirements: 13.1, 13.3, 13.4, 13.5, 13.7, 13.8_
-  - [~] 12.2 Extend the agent layer
+  - [x] 12.2 Extend the agent layer
     - Persist agent tasks, audit every call, `LLMProvider` abstraction with redaction and deterministic fallback, `IncidentAnalysisAgent`, `RemediationAgent`, permission allowlist read, generate, validate
     - _Requirements: 8.8, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 12.7, 13.2_
   - [ ]* 12.3 Write property test that agents cannot apply

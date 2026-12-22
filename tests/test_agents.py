@@ -41,7 +41,9 @@ def test_workflow_does_not_include_apply_or_terraform_actions():
     )
 
     result = orchestrator.run_design_workflow(requirement)
-    audit_text = " ".join(action.action.lower() + " " + action.output_summary.lower() for action in result.audit_actions)
+    audit_text = " ".join(
+        action.action.lower() + " " + action.output_summary.lower() for action in result.audit_actions
+    )
     assert "deploy" not in audit_text
     assert "apply" not in audit_text
     assert "terraform" not in audit_text

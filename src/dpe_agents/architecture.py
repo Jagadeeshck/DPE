@@ -8,6 +8,7 @@ _ALLOWED = {"kafka", "rdbms", "elasticsearch", "object_storage", "spark"}
 
 class ArchitectureAgent(BaseAgent):
     name = "architecture"
+    permissions = frozenset({"read", "generate"})
     description = "Converts requirements into a deterministic platform blueprint."
 
     def run(self, context: dict) -> AgentResult:

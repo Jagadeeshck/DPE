@@ -20,7 +20,9 @@ class AgentOrchestrator:
         self.iac_agent = IaCAgent()
         self.validation_agent = ValidationAgent()
 
-    def _record(self, agent_name: str, action: str, input_summary: str, output_summary: str, requires_approval: bool = False) -> None:
+    def _record(
+        self, agent_name: str, action: str, input_summary: str, output_summary: str, requires_approval: bool = False
+    ) -> None:
         self.audit_log.append(
             AgentAction.build(agent_name, action, input_summary, output_summary, requires_approval=requires_approval)
         )
@@ -30,7 +32,9 @@ class AgentOrchestrator:
         self._record("requirement", "normalize", "raw requirement input", req_res.summary)
 
         arch_res = self.architecture_agent.run({"requirement_summary": req_res.result})
-        self._record("architecture", "blueprint", "normalized requirement", arch_res.summary, arch_res.result.requires_approval)
+        self._record(
+            "architecture", "blueprint", "normalized requirement", arch_res.summary, arch_res.result.requires_approval
+        )
 
         sec_res = self.security_agent.run({"requirement_summary": req_res.result, "blueprint": arch_res.result})
         self._record("security", "review", "blueprint + requirements", sec_res.summary)
@@ -45,7 +49,10 @@ class AgentOrchestrator:
         self._record("validation", "validate_config", "generated config", val_res.summary)
 
         approval_reasons = [f.message for f in sec_res.result if f.requires_approval]
-        if arch_res.result.requires_approval and "Production workflow requires explicit approval." not in approval_reasons:
+        if (
+            arch_res.result.requires_approval
+            and "Production workflow requires explicit approval." not in approval_reasons
+        ):
             approval_reasons.append("Production workflow requires explicit approval.")
 
         return AgentWorkflowResult(

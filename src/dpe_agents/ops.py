@@ -13,11 +13,17 @@ class OpsAgent(BaseAgent):
         error = (context.get("error") or "").lower()
         suggestions = []
         if "accessdenied" in logs or "permission" in error:
-            suggestions.append("Verify IAM/RBAC permissions for Terraform and configuration management execution roles.")
+            suggestions.append(
+                "Verify IAM/RBAC permissions for Terraform and configuration management execution roles."
+            )
         if "timeout" in logs:
-            suggestions.append("Review network reachability, security groups, and service quotas; then retry plan/apply.")
+            suggestions.append(
+                "Review network reachability, security groups, and service quotas; then retry plan/apply."
+            )
         if "invalid" in error or "validation" in logs:
             suggestions.append("Run configuration validation and fix schema/secret reference issues before deployment.")
         if not suggestions:
-            suggestions.append("Collect Terraform plan output and agent audit events, then triage by failing component.")
+            suggestions.append(
+                "Collect Terraform plan output and agent audit events, then triage by failing component."
+            )
         return AgentResult({"suggestions": suggestions}, "Ops remediation suggestions generated")
