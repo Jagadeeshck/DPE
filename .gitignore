@@ -54,3 +54,7 @@ coverage.xml
 *.key
 config/*.yaml
 !config/config.example.yaml
+
+# Workflow task notes and git worktrees (local only)
+.agents/
+.worktrees/
