@@ -1097,8 +1097,8 @@ class _PackageRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
-    def create(self, change_request_id: str, content: dict[str, Any],
-               checksum: str) -> ImplementationPackageRecord | None:
+    def create(self, change_request_id: str, content: dict[str, Any], checksum: str,
+               expected_version: int | None = None) -> ImplementationPackageRecord | None:
         with self.s.write() as conn:
             cr = self.s.get(conn, "change_requests", change_request_id, ChangeRequestRecord)
             if cr is None:
@@ -1106,6 +1106,8 @@ class _PackageRepo:
             version = conn.execute(text("SELECT coalesce(max(version), 0) FROM implementation_packages "
                                         "WHERE tenant_id = :t AND change_request_id = :c"),
                                    {"t": self.s.tenant_id, "c": cr.id}).scalar_one() + 1
+            if expected_version is not None and expected_version != version:
+                raise ConflictError("package version changed")
             record = ImplementationPackageRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
                                                  change_request_id=cr.id, version=version, content=content,
                                                  checksum=checksum)

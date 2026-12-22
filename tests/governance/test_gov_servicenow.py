@@ -22,7 +22,7 @@ TERMINAL = {"closed", "cancelled"}
 instants = st.datetimes(min_value=datetime(2030, 1, 1), max_value=datetime(2030, 1, 4), timezones=st.just(UTC))
 
 
-# Feature: dpe-multitenant-platform, Property 33: Production apply requires a valid ServiceNow ticket
+# Feature: dpe-multitenant-platform, Property 33: ServiceNow ticket gate
 @settings(max_examples=300, deadline=None)
 @given(
     state=st.sampled_from(STATES),
@@ -273,6 +273,21 @@ def test_unreachable_ticket_system_blocks_apply_but_not_valid_break_glass(world,
     )
     assert resp.status_code == 200, resp.text
     assert apply(world, run, change_request_id=cr["id"]).status_code == 202
+
+
+def test_reads_reuse_a_recent_ticket_check_but_apply_always_checks_live(world, clock, runner) -> None:
+    fake = FakeServiceNow()
+    env, run, cr = _prod(world, clock, runner, fake)
+    _ticket(fake, cr)
+    world.services.ticket_cache_seconds = 60.0
+    url = f"/v1/change-requests/{cr['id']}"
+    before = fake.lookups
+    for _ in range(3):
+        assert world.client.get(url, headers=world.headers("a", "viewer")).json()["unmet_conditions"] == []
+    assert fake.lookups - before == 1
+    fake.reachable = False  # the cached display result is served, but the apply gate does not use the cache
+    assert world.client.get(url, headers=world.headers("a")).json()["unmet_conditions"] == []
+    assert apply(world, run, change_request_id=cr["id"]).json()["detail"]["code"] == "ticket_unverified"
 
 
 def test_default_factory_resolves_the_token_from_the_secret_ref_inside_the_call(world, clock, runner) -> None:

@@ -1,6 +1,6 @@
 # Governance Contract
 
-- **Version:** 1.1.0
+- **Version:** 1.1.1
 - **Producer:** WS1 (`src/dpe_api/governance/`)
 - **Consumers:** WS3 (enforces gate result before apply), WS7 (change windows suppress alerts, drift incidents, Night_Shift standing approvals), WS9
 - **Requirements:** 10, 18, 19, 20, 16.7
@@ -80,6 +80,14 @@ See `README.md` common rules. Additionally:
 
 - 1.0.2: clarification only. Quota enforcement for runs is atomic in both repositories.
 - 1.1.0: additive. (1) `ChangeRequest` in `GovernanceGate.evaluate(cr, profile, now)` is a frozen snapshot type in `dpe_api.governance.models`, hydrated by `GovernanceService.snapshot`; the stored record is `ChangeRequestRecord` in `dpe_store`. (2) `GET/PUT /v1/governance/profiles/default` reads and writes the tenant default profile (an environment profile wins, then the tenant default, then the built-in default; production is floored at one approval at resolve time). (3) `ChangeWindow.recurrence` accepts `null`, `daily` and `weekly`; other values are rejected with 422. (4) `ticket_invalid` and `ticket_unverified` are 409 codes of apply when the only unmet condition is `ticket`. (5) `check_apply` takes an optional `GovernanceInput`; `ApplyDecision` gains `unmet` and `detail` with defaults. (6) `TicketClient.create_change(pkg, kind)` takes the change request kind (break-glass creates an emergency change) and `get_change` returns `None` for an unknown ticket. (7) `GovernanceProfile.drift_schedule` accepts five-field cron with `*`, `*/n`, `a`, `a-b` and `a,b` items (day of week 0-6, 7 is Sunday); an invalid value is rejected with 422. (8) Finalisation: `GovernanceService.finalize(change_request_id)` closes a change request whose apply run is terminal (`succeeded` is `applied`, `failed`, `cancelled`), stores the evidence bundle and, for production with a `ticket_ref`, posts the outcome to the ticket. It is called lazily by `GET /v1/change-requests/{id}` and `GET /v1/change-requests/{id}/evidence`. **Hand-off to WS3:** the worker should call `finalize` when an apply run ends. (9) `GET /v1/change-requests/{id}/evidence` returns `{checksum, content, notice}` after recomputing the checksum (404 until the change request is closed). (10) Additive routes not yet in `rest-api-v1.yaml`: `PUT /v1/integrations/servicenow`, `POST` and `GET /v1/change-requests/{id}/package`, `POST /v1/change-requests/{id}/ticket`, the evidence route and the default profile route.
+- 1.1.1: clarification and additive behavior. (1) Finalisation moved out of the GET handlers: `GET /v1/change-requests/{id}` and `/evidence` are read-only. `POST /v1/deployments/apply` and `/destroy` run `finalize` as a background task after the run job when a change request is attached, and the worker (WS3) must call `finalize` for runs it executes. (2) `finalize` retries the ServiceNow outcome update of a closed production change request until the audit event `governance.ticket_updated` exists, so any later call completes a failed update. (3) Break-glass completion writes a `break_glass` audit event with `phase=completed` and notifies `break_glass.completed` from `finalize`. (4) Drift: the stored summary passes the `Redactor`, persistent drift in a production environment reuses its open Incident, and a failed check does not count as a check for the next due time. (5) `GET /v1/change-requests/{id}` serves a ticket check at most `ticket_cache_seconds` (15 s) old for `unmet_conditions`; the apply gate always checks live. (6) Package versions: the content version is checked against the store (`expected_version`, see repository 1.4.1).
+
+## Hand-offs not yet wired (tracked, not done)
+These behaviors exist as callable code and tests but nothing in the running system calls them yet. Requirements 18.11, 18.12 and 18.13 are met only when the owner wires them.
+- WS3: call `GovernanceService.finalize(change_request_id)` when a worker-run apply or destroy ends, and again on a periodic tick to retry a failed ServiceNow update.
+- WS3 and WS7: a scheduler that calls `DriftService.run_due(tenant_repo, runner, notifier)` per tenant, and a refresh-only `DriftRunner` (Terraform `plan -refresh-only`, never apply).
+- WS1 follow-up: a read route for drift findings (`GET /v1/drift-findings`, tenant-bound) once the UI needs it.
+
 ## Known limits (WS1)
 
 - Evidence bundles are stored in platform storage (the `evidence_bundles` table, row-level security per tenant, content redacted). Writing to the tenant's object storage and per-tenant encryption are not implemented.

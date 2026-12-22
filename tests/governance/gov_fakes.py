@@ -20,6 +20,8 @@ class FakeServiceNow:
 
     def __init__(self) -> None:
         self.reachable = True
+        self.fail_updates = False
+        self.lookups = 0
         self.tickets: dict[str, TicketState] = {}
         self.created: list[tuple[Any, Any]] = []
         self.updates: list[tuple[str, ChangeOutcome]] = []
@@ -41,11 +43,14 @@ class FakeServiceNow:
         return TicketRef(number=f"CHG{len(self.created):07d}")
 
     def get_change(self, ref: TicketRef) -> TicketState | None:
+        self.lookups += 1
         self._check()
         return self.tickets.get(ref.number)
 
     def update_change(self, ref: TicketRef, outcome: ChangeOutcome) -> None:
         self._check()
+        if self.fail_updates:
+            raise TicketSystemUnavailable("ticket update failed")
         self.updates.append((ref.number, outcome))
 
     def factory(self) -> Callable[[Any, Any], FakeServiceNow]:

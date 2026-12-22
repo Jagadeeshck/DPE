@@ -43,7 +43,7 @@ def world() -> World:
 @pytest.fixture
 def clock(world) -> Clock:
     clock = Clock()
-    services = GovernanceServices(clock=clock)
+    services = GovernanceServices(clock=clock, ticket_cache_seconds=0.0)
     world.client.app.dependency_overrides[get_governance_services] = lambda: services
     world.services = services
     return clock

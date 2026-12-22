@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.6.0
+- **Version:** 1.6.1
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -141,7 +141,7 @@ class IntegrationRepo(Protocol):
     def get(self, kind: str) -> IntegrationRecord | None: ...
     def list(self) -> list[IntegrationRecord]: ...
 class PackageRepo(Protocol):
-    def create(self, change_request_id: str, content: dict, checksum: str) -> ImplementationPackageRecord | None: ...
+    def create(self, change_request_id: str, content: dict, checksum: str, expected_version: int | None = None) -> ImplementationPackageRecord | None: ...  # ConflictError when expected_version is not the next version
     def get(self, package_id: str) -> ImplementationPackageRecord | None: ...
     def latest(self, change_request_id: str) -> ImplementationPackageRecord | None: ...
     def list(self, change_request_id: str) -> list[ImplementationPackageRecord]: ...
@@ -191,3 +191,4 @@ See `README.md` common rules. Additionally:
 - 1.4.0: add `state_backends` (`StateBackendRepo`) and `run_logs` (`RunLogRepo`) and the `jobs` queue table, which is used only by `dpe_worker` (migration 0005).
 - 1.5.0: add `remediations`, `notification_channels`, `dataobs_registrations` (with the platform lookup), `connector_integrations`, `access_requests`, `access_grants`, `platform_resources` and `connector_plugins`; add `IncidentState.cleared` and `Incident.environment_id` (migration 0006).
 - 1.6.0: add governance repositories (`governance_profiles`, `promotion_paths`, `change_requests`, `review_tasks`, `freezes`, `integrations`, `packages`, `evidence`, `drift_findings`) and migration 0007.
+- 1.6.1: `PackageRepo.create` takes an optional `expected_version` and raises `ConflictError` when the version the store would assign differs (additive).

@@ -243,8 +243,10 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
                                   enforce_quota=True)
     if run is None:
         raise not_found()
-    gov.after_apply_started(plan_run, run, action.value, payload.change_request_id)
+    change_request_id = gov.after_apply_started(plan_run, run, action.value, payload.change_request_id)
     background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint, action.value)
+    if change_request_id is not None:  # close the change request and store its evidence once the run ends
+        background_tasks.add_task(gov.finalize_quietly, change_request_id)
     return _run_body(run, state, redactor)
 
 

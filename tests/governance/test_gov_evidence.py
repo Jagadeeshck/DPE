@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from gov_fakes import FakeServiceNow
+from gov_fakes import FakeServiceNow, RecordingNotifier
 from gov_helpers import apply, approve, audit_actions, create_cr, ctx_for, plan_env, put_profile, setup_project
 from dpe.secrets import Redactor
 from dpe.tenancy import Role, TenantContext
@@ -234,14 +234,65 @@ def test_non_production_change_closes_without_a_ticket_update(world, clock, swit
     assert _get(world, cr["id"], "/evidence").status_code == 200
 
 
-def test_ticket_system_failure_does_not_undo_the_close(world, clock, switch) -> None:
+def _service(world) -> GovernanceService:
+    ctx = ctx_for(world)
+    return GovernanceService(world.repo, world.repo.for_tenant(ctx), ctx, TenantState(), world.services, Redactor())
+
+
+def test_ticket_system_failure_does_not_undo_the_close_and_is_retried(world, clock, switch) -> None:
     fake = FakeServiceNow()
     env, run, cr = _production(world, fake)
+    fake.fail_updates = True
     assert apply(world, run, change_request_id=cr["id"]).status_code == 202
-    fake.reachable = False
     assert _get(world, cr["id"]).json()["state"] == "applied"
     assert "governance.ticket_update_failed" in audit_actions(world) and fake.updates == []
+    assert "governance.ticket_updated" not in audit_actions(world)
     assert _get(world, cr["id"], "/evidence").status_code == 200
+    # GET never retries: it is read-only
+    assert _get(world, cr["id"]).status_code == 200 and fake.updates == []
+    # a later finalize (worker hook) retries the update until it succeeds, then stops
+    service = _service(world)
+    assert service.finalize(cr["id"]).state == ChangeRequestState.applied and fake.updates == []
+    fake.fail_updates = False
+    service.finalize(cr["id"])
+    service.finalize(cr["id"])
+    assert [(n, o.status) for n, o in fake.updates] == [("CHG1", "applied")]
+    assert audit_actions(world).count("governance.ticket_updated") == 1
+
+
+def test_get_is_read_only_for_a_run_that_ended_without_the_apply_route(world, clock, switch) -> None:
+    fake = FakeServiceNow()
+    env, run, cr = _production(world, fake)
+    repo = world.repo.for_tenant(ctx_for(world))
+    plan = repo.runs.get(run["id"])
+    apply_run = repo.runs.create(plan.blueprint_id, RunAction.apply, plan_run_id=plan.id)
+    repo.change_requests.update(cr["id"], apply_run_id=apply_run.id)
+    repo.runs.transition(apply_run.id, RunStatus.running)
+    repo.runs.transition(apply_run.id, RunStatus.succeeded)
+    for role in ("viewer", "admin"):
+        assert _get(world, cr["id"], role=role).json()["state"] == "open"
+        assert _get(world, cr["id"], "/evidence", role=role).status_code == 404
+    assert repo.evidence.get_for(cr["id"]) is None and fake.updates == []
+    assert _service(world).finalize(cr["id"]).state == ChangeRequestState.applied
+    assert _get(world, cr["id"], "/evidence").status_code == 200 and len(fake.updates) == 1
+
+
+def test_break_glass_completion_is_audited_and_notified(world, clock, switch) -> None:
+    fake = FakeServiceNow()
+    notifier = RecordingNotifier()
+    env, run, cr = _production(world, fake)
+    world.services.notifier = notifier
+    assert (
+        world.client.post(
+            f"/v1/change-requests/{cr['id']}/break-glass", json={"reason": "outage"}, headers=world.headers("a")
+        ).status_code
+        == 200
+    )
+    assert apply(world, run, change_request_id=cr["id"]).status_code == 202
+    assert [e for e, _ in notifier.events] == ["break_glass", "break_glass.apply", "break_glass.completed"]
+    assert notifier.events[-1][1]["outcome"] == "applied"
+    events = world.repo.for_tenant(ctx_for(world)).audit.list("change_request", cr["id"])
+    assert [e.metadata.get("phase") for e in events if e.action == "break_glass"] == [None, "completed"]
 
 
 def test_evidence_is_404_for_a_change_request_without_an_apply_run(world, clock, switch) -> None:

@@ -37,7 +37,7 @@ def _fresh(role: Role):
     return admin, service, record, notifier
 
 
-# Feature: dpe-multitenant-platform, Property 27: Break-glass requires admin approval and a reason
+# Feature: dpe-multitenant-platform, Property 27: Break-glass requirements
 @settings(max_examples=150, deadline=None)
 @given(role=st.sampled_from(list(Role)), reason=reasons)
 def test_service_accepts_break_glass_only_for_admin_with_a_reason(role, reason) -> None:

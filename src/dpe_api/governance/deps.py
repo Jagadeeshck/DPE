@@ -65,6 +65,10 @@ class GovernanceServices:
         default_factory=build_ticket_client_factory
     )
     notifier: Notifier = field(default_factory=NoopNotifier)
+    # Display-only cache of ticket checks (key: tenant, change request, ticket) so reads do not call ServiceNow each
+    # time. The apply path never reads it. Entries live ``ticket_cache_seconds`` of monotonic time.
+    ticket_cache_seconds: float = 15.0
+    ticket_cache: dict[tuple[str, str, str], tuple[float, Any]] = field(default_factory=dict)
 
 
 _services = GovernanceServices()

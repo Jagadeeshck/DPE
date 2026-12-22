@@ -1003,12 +1003,14 @@ class _PackageRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
-    def create(self, change_request_id: str, content: dict[str, Any],
-               checksum: str) -> ImplementationPackageRecord | None:
+    def create(self, change_request_id: str, content: dict[str, Any], checksum: str,
+               expected_version: int | None = None) -> ImplementationPackageRecord | None:
         def op() -> ImplementationPackageRecord | None:
             if self.s.get("change_requests", change_request_id, ChangeRequestRecord) is None:
                 return None
             latest = self.latest(change_request_id)
+            if expected_version is not None and expected_version != ((latest.version + 1) if latest else 1):
+                raise ConflictError("package version changed")
             record = ImplementationPackageRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
                                                  change_request_id=change_request_id,
                                                  version=(latest.version + 1) if latest else 1,

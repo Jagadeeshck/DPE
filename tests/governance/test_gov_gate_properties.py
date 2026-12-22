@@ -153,7 +153,7 @@ def test_valid_break_glass_skips_all_but_non_overridable_policy() -> None:
     assert GovernanceGate().evaluate(blocked, profile, NOW).unmet == ["policy"]
 
 
-# Feature: dpe-multitenant-platform, Property 27: Break-glass requires admin approval and a reason
+# Feature: dpe-multitenant-platform, Property 27: Break-glass requirements
 @settings(max_examples=200, deadline=None)
 @given(role=st.sampled_from(list(Role)), reason=reasons)
 def test_break_glass_accepted_only_for_admin_with_a_reason(role, reason) -> None:
@@ -161,7 +161,7 @@ def test_break_glass_accepted_only_for_admin_with_a_reason(role, reason) -> None
     assert validate_break_glass(reason, role) is expected
 
 
-# Feature: dpe-multitenant-platform, Property 28: Production requires at least one approval
+# Feature: dpe-multitenant-platform, Property 28: Production approval floor
 @settings(max_examples=200, deadline=None)
 @given(
     env_type=st.sampled_from(list(EnvironmentType)),

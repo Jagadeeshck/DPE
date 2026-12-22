@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from gov_fakes import RecordingNotifier
 from gov_helpers import put_profile, setup_project
+from dpe.secrets import Redactor
 from dpe.tenancy import Role, TenantContext
 from dpe_api.governance.drift import DriftResult, DriftService, due, next_after, validate_cron
 from dpe_api.governance.models import GovernanceProfile
@@ -119,6 +120,47 @@ def test_run_due_checks_only_environments_with_a_due_schedule() -> None:
     tenant_repo.governance_profiles.set(None, drift_schedule="0 0 * * *")
     DriftService(_clock(NOW + timedelta(days=1))).run_due(tenant_repo, runner, notifier)
     assert dev.id in runner.calls
+
+
+def test_persistent_production_drift_reuses_the_open_incident() -> None:
+    tenant_repo, (prod, dev) = _tenant()
+    notifier = RecordingNotifier()
+    for offset in range(3):
+        DriftService(_clock(NOW + timedelta(days=offset))).run_for_environment(
+            tenant_repo, prod, RefreshOnlyRunner(), notifier
+        )
+    assert len(tenant_repo.drift_findings.list(prod.id)) == 3 and len(tenant_repo.incidents.list()) == 1
+    assert len({payload["incident_id"] for _, payload in notifier.events}) == 1 and len(notifier.events) == 3
+    # a resolved incident is not reused: new drift opens a new one
+    tenant_repo.incidents.set_state(tenant_repo.incidents.list()[0].id, IncidentState.resolved)
+    DriftService(_clock(NOW + timedelta(days=4))).run_for_environment(tenant_repo, prod, RefreshOnlyRunner(), notifier)
+    assert len(tenant_repo.incidents.list()) == 2
+
+
+def test_the_stored_finding_summary_is_redacted() -> None:
+    secret = "tfstate-secret-value-42"
+    redactor = Redactor()
+    redactor.add_known(secret)
+
+    class LeakyRunner(RefreshOnlyRunner):
+        def refresh_only_plan(self, environment) -> DriftResult:
+            return DriftResult(True, {"changed": [f"endpoint={secret}"], "password": "plain-text-password"})
+
+    tenant_repo, (prod, dev) = _tenant()
+    finding = DriftService(_clock(NOW), redactor).run_for_environment(tenant_repo, prod, LeakyRunner())
+    stored = tenant_repo.drift_findings.list(prod.id)[0]
+    assert (
+        finding is not None and secret not in str(stored.summary) and "plain-text-password" not in str(stored.summary)
+    )
+
+
+def test_a_failed_check_does_not_delay_the_retry() -> None:
+    tenant_repo, (prod, dev) = _tenant()
+    tenant_repo.governance_profiles.set(prod.id, drift_schedule="0 * * * *", required_approvals=1)
+    assert DriftService(_clock(NOW)).run_due(tenant_repo, RefreshOnlyRunner(fail=True)) == []
+    runner = RefreshOnlyRunner()
+    assert len(DriftService(_clock(NOW + timedelta(minutes=5))).run_due(tenant_repo, runner)) == 1
+    assert runner.calls == [prod.id]
 
 
 def test_a_stored_invalid_schedule_is_skipped() -> None:

@@ -1,6 +1,7 @@
 """Governance service: builds gate snapshots from the repository and runs the governed apply check."""
 
 from __future__ import annotations
+import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
@@ -51,6 +52,8 @@ from dpe_store.models import (
 if TYPE_CHECKING:
     from dpe_api.governance.deps import GovernanceServices
 _PROFILE_FIELDS = tuple(GovernanceProfile.model_fields)
+_PACKAGE_BUILD_ATTEMPTS = 3
+TICKET_UPDATED = "governance.ticket_updated"
 _OUTCOMES = {
     RunStatus.succeeded: ChangeRequestState.applied,
     RunStatus.failed: ChangeRequestState.failed,
@@ -122,10 +125,24 @@ class GovernanceService:
             return None
         return record
 
-    def _ticket_check(self, record: ChangeRequestRecord | None) -> TicketCheck:
-        """Fetch the referenced ticket and run the pure ticket gate. An unreachable system gives ``unverified``."""
+    def _ticket_check(self, record: ChangeRequestRecord | None, cached: bool = False) -> TicketCheck:
+        """Fetch the referenced ticket and run the pure ticket gate. An unreachable system gives ``unverified``.
+
+        ``cached`` serves a recent result for display; the apply path always checks live.
+        """
         if record is None or not record.ticket_ref:
             return TicketCheck(status="absent")
+        if not cached:
+            return self._live_ticket_check(record)
+        key = (self.ctx.tenant_id, record.id, record.ticket_ref)
+        hit = self.services.ticket_cache.get(key)
+        if hit is not None and hit[0] > time.monotonic():
+            return hit[1]
+        check = self._live_ticket_check(record)
+        self.services.ticket_cache[key] = (time.monotonic() + self.services.ticket_cache_seconds, check)
+        return check
+
+    def _live_ticket_check(self, record: ChangeRequestRecord) -> TicketCheck:
         client = self.services.ticket_client_factory(self.tenant_repo, self.ctx)
         if client is None:
             return check_ticket(None, record.id, self.services.clock(), reachable=False)
@@ -143,6 +160,7 @@ class GovernanceService:
         record: ChangeRequestRecord | None,
         action: str,
         profile: GovernanceProfile | None = None,
+        cached_ticket: bool = False,
     ) -> ChangeRequest:
         """Hydrate the gate input. Without a change request this is an implicit standard change.
 
@@ -174,7 +192,7 @@ class GovernanceService:
             ticket=(
                 TicketCheck(status="absent")
                 if break_glass or (profile is not None and not profile.require_ticket)
-                else self._ticket_check(record)
+                else self._ticket_check(record, cached_ticket)
             ),
             blocking_policy_rule_ids=tuple(sorted({r["rule_id"] for r in blocking})),
             non_overridable_blocking_rule_ids=tuple(
@@ -200,7 +218,7 @@ class GovernanceService:
             return []
         now = self.services.clock()
         profile = self.effective_profile(environment, now)
-        snapshot = self.snapshot(plan_run, record, RunAction.apply.value, profile)
+        snapshot = self.snapshot(plan_run, record, RunAction.apply.value, profile, cached_ticket=True)
         result = GovernanceGate().evaluate(snapshot, profile, now)
         return list(result.unmet)
 
@@ -239,10 +257,11 @@ class GovernanceService:
 
     def after_apply_started(
         self, plan_run: DeploymentRun, apply_run: DeploymentRun, action: str, change_request_id: str | None = None
-    ) -> None:
+    ) -> str | None:
+        """Link the apply run to its change request. Returns the change request id to finalize, or None."""
         record = self._usable(plan_run, change_request_id)
         if record is None:
-            return
+            return None
         if record.apply_run_id is None:
             self.tenant_repo.change_requests.update(record.id, apply_run_id=apply_run.id)
         if record.kind == ChangeRequestKind.break_glass:
@@ -250,6 +269,7 @@ class GovernanceService:
                 "break_glass.apply", "change_request", record.id, {"run_id": apply_run.id, "action": action}
             )
             self._notify("break_glass.apply", record, {"run_id": apply_run.id, "action": action})
+        return record.id
 
     # Change requests ---------------------------------------------------------------------------------------
     def create_change_request(
@@ -363,11 +383,18 @@ class GovernanceService:
 
     def build_package(self, record: ChangeRequestRecord) -> ImplementationPackageRecord:
         """Build and store the next package version for the change request."""
-        latest = self.tenant_repo.packages.latest(record.id)
-        pkg = ImplementationPackageBuilder(self.redactor).build(
-            self._package_inputs(record, latest.version + 1 if latest else 1)
-        )
-        stored = self.tenant_repo.packages.create(record.id, pkg.to_table_json(), pkg.checksum())
+        stored = None
+        for _ in range(_PACKAGE_BUILD_ATTEMPTS):
+            latest = self.tenant_repo.packages.latest(record.id)
+            version = latest.version + 1 if latest else 1
+            pkg = ImplementationPackageBuilder(self.redactor).build(self._package_inputs(record, version))
+            try:  # the store refuses the row when a concurrent build took this version, so content and record agree
+                stored = self.tenant_repo.packages.create(
+                    record.id, pkg.to_table_json(), pkg.checksum(), expected_version=version
+                )
+            except ConflictError:
+                continue
+            break
         if stored is None:
             raise not_found()
         if record.ticket_ref:
@@ -407,11 +434,15 @@ class GovernanceService:
     def finalize(self, change_request_id: str) -> ChangeRequestRecord | None:
         """Close an open change request whose apply run is terminal and store its evidence bundle.
 
-        Safe to call repeatedly: a closed or still running change request is returned unchanged. The worker (WS3)
-        may call this when an apply run ends; ``GET /v1/change-requests/{id}`` calls it lazily.
+        Safe to call repeatedly: a still running change request is returned unchanged, and a closed one is returned
+        after a retry of its ServiceNow outcome update when that update has not succeeded yet. The apply route calls
+        this when the apply run ends; the worker (WS3) calls it for runs it executes. GET handlers never call it.
         """
         record = self.tenant_repo.change_requests.get(change_request_id)
-        if record is None or record.state in TERMINAL_CHANGE_REQUEST_STATES or record.apply_run_id is None:
+        if record is None or record.apply_run_id is None:
+            return record
+        if record.state in TERMINAL_CHANGE_REQUEST_STATES:
+            self._retry_ticket_update(record)
             return record
         apply_run = self.tenant_repo.runs.get(record.apply_run_id)
         if apply_run is None or apply_run.status not in TERMINAL_RUN_STATUSES:
@@ -426,8 +457,35 @@ class GovernanceService:
             return self.tenant_repo.change_requests.get(record.id)
         if closed is None:
             return None
+        if closed.kind == ChangeRequestKind.break_glass:
+            self._break_glass_completed(closed, outcome, apply_run)
         self._update_ticket(closed, outcome, stored.checksum)
         return closed
+
+    def _break_glass_completed(
+        self, record: ChangeRequestRecord, outcome: ChangeRequestState, apply_run: DeploymentRun
+    ) -> None:
+        """Requirement 18.10: the break_glass audit event and the notification when the apply completes."""
+        extra = {"run_id": apply_run.id, "phase": "completed", "outcome": outcome.value}
+        self.tenant_repo.audit.append("break_glass", "change_request", record.id, extra)
+        self._notify("break_glass.completed", record, extra)
+
+    def _retry_ticket_update(self, record: ChangeRequestRecord) -> None:
+        """Repeat the outcome update of a closed production change whose earlier update did not succeed."""
+        if not record.ticket_ref or record.evidence_checksum is None:
+            return
+        if any(e.action == TICKET_UPDATED for e in self.tenant_repo.audit.list("change_request", record.id)):
+            return
+        self._update_ticket(record, record.state, record.evidence_checksum)
+
+    def finalize_quietly(self, change_request_id: str) -> None:
+        """``finalize`` for a background task: a failure is audited, and a later ``finalize`` completes the work."""
+        try:
+            self.finalize(change_request_id)
+        except Exception as exc:  # the apply outcome is already recorded on the run
+            self.tenant_repo.audit.append(
+                "governance.finalize_failed", "change_request", change_request_id, {"error_type": type(exc).__name__}
+            )
 
     def _store_evidence(self, record: ChangeRequestRecord, apply_run: DeploymentRun) -> Any:
         plan_run = self.tenant_repo.runs.get(record.plan_run_id)
@@ -460,7 +518,10 @@ class GovernanceService:
         return stored
 
     def _update_ticket(self, record: ChangeRequestRecord, outcome: ChangeRequestState, checksum: str) -> None:
-        """Post the outcome to the ticket of a production change. A ticket-system failure never undoes the close."""
+        """Post the outcome to the ticket of a production change. A ticket-system failure never undoes the close.
+
+        Success is recorded as ``governance.ticket_updated``; without it a later ``finalize`` retries the update.
+        """
         environment = self.tenant_repo.environments.get(record.environment_id)
         if environment is None or environment.type != EnvironmentType.production or not record.ticket_ref:
             return
@@ -474,6 +535,9 @@ class GovernanceService:
                 ChangeOutcome(
                     status=outcome.value, summary=summary, evidence_link=f"/v1/change-requests/{record.id}/evidence"
                 ),
+            )
+            self.tenant_repo.audit.append(
+                TICKET_UPDATED, "change_request", record.id, {"ticket_ref": record.ticket_ref, "outcome": outcome.value}
             )
         except Exception as exc:  # TicketSystemUnavailable, a missing secret backend or an unexpected client error
             self.tenant_repo.audit.append(

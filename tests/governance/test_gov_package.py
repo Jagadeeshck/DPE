@@ -7,8 +7,11 @@ import json
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from gov_helpers import apply, approve, create_cr, plan_env, setup_project
+from gov_helpers import apply, approve, create_cr, ctx_for, plan_env, setup_project
 from dpe.notice import notice, notice_markdown
+from dpe.secrets import Redactor
+from dpe_api.governance.service import GovernanceService
+from dpe_api.tenant_state import TenantState
 from dpe_api.governance.servicenow.package import (
     CSV_PACKAGE_COLUMN,
     SECTIONS,
@@ -71,7 +74,7 @@ inputs = st.builds(
 )
 
 
-# Feature: dpe-multitenant-platform, Property 34: Implementation package contains every section and round-trips
+# Feature: dpe-multitenant-platform, Property 34: Implementation package completeness and round trip
 @settings(max_examples=200, deadline=None)
 @given(data=inputs)
 def test_package_has_every_section_and_round_trips_through_the_import_csv(data) -> None:
@@ -187,6 +190,28 @@ def test_package_routes_build_versions_and_serve_three_formats(world, clock, run
     md = world.client.get(url + "?format=md", headers=world.headers("a"))
     assert md.headers["content-type"].startswith("text/markdown") and md.text.endswith(notice_markdown())
     assert world.client.get(url + "?format=xml", headers=world.headers("a")).status_code == 422
+
+
+def test_a_concurrent_build_cannot_leave_content_and_record_with_different_versions(world, clock, runner) -> None:
+    ids, env, run, cr = _cr(world, runner)
+    ctx = ctx_for(world)
+    tenant_repo = world.repo.for_tenant(ctx)
+    service = GovernanceService(world.repo, tenant_repo, ctx, TenantState(), world.services, Redactor())
+    record = tenant_repo.change_requests.get(cr["id"])
+    assert service.build_package(record).version == 1
+    packages, raced = tenant_repo.packages, []
+    real_latest = packages.latest
+
+    def stale_once(change_request_id):  # a concurrent build stores version 2 right after this one read version 1
+        seen = real_latest(change_request_id)
+        if not raced:
+            raced.append(True)
+            packages.create(change_request_id, {"version": 2}, "other")
+        return seen
+
+    packages.latest = stale_once
+    stored = service.build_package(record)
+    assert raced and stored.version == 3 and stored.content["version"] == 3
 
 
 def test_package_collects_predecessor_evidence_and_the_applied_version_for_rollback(world, clock, runner) -> None:

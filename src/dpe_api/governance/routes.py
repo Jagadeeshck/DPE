@@ -201,7 +201,7 @@ def get_change_request(
     repo=Depends(get_repository),
     gov: GovernanceService = Depends(get_governance),
 ):
-    record = gov.finalize(change_request_id)
+    record = repo.for_tenant(ctx).change_requests.get(change_request_id)
     if record is None:
         raise not_found()
     return _change_request_body(record, gov)
@@ -212,11 +212,8 @@ def get_evidence(
     change_request_id: str,
     ctx: TenantContext = Depends(require(Permission.read)),
     repo=Depends(get_repository),
-    gov: GovernanceService = Depends(get_governance),
 ) -> dict[str, Any]:
     """The stored bundle, exported after its checksum is recomputed. 404 until the change request is closed."""
-    if gov.finalize(change_request_id) is None:
-        raise not_found()
     stored = repo.for_tenant(ctx).evidence.get_for(change_request_id)
     if stored is None:
         raise not_found()

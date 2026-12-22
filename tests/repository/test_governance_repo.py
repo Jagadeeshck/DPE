@@ -134,6 +134,11 @@ def test_package_versions_increment_and_ticket_ref(repo, ctx_a, cr_a):
     tagged = t.packages.set_ticket_ref(p2.id, "CHG0009")
     assert tagged.ticket_ref == "CHG0009" and t.packages.latest(cr_a.id) == tagged
     assert t.packages.create("missing", {}, "c") is None and t.packages.latest("missing") is None
+    # expected_version guards content that embeds its own version
+    with pytest.raises(ConflictError):
+        t.packages.create(cr_a.id, {"a": 3}, "c3", expected_version=2)
+    p3 = t.packages.create(cr_a.id, {"a": 3}, "c3", expected_version=3)
+    assert p3.version == 3 and t.packages.list(cr_a.id) == [p1, tagged, p3]
 
 
 def test_second_evidence_bundle_conflicts(repo, ctx_a, cr_a):

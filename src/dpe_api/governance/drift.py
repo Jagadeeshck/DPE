@@ -7,7 +7,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Protocol
-from dpe_store.models import DriftFindingRecord, Environment, EnvironmentType
+from dpe.secrets import Redactor
+from dpe_store.models import DriftFindingRecord, Environment, EnvironmentType, IncidentState
 
 # Cron subset ----------------------------------------------------------------------------------------------
 # Five fields: minute hour day-of-month month day-of-week (0 = Sunday). Items: *, */n, a, a-b, joined by commas.
@@ -115,13 +116,18 @@ CHECKED_ACTION = "drift.checked"
 
 
 class DriftService:
-    def __init__(self, clock: Any = None) -> None:
+    def __init__(self, clock: Any = None, redactor: Redactor | None = None) -> None:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.redactor = redactor or Redactor()
 
     def run_for_environment(
         self, tenant_repo: Any, environment: Environment, runner: DriftRunner, notifier: Any = None
     ) -> DriftFindingRecord | None:
-        """One refresh-only check. A non-empty diff records a finding; production also opens one high Incident."""
+        """One refresh-only check. A non-empty diff records a redacted finding.
+
+        Production also opens one high Incident, and reuses it while it stays open so persistent drift does not
+        open a new Incident on every check.
+        """
         now = _utc(self.clock())
         try:
             result = runner.refresh_only_plan(environment)
@@ -141,11 +147,11 @@ class DriftService:
         )
         if not result.has_diff:
             return None
-        finding = tenant_repo.drift_findings.create(environment.id, dict(result.summary))
+        finding = tenant_repo.drift_findings.create(environment.id, self.redactor.redact_mapping(dict(result.summary)))
         if finding is None:
             return None
         if environment.type == EnvironmentType.production:
-            incident = tenant_repo.incidents.create(
+            incident = self._open_incident(tenant_repo, environment) or tenant_repo.incidents.create(
                 "high",
                 f"Configuration drift detected in {environment.name}",
                 resource_id=environment.id,
@@ -181,11 +187,19 @@ class DriftService:
         return findings
 
     @staticmethod
+    def _open_incident(tenant_repo: Any, environment: Environment) -> Any | None:
+        for state in (IncidentState.open, IncidentState.acknowledged):
+            for incident in tenant_repo.incidents.list(state):
+                if incident.resource_id == environment.id and (incident.source_ref or "").startswith("drift:"):
+                    return incident
+        return None
+
+    @staticmethod
     def _last_checked(tenant_repo: Any, environment_id: str) -> datetime | None:
         checked = [
             datetime.fromisoformat(e.metadata["checked_at"])
             for e in tenant_repo.audit.list("environment", environment_id)
-            if e.action in (CHECKED_ACTION, "drift.check_failed") and e.metadata.get("checked_at")
+            if e.action == CHECKED_ACTION and e.metadata.get("checked_at")  # a failed check is retried next tick
         ]
         return max(checked) if checked else None
 

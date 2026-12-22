@@ -182,7 +182,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - `TicketClient` (create, get, update), tenant state and field mappings, ticket gate, package builder with JSON, import-set CSV and Markdown output, download when unconfigured
     - _Requirements: 18.8, 18.15, 18.16, 18.17, 18.18, 18.19, 18.20, 18.21_
   - [x] 10.3 Implement evidence bundles and drift detection
-    - Deviation: bundles are stored in platform storage only (no tenant object-storage write or per-tenant encryption yet). Finalisation is lazy (on `GET` of the change request or evidence) plus a public `GovernanceService.finalize` hook for WS3. Drift is a callable `DriftService.run_due`; its scheduler and refresh-only runner are supplied by the caller.
+    - Deviation: bundles are stored in platform storage only (no tenant object-storage write or per-tenant encryption yet). Finalisation runs as a background task of the apply and destroy routes, and `GovernanceService.finalize` is the hook WS3 calls for worker runs (GET handlers are read-only). Drift is a callable `DriftService.run_due`; its scheduler, the refresh-only runner and a findings read route are open hand-offs to WS3, WS7 and WS1, tracked in `docs/contracts/governance.md` under "Hand-offs not yet wired".
     - Bundle with checksum and export; scheduled refresh-only plan job; drift findings; production drift creates an incident and notification
     - _Requirements: 18.11, 18.12, 18.13_
   - [x]* 10.4 Write property test for governance gate completeness

@@ -320,9 +320,13 @@ class IntegrationRepo(Protocol):
 
 
 class PackageRepo(Protocol):
-    """Versions increment per change request starting at 1."""
-    def create(self, change_request_id: str, content: dict[str, Any],
-               checksum: str) -> ImplementationPackageRecord | None: ...
+    """Versions increment per change request starting at 1.
+
+    ``create`` with ``expected_version`` raises ``ConflictError`` when the version the store would assign differs,
+    so a caller that put the version into the content can rebuild after a concurrent build.
+    """
+    def create(self, change_request_id: str, content: dict[str, Any], checksum: str,
+               expected_version: int | None = None) -> ImplementationPackageRecord | None: ...
 
     def get(self, package_id: str) -> ImplementationPackageRecord | None: ...
     def latest(self, change_request_id: str) -> ImplementationPackageRecord | None: ...
