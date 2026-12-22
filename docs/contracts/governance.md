@@ -69,3 +69,10 @@ See `README.md` common rules. Additionally:
 
 - 1.0.0: initial version.
 - 1.0.1: add `check_apply`, the companion of `can_apply` that returns the 409 code (`approval_required`, `plan_stale`, `governance_blocked`). `can_apply` is `check_apply(...).allowed`. The gate is an optional hook.
+
+
+## Known limits (WS1)
+
+- `can_apply` compares the supplied `blueprint_version` with the plan run's recorded version. It does not detect a newer blueprint version created after the plan; the run executes the planned blueprint record.
+- Approval requires a stored policy evaluation for the plan run; a missing evaluation blocks approval (`policy_evaluation_missing`).
+- `apply` and `destroy` check the `concurrent_runs` quota. The check is not atomic until the PostgreSQL repository.

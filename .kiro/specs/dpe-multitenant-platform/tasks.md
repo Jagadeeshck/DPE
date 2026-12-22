@@ -53,12 +53,14 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
 
 - [ ] 3. Authentication, authorization and tenancy in the control plane [WS1]
   - [x] 3.1 Implement `TenantContext` and authenticators
+    - _Partial: Follow-up: provisioning of hashed tenant API tokens (only legacy env tokens work outside tests) and a JWKS fetcher for OIDC are not wired yet._
     - `OidcAuthenticator` with JWKS cache and group-to-role mapping, `TokenAuthenticator` with hashed tokens, legacy env token mapping to default tenant
     - _Requirements: 1.2, 2.1, 2.5, 2.6, 2.7, 21.2_
   - [x] 3.2 Implement permission matrix and request guards
     - `require(permission)`, separation of duties, suspended-tenant write block, tenant id mismatch rejection
     - _Requirements: 1.7, 1.8, 2.2, 2.3, 2.4_
   - [x] 3.3 Implement tenant, workspace, project and environment routes under `/v1` with legacy aliases
+    - _Partial: Follow-up: workspace and environment PUT/DELETE return 501 until the WS2 repository supports them. The default tenant cannot be suspended; a separate platform-operator role is a follow-up._
     - Default tenant when none configured; legacy `/projects`, `/deployments` routes keep working; append audit event on each mutation
     - _Requirements: 1.1, 1.5, 3.3, 21.1, 21.2_
   - [ ]* 3.4 Write property test for tenant context derivation
@@ -82,6 +84,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - Backends: AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, `env` (dev only); tenant-scoped references; redaction of logs, errors and outputs
     - _Requirements: 4.4, 4.5, 4.6, 4.7_
   - [x] 4.2 Implement connection and tenant account routes
+    - _Partial: Follow-up: `DefaultConnectionVerifier` is a scope and backend check only, with no read-only cloud call, and no cloud SecretBackend is registered yet, so non-env connections end `failed`._
     - Store only secret references; read-only verification before activation; supply-only accounts (no account creation); one account per environment; reject mismatched account on runs
     - _Requirements: 4.1, 4.2, 4.3, 4.8, 17.1, 17.2, 17.10_
   - [ ]* 4.3 Write property test for secret non-disclosure

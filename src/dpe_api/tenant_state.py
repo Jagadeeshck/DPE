@@ -38,6 +38,10 @@ class TenantState:
         with self._lock:
             self._evaluations.setdefault(tenant_id, {})[run_id] = [dict(r) for r in results]
 
+    def has_evaluation(self, tenant_id: str, run_id: str) -> bool:
+        with self._lock:
+            return run_id in self._evaluations.get(tenant_id, {})
+
     def get_evaluation(self, tenant_id: str, run_id: str) -> list[dict[str, Any]]:
         with self._lock:
             return [dict(r) for r in self._evaluations.get(tenant_id, {}).get(run_id, [])]

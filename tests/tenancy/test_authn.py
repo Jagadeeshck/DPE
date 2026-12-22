@@ -63,6 +63,7 @@ def repo():
 def oidc_tenant(repo):
     return repo.platform.tenants.create("acme", {
         "oidc_issuer": ISSUER,
+        "oidc_audience": "dpe-api",
         "idp_group_roles": {"dpe-viewers": "viewer", "dpe-builders": "builder", "dpe-admins": "admin"},
     })
 
@@ -152,3 +153,41 @@ def test_all_failures_return_identical_401(repo, oidc_tenant, monkeypatch):
     assert {r.status_code for r in responses} == {401}
     assert len({r.text for r in responses}) == 1
     assert client.get("/v1/me", headers={"Authorization": _bearer(["dpe-admins"])}).status_code == 200
+
+
+def test_oidc_tenant_without_audience_is_refused(repo):
+    repo.platform.tenants.create("noaud", {"oidc_issuer": ISSUER, "idp_group_roles": {"g": "admin"}})
+    with pytest.raises(AuthenticationError):
+        _oidc(repo).authenticate(_bearer(["g"]))
+
+
+def _rsa_verifier(monkeypatch):
+    jwt = pytest.importorskip("jwt")
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from dpe_api.authn import PyJwtVerifier
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk["kid"] = "k1"
+
+    class Jwks:
+        def get(self, issuer):
+            return [jwk]
+
+    return jwt, key, PyJwtVerifier(Jwks())
+
+
+@pytest.mark.parametrize("claims,audience", [
+    ({"iss": ISSUER, "sub": "u", "iat": 1, "aud": "dpe-api"}, "dpe-api"),
+    ({"iss": ISSUER, "sub": "u", "iat": 1, "exp": 4102444800, "aud": "other-app"}, "dpe-api"),
+    ({"iss": ISSUER, "sub": "u", "iat": 1, "exp": 4102444800, "aud": "dpe-api"}, None),
+])
+def test_pyjwt_verifier_rejects_missing_exp_wrong_or_unset_audience(monkeypatch, claims, audience):
+    jwt, key, verifier = _rsa_verifier(monkeypatch)
+    token = jwt.encode(claims, key, algorithm="RS256", headers={"kid": "k1"})
+    with pytest.raises(Exception):
+        verifier.verify(token, ISSUER, audience)
+    good = dict(claims, exp=4102444800, aud="dpe-api")
+    good_token = jwt.encode(good, key, algorithm="RS256", headers={"kid": "k1"})
+    if audience:
+        assert verifier.verify(good_token, ISSUER, audience)["sub"] == "u"

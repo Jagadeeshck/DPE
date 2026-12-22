@@ -72,6 +72,22 @@ def mask(data: Any, redactor: Redactor, plain_strings_only: bool = False) -> Any
     return data
 
 
+def _plaintext_secret_paths(data: Any, path: str = "") -> list[str]:
+    """Paths of non-empty string values under sensitive keys. SecretRef mappings are not strings and pass."""
+    found: list[str] = []
+    if isinstance(data, dict):
+        for key, value in data.items():
+            here = f"{path}.{key}" if path else str(key)
+            if _is_sensitive(key) and isinstance(value, str) and value:
+                found.append(here)
+            else:
+                found.extend(_plaintext_secret_paths(value, here))
+    elif isinstance(data, list):
+        for index, value in enumerate(data):
+            found.extend(_plaintext_secret_paths(value, f"{path}[{index}]"))
+    return found
+
+
 def _conflict(code: str, message: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": code, "message": message, **extra})
 
@@ -146,6 +162,10 @@ def _active_account_check(tenant_repo: Any, environment: Any, requested_account_
 def create_blueprint(payload: BlueprintCreate, ctx: TenantContext = Depends(require(Permission.write)),
                      repo=Depends(get_repository), redactor: Redactor = Depends(get_redactor)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
+    if _plaintext_secret_paths({"components": payload.components, "constraints": payload.constraints}):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail={"rule_id": "PLAINTEXT_SECRET",
+                                    "message": "Use a SecretRef mapping instead of a plaintext secret value"})
     blueprint = repo.for_tenant(ctx).blueprints.create_version(payload.project_id, payload.environment_id,
                                                                payload.components, payload.constraints)
     if blueprint is None:
@@ -210,6 +230,7 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
     environment = tenant_repo.environments.get(plan_run.environment_id)
     if blueprint is None or environment is None:
         raise not_found()
+    check_quota(tenant_repo, "concurrent_runs")
     _active_account_check(tenant_repo, environment, None)
     run = tenant_repo.runs.create(blueprint.id, action, plan_run_id=plan_run.id)
     if run is None:
@@ -255,6 +276,9 @@ def _decide(run_id: str, payload: Decision, decision: ApprovalDecision, ctx: Ten
     if run.action != RunAction.plan or run.status != RunStatus.succeeded:
         raise _conflict("plan_not_succeeded", "Only a succeeded plan run can be approved or rejected")
     if decision == ApprovalDecision.approved:
+        if not state.has_evaluation(ctx.tenant_id, run.id):
+            raise _conflict("policy_evaluation_missing",
+                            "No policy evaluation is recorded for this plan; run a new plan")
         blocking = first_blocking(state.get_evaluation(ctx.tenant_id, run.id))
         if blocking is not None:
             raise _conflict("policy_blocking", blocking["message"], rule_id=blocking["rule_id"],

@@ -78,6 +78,8 @@ def create_tenant(payload: TenantCreate, _: TenantContext = Depends(_require_pla
 @router.post("/tenants/{tenant_id}/suspend")
 def suspend_tenant(tenant_id: str, _: TenantContext = Depends(_require_platform_operator),
                    repo=Depends(get_repository)) -> dict[str, Any]:
+    if tenant_id == DEFAULT_TENANT_ID:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="default_tenant_cannot_be_suspended")
     tenant = repo.platform.tenants.set_status(tenant_id, TenantStatus.suspended)
     if tenant is None:
         raise not_found()

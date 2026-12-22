@@ -160,7 +160,9 @@ class PyJwtVerifier:
         if key is None:
             raise ValueError("unknown signing key")
         public_key = jwt.PyJWK(key).key
-        options = {"verify_aud": audience is not None}
+        if not audience:
+            raise ValueError("audience is required")
+        options = {"require": ["exp", "iat", "sub"], "verify_aud": True}
         return jwt.decode(token, public_key, algorithms=["RS256"], issuer=issuer, audience=audience, options=options)
 
 
@@ -188,7 +190,7 @@ class OidcAuthenticator:
         token = bearer_token(authorization)
         issuer = unverified_issuer(token)
         tenant = next((t for t in self._repo.platform.tenants.list() if t.settings.get("oidc_issuer") == issuer), None)
-        if tenant is None:
+        if tenant is None or not tenant.settings.get("oidc_audience"):
             raise AuthenticationError()
         try:
             claims = self._verifier.verify(token, issuer, tenant.settings.get("oidc_audience"))

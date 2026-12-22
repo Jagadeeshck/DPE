@@ -154,8 +154,9 @@ def test_outputs_redact_sensitive_keys(world, runner) -> None:
 def test_blueprint_response_masks_plaintext_secret_values(world, runner) -> None:
     ids = _setup(world)
     component = {"type": "relational", "mode": "managed", "settings": {"admin_password": "unit-test-placeholder"}}
-    bp = _blueprint(world, ids, components=[component])
-    assert bp["components"][0]["settings"]["admin_password"] == "[REDACTED]"
+    stored = world.repo.for_tenant(_ctx(world, "a")).blueprints.create_version(ids["project"], ids["env"], [component])
+    got = world.client.get(f"/v1/blueprints/{stored.id}/versions", headers=world.headers("a")).json()
+    assert got[0]["components"][0]["settings"]["admin_password"] == "[REDACTED]"
 
 
 def test_apply_requires_matching_approval(world, runner) -> None:
@@ -206,7 +207,10 @@ def test_destroy_needs_its_own_destroy_approval(world, runner) -> None:
 def test_blocking_policy_blocks_approval_with_rule_and_remediation(world, runner) -> None:
     secret_component = {"type": "relational", "mode": "managed",
                         "settings": {"admin_password": "unit-test-placeholder"}}
-    _, run = _planned(world, components=[secret_component])
+    ids = _setup(world)
+    tenant_repo = world.repo.for_tenant(_ctx(world, "a"))
+    bp = tenant_repo.blueprints.create_version(ids["project"], ids["env"], [secret_component])
+    run = _plan(world, {"id": bp.id, "version": bp.version}).json()
     resp = _approve(world, run["id"])
     detail = resp.json()["detail"]
     assert resp.status_code == 409 and detail["rule_id"] == "PLAINTEXT_SECRET" and detail["remediation"]
@@ -274,3 +278,40 @@ def test_policy_evaluate_unknown_or_foreign_environment_is_404(world) -> None:
     body = {"environment_id": ids["env"], "components": []}
     assert world.client.post("/v1/policies/evaluate", json=body, headers=world.headers("a")).status_code == 200
     assert world.client.post("/v1/policies/evaluate", json=body, headers=world.headers("b")).status_code == 404
+
+
+def test_blueprint_with_plaintext_secret_is_rejected_422(world) -> None:
+    ids = _setup(world)
+    component = {"type": "relational", "settings": {"admin_password": "unit-test-placeholder"}}
+    resp = world.client.post("/v1/blueprints", headers=world.headers("a"), json={
+        "project_id": ids["project"], "environment_id": ids["env"], "components": [component]})
+    assert resp.status_code == 422 and resp.json()["detail"]["rule_id"] == "PLAINTEXT_SECRET"
+    assert "unit-test-placeholder" not in resp.text
+    ref = {"type": "relational", "settings": {"admin_password": {"backend": "aws-secretsmanager", "name": "x"}}}
+    ok = world.client.post("/v1/blueprints", headers=world.headers("a"), json={
+        "project_id": ids["project"], "environment_id": ids["env"], "components": [ref]})
+    assert ok.status_code == 201
+
+
+def test_approval_without_stored_evaluation_is_blocked(world, runner) -> None:
+    from dpe_api.dependencies import get_tenant_state
+    _, run = _planned(world)
+    get_tenant_state(world.repo)._evaluations.clear()
+    resp = _approve(world, run["id"])
+    assert resp.status_code == 409 and resp.json()["detail"]["code"] == "policy_evaluation_missing"
+
+
+def test_apply_respects_concurrent_runs_quota(world, runner) -> None:
+    bp, run = _planned(world)
+    assert _approve(world, run["id"]).status_code == 200
+    world.client.put("/v1/quotas", headers=world.headers("a"), json={"name": "concurrent_runs", "limit": 0})
+    over = _change(world, "apply", run, bp["version"])
+    assert over.status_code == 429 and over.json()["detail"]["quota"] == "concurrent_runs"
+
+
+def test_default_tenant_cannot_be_suspended(world) -> None:
+    resp = world.client.post("/v1/tenants/default/suspend", headers=world.headers("default"))
+    assert resp.status_code in (404, 409)
+    from dpe.tenancy import DEFAULT_TENANT_ID
+    resp = world.client.post(f"/v1/tenants/{DEFAULT_TENANT_ID}/suspend", headers=world.headers("default"))
+    assert resp.status_code == 409
