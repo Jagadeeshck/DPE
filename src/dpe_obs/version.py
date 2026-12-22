@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 MIN_VERSION = (9, 6)
 SRE_FEATURES = ("alerting", "ml", "slo", "cases")
 
-_VERSION_RE = re.compile(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?")
+_VERSION_RE = re.compile(r"^\s*v?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?")
 
 
 def parse_version(text: str | None) -> tuple[int, int, int] | None:

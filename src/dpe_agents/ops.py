@@ -26,4 +26,7 @@ class OpsAgent(BaseAgent):
             suggestions.append(
                 "Collect Terraform plan output and agent audit events, then triage by failing component."
             )
+        step = str(context.get("failing_step") or "").strip()
+        if step:  # requirement 10.7: every suggestion names the failing step
+            suggestions = [f"[step: {step}] {text}" for text in suggestions]
         return AgentResult({"suggestions": suggestions}, "Ops remediation suggestions generated")

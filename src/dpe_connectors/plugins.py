@@ -30,12 +30,12 @@ from dpe_connectors.registry import ConnectorRegistry
 MANIFEST_NAME = "manifest.json"
 SIGNATURE_NAME = "manifest.json.sig"
 
-_SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
-_PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
-_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_PERMISSION_RE = re.compile(r"^network:[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:\d{1,5})?$")
-_ENTRY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$")
-_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
+_PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}\Z")
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_PERMISSION_RE = re.compile(r"^network:[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?\Z")
+_ENTRY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*\Z")
+_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 
 
 class PluginRejected(Exception):
@@ -68,7 +68,7 @@ class PluginManifest(BaseModel):
             raise ValueError("invalid id")
         return v
 
-    @field_validator("version")
+    @field_validator("version", "contract_version")
     @classmethod
     def _version(cls, v: str) -> str:
         if not _SEMVER_RE.match(v):

@@ -12,7 +12,7 @@ T = TypeVar("T")
 ObservabilityStatus = Literal["ok", "degraded", "unsupported_version"]
 HealthState = Literal["healthy", "degraded", "unhealthy", "unknown"]
 
-_FIELD_RE = re.compile(r"^[A-Za-z_@][A-Za-z0-9_.@-]{0,127}$")
+_FIELD_RE = re.compile(r"^[A-Za-z_@][A-Za-z0-9_.@-]{0,127}\Z")
 TENANT_FIELD = "dpe.tenant"
 
 

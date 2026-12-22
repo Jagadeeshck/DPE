@@ -11,8 +11,8 @@ from dpe.tenancy import TenantContext
 from dpe_obs.query import safe_tenant_id
 
 TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "ansible" / "roles" / "otel" / "templates" / "otel-config.yml.j2"
-_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
-_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
+_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+_ENV_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}\Z")
 
 
 def render_collector_config(ctx: TenantContext, project: str, environment: str, component: str,
@@ -23,7 +23,7 @@ def render_collector_config(ctx: TenantContext, project: str, environment: str, 
             raise ValueError(f"invalid {label}")
     if not _ENV_RE.match(token_env):
         raise ValueError("token_env must be an environment variable name")
-    if not re.match(r"^https?://[^\s\"']+$", otlp_endpoint):
+    if not re.match(r"^https?://[^\s\"']+\Z", otlp_endpoint):
         raise ValueError("invalid OTLP endpoint")
     env = Environment(undefined=StrictUndefined, keep_trailing_newline=True, autoescape=False)
     template = env.from_string(TEMPLATE_PATH.read_text(encoding="utf-8"))

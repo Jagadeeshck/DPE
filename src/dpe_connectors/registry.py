@@ -7,7 +7,7 @@ import re
 from dpe_connectors.contract import Connector
 from dpe_connectors.models import CONTRACT_VERSION, ConnectorInfo
 
-_PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}\Z")
 
 
 def _major(version: str) -> str:

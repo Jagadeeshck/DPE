@@ -214,13 +214,13 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [~] 11.4 Implement SRE operations
     - Alert rules, ML anomaly jobs, SLO and burn rate, Cases via gateway; `AlertCorrelator` with change-window suppression; on-call schedules; standing approvals; Night_Shift scheduler; runbook catalog; handover reports
     - _Requirements: 20.1, 20.2, 20.3, 20.4, 20.5, 20.6, 20.7, 20.8, 20.9, 20.10, 20.11, 20.12, 20.14, 20.15_
-  - [ ]* 11.5 Write property test for tenant-bound collector configuration
+  - [x]* 11.5 Write property test for tenant-bound collector configuration
     - **Property 22: Collector configuration is tenant-bound**
     - **Validates: Requirements 9.1**
-  - [ ]* 11.6 Write property test for tenant-scoped gateway queries
+  - [x]* 11.6 Write property test for tenant-scoped gateway queries
     - **Property 23: Gateway queries are tenant-scoped**
     - **Validates: Requirements 1.9, 9.8, 19.10, 20.15**
-  - [ ]* 11.7 Write property test for health derivation
+  - [x]* 11.7 Write property test for health derivation
     - **Property 24: Health derivation never invents health**
     - **Validates: Requirements 12.5, 12.8, 19.11**
   - [ ]* 11.8 Write property test for DORA metrics
@@ -255,10 +255,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 12.2 Extend the agent layer
     - Persist agent tasks, audit every call, `LLMProvider` abstraction with redaction and deterministic fallback, `IncidentAnalysisAgent`, `RemediationAgent`, permission allowlist read, generate, validate
     - _Requirements: 8.8, 10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7, 12.7, 13.2_
-  - [ ]* 12.3 Write property test that agents cannot apply
+  - [x]* 12.3 Write property test that agents cannot apply
     - **Property 21: Agents cannot apply**
     - **Validates: Requirements 8.8, 10.6**
-  - [ ]* 12.4 Write property test for grounded analysis and remediation
+  - [x]* 12.4 Write property test for grounded analysis and remediation
     - **Property 25: Analysis and remediation outputs are grounded**
     - **Validates: Requirements 10.7, 12.7, 13.2**
 
@@ -327,10 +327,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [ ]* 17.5 Write property test for access grant lifecycle
     - **Property 44: Access grant lifecycle**
     - **Validates: Requirements 22.9, 22.14, 22.15**
-  - [ ]* 17.6 Write property test for plugin validation
+  - [x]* 17.6 Write property test for plugin validation
     - **Property 45: Plugin manifest and signature validation**
     - **Validates: Requirements 22.17, 22.18**
-  - [ ]* 17.7 Write property test for connector registry
+  - [x]* 17.7 Write property test for connector registry
     - **Property 46: Connector registry round trip**
     - **Validates: Requirements 22.1, 22.20**
 
@@ -347,6 +347,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [ ]* 18.4 Write property test for notices in generated documents
     - **Property 48: Copyright notice in generated documents**
     - **Validates: Requirements 23.7**
+    - Partial: `notice()`, `notice_markdown()` and `notice_html()` are tested in `tests/properties/test_property_48_copyright_notice.py`. The generated-document test is skipped until the package builder, evidence bundles and handover reports exist (10.2, 10.3, 11.x). Mark this task then.
 
 - [x] 19. UI design system and branded experience [WS9]
   - [x] 19.1 Build the design system and branded app shell
@@ -366,7 +367,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 20.1 Implement the Elasticsearch version check
     - Detect cluster and Kibana version, mark unsupported below 9.6, disable dependent SRE features, show status in console
     - _Requirements: 20.16, 20.17_
-  - [ ]* 20.2 Write property test for the version gate
+  - [x]* 20.2 Write property test for the version gate
     - **Property 47: Elasticsearch version gate**
     - **Validates: Requirements 20.16, 20.17**
 

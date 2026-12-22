@@ -13,7 +13,7 @@ from dpe_store.models import SecretRef
 
 CONTRACT_VERSION = "1.0.0"
 
-_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,64}\Z")
 
 
 class ConnectorError(Exception):

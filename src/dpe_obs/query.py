@@ -11,7 +11,7 @@ from typing import Any
 from dpe.tenancy import TenantContext
 from dpe_obs.models import TENANT_FIELD, Query
 
-_TENANT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_TENANT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\Z")
 KINDS = ("metrics", "logs", "traces", "lineage", "quality", "streams", "incidents", "delivery", "security")
 
 
