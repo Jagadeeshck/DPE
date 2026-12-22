@@ -14,9 +14,19 @@ provider "google" {
 #  * A Spark cluster via Dataproc
 # -----------------------------------------------------------------------------
 
+# DPE tenant labels, applied to every labelable resource below.
+locals {
+  dpe_labels = {
+    dpe_tenant      = var.dpe_tenant
+    dpe_project     = var.dpe_project
+    dpe_environment = var.dpe_environment
+  }
+}
+
 resource "google_pubsub_topic" "streaming_topic" {
-  count = var.enable_streaming ? 1 : 0
-  name  = var.streaming_topic_name
+  count  = var.enable_streaming ? 1 : 0
+  name   = var.streaming_topic_name
+  labels = local.dpe_labels
 }
 
 resource "google_sql_database_instance" "rdbms" {
@@ -25,7 +35,8 @@ resource "google_sql_database_instance" "rdbms" {
   database_version = var.rdbms_version
   region           = var.region
   settings {
-    tier = var.rdbms_tier
+    tier        = var.rdbms_tier
+    user_labels = local.dpe_labels
     backup_configuration {
       enabled = true
     }
@@ -83,6 +94,7 @@ resource "google_storage_bucket" "object_storage" {
   count    = var.enable_object_storage ? 1 : 0
   name     = var.bucket_name
   location = var.region
+  labels   = local.dpe_labels
 }
 
 resource "google_dataproc_cluster" "spark_cluster" {
@@ -97,12 +109,12 @@ resource "google_dataproc_cluster" "spark_cluster" {
 
   cluster_config {
     master_config {
-      num_instances    = 1
-      machine_type_uri = var.spark_master_machine_type
+      num_instances = 1
+      machine_type  = var.spark_master_machine_type
     }
     worker_config {
-      num_instances    = var.spark_worker_count
-      machine_type_uri = var.spark_worker_machine_type
+      num_instances = var.spark_worker_count
+      machine_type  = var.spark_worker_machine_type
     }
   }
 }

@@ -10,6 +10,14 @@
  * backends use an e2-standard-2 instance with a 50 GB boot disk.
  */
 
+locals {
+  observability_labels = {
+    dpe_tenant      = var.dpe_tenant
+    dpe_project     = var.dpe_project
+    dpe_environment = var.dpe_environment
+  }
+}
+
 resource "google_compute_instance" "observability_grafana" {
   count        = var.observability_backend == "grafana" ? 1 : 0
   name         = var.observability_vm_name

@@ -175,3 +175,22 @@ variable "observability_disk_size" {
   type        = number
   default     = 50
 }
+
+# DPE tenancy labels. Defaults keep the legacy CLI path planning without tenant context.
+variable "dpe_tenant" {
+  description = "Tenant id, applied as the dpe_tenant label"
+  type        = string
+  default     = "unassigned"
+}
+
+variable "dpe_project" {
+  description = "Project id, applied as the dpe_project label"
+  type        = string
+  default     = "unassigned"
+}
+
+variable "dpe_environment" {
+  description = "Environment id, applied as the dpe_environment label"
+  type        = string
+  default     = "unassigned"
+}

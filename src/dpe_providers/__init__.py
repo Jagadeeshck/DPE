@@ -8,7 +8,9 @@ from dpe_providers.registry import ProviderRegistry
 def default_registry() -> ProviderRegistry:
     """Return a new registry holding every shipped adapter."""
     from dpe_providers.aws import AwsAdapter
+    from dpe_providers.gcp import GcpAdapter
 
     registry = ProviderRegistry()
     registry.register(AwsAdapter())
+    registry.register(GcpAdapter())
     return registry
