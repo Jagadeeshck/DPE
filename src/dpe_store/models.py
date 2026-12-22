@@ -306,7 +306,8 @@ class ChangeRequestRecord(TenantRecord):
 class ReviewTask(TenantRecord):
     change_request_id: str
     assignee: str | None = None
-    state: Literal["open", "done"] = "open"
+    state: Literal["open", "done", "overdue"] = "open"
+    ticket_ref: str | None = None  # break-glass: the ticket recorded after the change (the change request is closed)
 
 
 class FreezeRecord(TenantRecord):

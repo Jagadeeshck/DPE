@@ -102,6 +102,11 @@ def test_review_tasks(repo, ctx_a, cr_a):
     done = t.review_tasks.set_state(task.id, "done")
     assert done.state == "done" and t.review_tasks.list() == [done]
     assert t.review_tasks.create("missing") is None
+    overdue = t.review_tasks.set_state(task.id, "overdue")
+    assert overdue.state == "overdue" and overdue.ticket_ref is None
+    tagged = t.review_tasks.set_ticket_ref(task.id, "CHG0042")
+    assert tagged.ticket_ref == "CHG0042" and tagged.state == "overdue" and t.review_tasks.get(task.id) == tagged
+    assert t.review_tasks.set_ticket_ref("missing", "CHG1") is None
 
 
 def test_freezes(repo, ctx_a, env_a):
@@ -179,6 +184,7 @@ def test_cross_tenant_access_looks_missing(repo, ctx_a, ctx_b, env_a, cr_a):
     assert b.change_requests.accept_break_glass(cr_a.id, "why") is None
     assert a.change_requests.get(cr_a.id).state == ChangeRequestState.open
     assert b.review_tasks.get(task.id) is None and b.review_tasks.set_state(task.id, "done") is None
+    assert b.review_tasks.set_ticket_ref(task.id, "CHG1") is None
     assert b.review_tasks.create(cr_a.id) is None
     assert b.packages.get(package.id) is None and b.packages.set_ticket_ref(package.id, "T") is None
     assert b.packages.create(cr_a.id, {}, "c") is None and b.packages.latest(cr_a.id) is None

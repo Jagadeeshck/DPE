@@ -134,8 +134,9 @@ def upgrade() -> None:
         _ref("change_request_id", "change_requests"),
         _text("assignee", True),
         _text("state", default="open"),
+        _text("ticket_ref", True),
         _created_at(),
-        sa.CheckConstraint("state IN ('open', 'done')", name="ck_review_tasks_state"),
+        sa.CheckConstraint("state IN ('open', 'done', 'overdue')", name="ck_review_tasks_state"),
     )
     op.create_table(
         "freezes",

@@ -936,7 +936,7 @@ class _ReviewTaskRepo:
         return self.s.list(self.TABLE, ReviewTask,
                            lambda t: change_request_id is None or t.change_request_id == change_request_id)
 
-    def set_state(self, task_id: str, state: Literal["open", "done"]) -> ReviewTask | None:
+    def set_state(self, task_id: str, state: Literal["open", "done", "overdue"]) -> ReviewTask | None:
         def op() -> ReviewTask | None:
             task = self.get(task_id)
             if task is None:
@@ -944,6 +944,17 @@ class _ReviewTaskRepo:
             updated = task.model_copy(update={"state": state})
             self.s.put(self.TABLE, updated)
             self.s.audit("review_task.state_changed", "review_task", task_id, {"state": state})
+            return updated
+        return self.s.mutate(op)
+
+    def set_ticket_ref(self, task_id: str, ticket_ref: str) -> ReviewTask | None:
+        def op() -> ReviewTask | None:
+            task = self.get(task_id)
+            if task is None:
+                return None
+            updated = task.model_copy(update={"ticket_ref": ticket_ref})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("review_task.ticket_set", "review_task", task_id, {"ticket_ref": ticket_ref})
             return updated
         return self.s.mutate(op)
 

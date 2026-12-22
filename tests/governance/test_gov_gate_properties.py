@@ -17,10 +17,12 @@ from dpe_api.governance import (
     resolve_profile,
     validate_break_glass,
 )
+from dpe_api.governance.models import AppliedBlueprint
 from dpe_store.models import ChangeRequestKind, EnvironmentType
 
 NOW = datetime(2030, 6, 15, 12, 0, tzinfo=timezone.utc)
 USERS = ["u1", "u2", "u3", "u4", "u5"]
+FINGERPRINTS = ["fp-a", "fp-b", "fp-c"]  # equal version numbers with different content are different Blueprints
 RULES = ["PLAINTEXT_SECRET", "PROD_OBSERVABILITY_REQUIRED", "PLACEHOLDER_NETWORKING"]
 reasons = st.one_of(
     st.none(),
@@ -57,7 +59,11 @@ def change_requests(draw) -> ChangeRequest:
         blueprint_version=draw(st.integers(1, 4)),
         requested_by=draw(st.sampled_from(USERS)),
         predecessor_environment_id=draw(st.sampled_from([None, "pred"])),
-        predecessor_applied_versions=tuple(draw(st.lists(st.integers(1, 4), max_size=4))),
+        blueprint_fingerprint=draw(st.sampled_from(FINGERPRINTS)),
+        predecessor_applied=tuple(
+            AppliedBlueprint(version=draw(st.integers(1, 4)), fingerprint=draw(st.sampled_from(FINGERPRINTS)))
+            for _ in range(draw(st.integers(0, 4)))
+        ),
         approvals=tuple(ApprovalFact(approver_id=u) for u in draw(st.lists(st.sampled_from(USERS), max_size=8))),
         separation_of_duties=draw(st.booleans()),
         ticket=TicketCheck(status=draw(st.sampled_from(["absent", "valid", "invalid", "unverified"]))),
@@ -73,7 +79,7 @@ def _in_window(window: ChangeWindow, now: datetime) -> bool:
     step = {None: None, "daily": timedelta(days=1), "weekly": timedelta(days=7)}[window.recurrence]
     if step is None:
         return window.start <= now <= window.end
-    return any(window.start + k * step <= now <= window.end + k * step for k in range(0, 40))
+    return any(window.start + k * step <= now <= window.end + k * step for k in range(0, 200))
 
 
 def _oracle(cr: ChangeRequest, profile: GovernanceProfile, now: datetime) -> list[str]:
@@ -81,7 +87,7 @@ def _oracle(cr: ChangeRequest, profile: GovernanceProfile, now: datetime) -> lis
     break_glass = cr.kind == ChangeRequestKind.break_glass and reason_given and cr.break_glass_admin_approved
     expected: list[str] = []
     if not break_glass:
-        applied_in_predecessor = cr.blueprint_version in cr.predecessor_applied_versions
+        applied_in_predecessor = cr.blueprint_fingerprint in {a.fingerprint for a in cr.predecessor_applied}
         if profile.require_predecessor_applied and cr.predecessor_environment_id and not applied_in_predecessor:
             expected.append("predecessor")
         people = {a.approver_id for a in cr.approvals} - ({cr.requested_by} if cr.separation_of_duties else set())
@@ -111,6 +117,16 @@ def test_gate_returns_exactly_the_unmet_conditions(cr, profile, hours) -> None:
     result = GovernanceGate().evaluate(cr, profile, now)
     assert result.unmet == _oracle(cr, profile, now)
     assert result.allowed == (not result.unmet)
+    # the predecessor condition carries both fingerprints and the predecessor's applied version number
+    if "predecessor" in result.unmet:
+        latest = cr.predecessor_applied[-1] if cr.predecessor_applied else None
+        assert result.predecessor == {
+            "proposed_fingerprint": cr.blueprint_fingerprint,
+            "predecessor_fingerprint": latest.fingerprint if latest else None,
+            "predecessor_applied_version": latest.version if latest else None,
+        }
+    else:
+        assert result.predecessor is None
 
 
 def test_duplicate_approvers_count_once_and_requester_is_excluded_under_separation_of_duties() -> None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from fastapi import HTTPException, status
 from dpe.secrets import Redactor
@@ -16,9 +16,9 @@ from dpe_api.governance.apply_guard import (
     check_apply,
 )
 from dpe_api.governance.gate import GovernanceGate, validate_break_glass
-from dpe_api.governance.models import ApprovalFact, ChangeRequest, GovernanceProfile, TicketCheck
+from dpe_api.governance.models import ApprovalFact, ChangeRequest, GateResult, GovernanceProfile, TicketCheck
 from dpe_api.governance.profiles import resolve_profile, with_freezes
-from dpe_api.governance.promotion import PromotionService
+from dpe_api.governance.promotion import PromotionService, blueprint_fingerprint
 from dpe_api.governance.servicenow.client import TicketSystemUnavailable
 from dpe_api.governance.servicenow.gate import check_ticket
 from dpe_api.governance.servicenow.mapping import SERVICENOW, ServiceNowMapping
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from dpe_api.governance.deps import GovernanceServices
 _PROFILE_FIELDS = tuple(GovernanceProfile.model_fields)
 _PACKAGE_BUILD_ATTEMPTS = 3
+DEFAULT_BREAK_GLASS_TICKET_HOURS = 24.0
 TICKET_UPDATED = "governance.ticket_updated"
 _OUTCOMES = {
     RunStatus.succeeded: ChangeRequestState.applied,
@@ -168,6 +169,7 @@ class GovernanceService:
         """
         promotion = PromotionService(self.tenant_repo)
         predecessor = promotion.predecessor(plan_run.project_id, plan_run.environment_id)
+        proposed = self.tenant_repo.blueprints.get(plan_run.blueprint_id)
         approvals = tuple(
             ApprovalFact(approver_id=a.approver)
             for a in self.tenant_repo.approvals.list(plan_run.id)
@@ -186,7 +188,8 @@ class GovernanceService:
             blueprint_version=plan_run.blueprint_version,
             requested_by=record.requested_by if record else plan_run.requested_by,
             predecessor_environment_id=predecessor,
-            predecessor_applied_versions=promotion.applied_versions(predecessor) if predecessor else (),
+            blueprint_fingerprint=blueprint_fingerprint(proposed.components, proposed.constraints) if proposed else "",
+            predecessor_applied=promotion.applied_blueprints(predecessor) if predecessor else (),
             approvals=approvals,
             separation_of_duties=self._separation_of_duties(),
             ticket=(
@@ -210,17 +213,21 @@ class GovernanceService:
 
     def unmet_conditions(self, record: ChangeRequestRecord) -> list[str]:
         """Unmet gate conditions of an open change request, for display. Terminal requests report none."""
+        result = self.gate_result(record)
+        return list(result.unmet) if result is not None else []
+
+    def gate_result(self, record: ChangeRequestRecord) -> GateResult | None:
+        """The gate result of an open change request for display, or None for a terminal or orphaned one."""
         if record.state in TERMINAL_CHANGE_REQUEST_STATES:
-            return []
+            return None
         plan_run = self.tenant_repo.runs.get(record.plan_run_id)
         environment = self.tenant_repo.environments.get(record.environment_id)
         if plan_run is None or environment is None:
-            return []
+            return None
         now = self.services.clock()
         profile = self.effective_profile(environment, now)
         snapshot = self.snapshot(plan_run, record, RunAction.apply.value, profile, cached_ticket=True)
-        result = GovernanceGate().evaluate(snapshot, profile, now)
-        return list(result.unmet)
+        return GovernanceGate().evaluate(snapshot, profile, now)
 
     # Apply path --------------------------------------------------------------------------------------------
     def governed_check_apply(
@@ -258,8 +265,12 @@ class GovernanceService:
     def after_apply_started(
         self, plan_run: DeploymentRun, apply_run: DeploymentRun, action: str, change_request_id: str | None = None
     ) -> str | None:
-        """Link the apply run to its change request. Returns the change request id to finalize, or None."""
-        record = self._usable(plan_run, change_request_id)
+        """Link the apply run to its change request. Returns the change request id to finalize, or None.
+
+        A production change without a usable change request gets one implicitly (it already passed the gate, ticket
+        condition included), so every production change has an evidence bundle and a ticket link.
+        """
+        record = self._usable(plan_run, change_request_id) or self._implicit_change_request(plan_run)
         if record is None:
             return None
         if record.apply_run_id is None:
@@ -270,6 +281,16 @@ class GovernanceService:
             )
             self._notify("break_glass.apply", record, {"run_id": apply_run.id, "action": action})
         return record.id
+
+    def _implicit_change_request(self, plan_run: DeploymentRun) -> ChangeRequestRecord | None:
+        environment = self.tenant_repo.environments.get(plan_run.environment_id)
+        if environment is None or environment.type != EnvironmentType.production:
+            return None
+        record = self.create_change_request(environment.id, plan_run.id, plan_run.blueprint_version)
+        self.tenant_repo.audit.append(
+            "governance.change_request_implicit", "change_request", record.id, {"plan_run_id": plan_run.id}
+        )
+        return record
 
     # Change requests ---------------------------------------------------------------------------------------
     def create_change_request(
@@ -419,6 +440,8 @@ class GovernanceService:
                     status.HTTP_409_CONFLICT, "ticket_unverified", "The ticket system could not be reached"
                 ) from None
             ticket_ref = ref.number
+        if record.state in TERMINAL_CHANGE_REQUEST_STATES and record.kind == ChangeRequestKind.break_glass:
+            return self._record_post_change_ticket(record, ticket_ref)
         try:
             updated = self.tenant_repo.change_requests.update(record.id, ticket_ref=ticket_ref)
         except ImmutableRecordError:
@@ -429,6 +452,78 @@ class GovernanceService:
         if latest is not None:
             self.tenant_repo.packages.set_ticket_ref(latest.id, ticket_ref)
         return updated
+
+    def _break_glass_ticket_hours(self) -> float:
+        """Tenant setting ``break_glass_ticket_hours``: time after the change to record a ticket (default 24)."""
+        tenant = self.repo.platform.tenants.get(self.ctx.tenant_id)
+        value = tenant.settings.get("break_glass_ticket_hours") if tenant is not None else None
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            return DEFAULT_BREAK_GLASS_TICKET_HOURS
+        return float(value)
+
+    def _record_post_change_ticket(self, record: ChangeRequestRecord, ticket_ref: str) -> ChangeRequestRecord:
+        """A closed break-glass change request is immutable, so the ticket is recorded on its review task."""
+        tasks = self.tenant_repo.review_tasks.list(record.id)
+        if not tasks:
+            raise not_found()
+        self.tenant_repo.review_tasks.set_ticket_ref(tasks[0].id, ticket_ref)
+        self.tenant_repo.audit.append(
+            "break_glass.ticket_recorded", "change_request", record.id, {"ticket_ref": ticket_ref}
+        )
+        latest = self.tenant_repo.packages.latest(record.id)
+        if latest is not None:
+            self.tenant_repo.packages.set_ticket_ref(latest.id, ticket_ref)
+        return record
+
+    def flag_overdue_ticket(self, record: ChangeRequestRecord) -> bool:
+        """Flag the review task of a closed break-glass change request that still has no ticket after the limit.
+
+        Idempotent: only an ``open`` task without a ticket moves to ``overdue``. Returns True when it flagged.
+        """
+        if record.kind != ChangeRequestKind.break_glass or record.state not in TERMINAL_CHANGE_REQUEST_STATES:
+            return False
+        if record.ticket_ref:
+            return False
+        due = record.updated_at + timedelta(hours=self._break_glass_ticket_hours())
+        if self.services.clock() < due:
+            return False
+        for task in self.tenant_repo.review_tasks.list(record.id):
+            if task.state != "open" or task.ticket_ref:
+                continue
+            self.tenant_repo.review_tasks.set_state(task.id, "overdue")
+            self.tenant_repo.audit.append(
+                "break_glass.ticket_overdue",
+                "change_request",
+                record.id,
+                {"review_task_id": task.id, "due_at": due.isoformat()},
+            )
+            self._notify("break_glass.ticket_overdue", record, {"review_task_id": task.id})
+            return True
+        return False
+
+    def reconcile(self) -> int:
+        """Finish pending governance work of this tenant. Idempotent; returns the number of items it touched.
+
+        - closes change requests whose apply run ended (evidence bundle, ServiceNow outcome update),
+        - retries ServiceNow outcome updates that did not succeed,
+        - flags break-glass review tasks that are overdue for a ticket reference.
+
+        The apply route runs it after every governed apply, and the worker (WS3) runs it on a periodic tick.
+        """
+        updated = {e.resource_id for e in self.tenant_repo.audit.list("change_request") if e.action == TICKET_UPDATED}
+        touched = 0
+        for record in self.tenant_repo.change_requests.list():
+            if record.state not in TERMINAL_CHANGE_REQUEST_STATES:
+                if record.apply_run_id is not None:
+                    before = record.state
+                    after = self.finalize(record.id)
+                    touched += int(after is not None and after.state != before)
+                continue
+            if self._retry_ticket_update(record, updated):
+                touched += 1
+            if self.flag_overdue_ticket(record):
+                touched += 1
+        return touched
 
     # Finalisation and evidence ----------------------------------------------------------------------------
     def finalize(self, change_request_id: str) -> ChangeRequestRecord | None:
@@ -443,6 +538,7 @@ class GovernanceService:
             return record
         if record.state in TERMINAL_CHANGE_REQUEST_STATES:
             self._retry_ticket_update(record)
+            self.flag_overdue_ticket(record)
             return record
         apply_run = self.tenant_repo.runs.get(record.apply_run_id)
         if apply_run is None or apply_run.status not in TERMINAL_RUN_STATUSES:
@@ -470,18 +566,25 @@ class GovernanceService:
         self.tenant_repo.audit.append("break_glass", "change_request", record.id, extra)
         self._notify("break_glass.completed", record, extra)
 
-    def _retry_ticket_update(self, record: ChangeRequestRecord) -> None:
+    def _retry_ticket_update(self, record: ChangeRequestRecord, updated_ids: set[str] | None = None) -> bool:
         """Repeat the outcome update of a closed production change whose earlier update did not succeed."""
         if not record.ticket_ref or record.evidence_checksum is None:
-            return
-        if any(e.action == TICKET_UPDATED for e in self.tenant_repo.audit.list("change_request", record.id)):
-            return
-        self._update_ticket(record, record.state, record.evidence_checksum)
+            return False
+        if updated_ids is not None:
+            if record.id in updated_ids:
+                return False
+        elif any(e.action == TICKET_UPDATED for e in self.tenant_repo.audit.list("change_request", record.id)):
+            return False
+        environment = self.tenant_repo.environments.get(record.environment_id)
+        if environment is None or environment.type != EnvironmentType.production:
+            return False
+        return self._update_ticket(record, record.state, record.evidence_checksum)
 
     def finalize_quietly(self, change_request_id: str) -> None:
-        """``finalize`` for a background task: a failure is audited, and a later ``finalize`` completes the work."""
+        """``finalize`` and ``reconcile`` for a background task: a failure is audited and the next sweep retries."""
         try:
             self.finalize(change_request_id)
+            self.reconcile()
         except Exception as exc:  # the apply outcome is already recorded on the run
             self.tenant_repo.audit.append(
                 "governance.finalize_failed", "change_request", change_request_id, {"error_type": type(exc).__name__}
@@ -517,18 +620,19 @@ class GovernanceService:
             raise not_found()
         return stored
 
-    def _update_ticket(self, record: ChangeRequestRecord, outcome: ChangeRequestState, checksum: str) -> None:
+    def _update_ticket(self, record: ChangeRequestRecord, outcome: ChangeRequestState, checksum: str) -> bool:
         """Post the outcome to the ticket of a production change. A ticket-system failure never undoes the close.
 
         Success is recorded as ``governance.ticket_updated``; without it a later ``finalize`` retries the update.
+        Returns True when a call to the ticket system was attempted (it may have failed), False when there was none.
         """
         environment = self.tenant_repo.environments.get(record.environment_id)
         if environment is None or environment.type != EnvironmentType.production or not record.ticket_ref:
-            return
+            return False
         try:
             client = self.services.ticket_client_factory(self.tenant_repo, self.ctx)
             if client is None:
-                return
+                return False
             summary = self.redactor.redact_text(f"DPE apply {outcome.value}; evidence sha256 {checksum}")
             client.update_change(
                 TicketRef(number=record.ticket_ref),
@@ -546,6 +650,7 @@ class GovernanceService:
                 record.id,
                 {"ticket_ref": record.ticket_ref, "error_type": type(exc).__name__},
             )
+        return True
 
     def _notify(self, event: str, record: ChangeRequestRecord, extra: dict[str, Any]) -> None:
         payload = {

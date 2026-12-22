@@ -9,7 +9,8 @@ from dpe.secrets import Redactor, SecretResolver
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_redactor, get_repository, get_secret_resolver, get_tenant_state
 from dpe_api.governance.service import GovernanceService
-from dpe_api.governance.servicenow.client import ServiceNowTableClient, Transport, UrllibTransport
+from dpe_api.governance.servicenow.client import SafeHttpsTransport, ServiceNowTableClient, Transport
+from dpe_api.governance.servicenow.hosts import url_host_allowed
 from dpe_api.governance.servicenow.mapping import SERVICENOW, ServiceNowMapping
 from dpe_api.guards import tenant_ctx
 from dpe_api.tenant_state import TenantState
@@ -40,7 +41,7 @@ def build_ticket_client_factory(
 
     def factory(tenant_repo: Any, ctx: TenantContext) -> Any | None:
         record = tenant_repo.integrations.get(SERVICENOW)
-        if record is None:
+        if record is None or not url_host_allowed(record.config["instance_url"]):
             return None
         resolver = resolver_getter()
 
@@ -50,7 +51,7 @@ def build_ticket_client_factory(
         return ServiceNowTableClient(
             record.config["instance_url"],
             token,
-            transport or UrllibTransport(),
+            transport or SafeHttpsTransport(),
             ServiceNowMapping.from_config(record.config),
         )
 

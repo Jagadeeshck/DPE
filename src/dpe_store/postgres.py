@@ -1029,13 +1029,22 @@ class _ReviewTaskRepo:
                 return []
             return self.s.list(conn, "review_tasks", ReviewTask, "change_request_id = :c", {"c": cid})
 
-    def set_state(self, task_id: str, state: Literal["open", "done"]) -> ReviewTask | None:
+    def set_state(self, task_id: str, state: Literal["open", "done", "overdue"]) -> ReviewTask | None:
         with self.s.write() as conn:
             task = self.s.get(conn, "review_tasks", task_id, ReviewTask)
             if task is None:
                 return None
             updated = self.s.update(conn, "review_tasks", task.id, {"state": state}, ReviewTask)
             self.s.audit(conn, "review_task.state_changed", "review_task", task_id, {"state": state})
+            return updated
+
+    def set_ticket_ref(self, task_id: str, ticket_ref: str) -> ReviewTask | None:
+        with self.s.write() as conn:
+            task = self.s.get(conn, "review_tasks", task_id, ReviewTask)
+            if task is None:
+                return None
+            updated = self.s.update(conn, "review_tasks", task.id, {"ticket_ref": ticket_ref}, ReviewTask)
+            self.s.audit(conn, "review_task.ticket_set", "review_task", task_id, {"ticket_ref": ticket_ref})
             return updated
 
 

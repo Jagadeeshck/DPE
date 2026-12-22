@@ -42,6 +42,16 @@ class GovernanceProfile(_Frozen):
 class GateResult(_Frozen):
     allowed: bool
     unmet: list[str] = Field(default_factory=list)
+    # Present when ``predecessor`` is unmet: the proposed fingerprint, the predecessor's latest applied fingerprint
+    # and its Blueprint version number (both None when the predecessor has applied nothing).
+    predecessor: dict[str, str | int | None] | None = None
+
+
+class AppliedBlueprint(_Frozen):
+    """A Blueprint a predecessor environment applied successfully: its version number there and its fingerprint."""
+
+    version: int
+    fingerprint: str
 
 
 class ApprovalFact(_Frozen):
@@ -66,7 +76,10 @@ class ChangeRequest(_Frozen):
     blueprint_version: int
     requested_by: str
     predecessor_environment_id: str | None = None
-    predecessor_applied_versions: tuple[int, ...] = ()
+    blueprint_fingerprint: str = ""
+    # Succeeded applies of the predecessor environment, oldest first. Version counters are per environment, so the
+    # promotion check compares content (the fingerprint), not version numbers.
+    predecessor_applied: tuple[AppliedBlueprint, ...] = ()
     approvals: tuple[ApprovalFact, ...] = ()
     separation_of_duties: bool = False
     ticket: TicketCheck = Field(default_factory=TicketCheck)

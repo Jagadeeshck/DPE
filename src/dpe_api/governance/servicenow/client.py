@@ -1,13 +1,15 @@
 """ServiceNow Table API client. All I/O goes through an injected ``Transport``; the token is fetched per call."""
 
 from __future__ import annotations
+import http.client
 import json
 import re
-import urllib.error
-import urllib.request
+import socket
+import ssl
 from datetime import datetime, timezone
 from typing import Any, Callable, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+from dpe_api.governance.servicenow.hosts import address_blocked, host_allowed
 from dpe_api.governance.servicenow.mapping import ServiceNowMapping
 from dpe_api.governance.servicenow.models import ChangeOutcome, TicketRef, TicketState
 from dpe_api.governance.servicenow.package import ImplementationPackage
@@ -34,17 +36,42 @@ class Transport(Protocol):
     ) -> tuple[int, Any]: ...
 
 
-class UrllibTransport:
-    """Default transport. Only https URLs are used (the integration route enforces it)."""
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """Resolves the host itself, refuses non-global addresses and connects to the checked address.
+
+    The certificate is still verified against the original host name. Checking at connect time (not only when the
+    integration is saved) closes DNS rebinding.
+    """
+
+    def connect(self) -> None:
+        infos = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+        addresses = [info[4][0] for info in infos]
+        if not addresses or any(address_blocked(a) for a in addresses):
+            raise OSError("ticket system address is not allowed")
+        sock = socket.create_connection((addresses[0], self.port), self.timeout)
+        self.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
+
+
+class SafeHttpsTransport:
+    """Default transport: https only, host re-checked, addresses checked on connect, redirects never followed."""
+
+    def __init__(self, allowlist: tuple[str, ...] | None = None) -> None:
+        self.allowlist = allowlist
 
     def request(self, method: str, url: str, headers: dict[str, str], body: dict[str, Any] | None) -> tuple[int, Any]:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.hostname or not host_allowed(parts.hostname, self.allowlist):
+            raise OSError("ticket system host is not allowed")
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(url, data=data, method=method, headers=headers)  # noqa: S310 - https only
+        connection = _PinnedHTTPSConnection(parts.hostname, parts.port or 443, timeout=TIMEOUT_SECONDS)
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT_SECONDS) as resp:  # noqa: S310
-                return resp.status, _parse(resp.read())
-        except urllib.error.HTTPError as exc:
-            return exc.code, _parse(exc.read())
+            connection.request(method, parts.path + (f"?{parts.query}" if parts.query else ""), data, headers)
+            response = connection.getresponse()
+            return response.status, _parse(response.read())  # a 3xx answer is returned as is, never followed
+        except http.client.HTTPException as exc:
+            raise OSError(type(exc).__name__) from None
+        finally:
+            connection.close()
 
 
 def _parse(raw: bytes) -> Any:

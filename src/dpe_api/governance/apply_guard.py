@@ -41,7 +41,8 @@ def _governance_decision(governance: GovernanceInput) -> ApplyDecision:
         code = TICKET_UNVERIFIED if ticket.status == "unverified" else TICKET_INVALID
         return ApplyDecision(False, code, unmet, {"ticket_status": ticket.status,
                                                   "observed_state": ticket.observed_state})
-    return ApplyDecision(False, GOVERNANCE_BLOCKED, unmet)
+    detail = {"predecessor": result.predecessor} if result.predecessor is not None else None
+    return ApplyDecision(False, GOVERNANCE_BLOCKED, unmet, detail)
 
 
 def check_apply(plan_run: DeploymentRun | None, approval: Any | None, blueprint_version: int, action: str,

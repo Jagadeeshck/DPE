@@ -42,16 +42,24 @@ class GovernanceGate:
     def evaluate(self, cr: ChangeRequest, profile: GovernanceProfile, now: datetime) -> GateResult:
         unmet: list[str] = []
         if is_valid_break_glass(cr):
-            # Break-glass skips every condition except a blocking failure of a non-overridable policy rule.
+            # Break-glass skips predecessor, approval count, window, freeze, ticket and overridable policy failures.
+            # It still fails on a blocking failure of a non-overridable policy rule (governance.md invariant 7).
             if cr.non_overridable_blocking_rule_ids:
                 unmet.append(UNMET_POLICY)
             return GateResult(allowed=not unmet, unmet=unmet)
+        predecessor_detail = None
         if (
             profile.require_predecessor_applied
             and cr.predecessor_environment_id is not None
-            and cr.blueprint_version not in cr.predecessor_applied_versions
+            and cr.blueprint_fingerprint not in {a.fingerprint for a in cr.predecessor_applied}
         ):
             unmet.append(UNMET_PREDECESSOR)
+            latest = cr.predecessor_applied[-1] if cr.predecessor_applied else None
+            predecessor_detail = {
+                "proposed_fingerprint": cr.blueprint_fingerprint,
+                "predecessor_fingerprint": latest.fingerprint if latest else None,
+                "predecessor_applied_version": latest.version if latest else None,
+            }
         if len(distinct_approvers(cr)) < profile.required_approvals:
             unmet.append(UNMET_APPROVALS)
         if profile.allowed_windows and not any(window_contains(w, now) for w in profile.allowed_windows):
@@ -62,4 +70,4 @@ class GovernanceGate:
             unmet.append(UNMET_TICKET)
         if cr.blocking_policy_rule_ids or cr.non_overridable_blocking_rule_ids:
             unmet.append(UNMET_POLICY)
-        return GateResult(allowed=not unmet, unmet=unmet)
+        return GateResult(allowed=not unmet, unmet=unmet, predecessor=predecessor_detail)

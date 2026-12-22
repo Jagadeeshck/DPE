@@ -14,6 +14,7 @@ from dpe_api.governance.deps import get_governance
 from dpe_api.governance.models import GovernanceProfile
 from dpe_api.governance.profiles import default_profile, validate_profile
 from dpe_api.governance.service import GovernanceService, profile_from_record
+from dpe_api.governance.servicenow.hosts import host_allowed
 from dpe_api.governance.servicenow.mapping import SERVICENOW, TERMINAL_KEYS, MappingError, ServiceNowMapping
 from dpe_api.governance.servicenow.package import ImplementationPackage
 from dpe_api.guards import Permission, check_body_tenant, not_found, require
@@ -78,7 +79,10 @@ def _unprocessable(code: str, message: str) -> HTTPException:
 
 def _change_request_body(record: Any, gov: GovernanceService) -> dict[str, Any]:
     body = record.model_dump(mode="json")
-    body["unmet_conditions"] = gov.unmet_conditions(record)
+    result = gov.gate_result(record)
+    body["unmet_conditions"] = list(result.unmet) if result is not None else []
+    if result is not None and result.predecessor is not None:
+        body["unmet_detail"] = {"predecessor": result.predecessor}
     return body
 
 
@@ -252,6 +256,11 @@ def _instance_url(value: str) -> str:
         or parts.fragment
     ):
         raise _unprocessable("invalid_instance_url", "instance_url must be an https URL without credentials")
+    if not host_allowed(parts.hostname):
+        raise _unprocessable(
+            "servicenow_host_not_allowed",
+            "instance_url must be a *.service-now.com host or a host the platform administrator allowed",
+        )
     return f"https://{parts.netloc}"
 
 
