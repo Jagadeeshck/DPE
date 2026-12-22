@@ -87,10 +87,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Partial: Follow-up: `DefaultConnectionVerifier` is a scope and backend check only, with no read-only cloud call, and no cloud SecretBackend is registered yet, so non-env connections end `failed`._
     - Store only secret references; read-only verification before activation; supply-only accounts (no account creation); one account per environment; reject mismatched account on runs
     - _Requirements: 4.1, 4.2, 4.3, 4.8, 17.1, 17.2, 17.10_
-  - [ ]* 4.3 Write property test for secret non-disclosure
+  - [x]* 4.3 Write property test for secret non-disclosure
     - **Property 11: Secrets never leave the system**
     - **Validates: Requirements 4.1, 4.4, 4.6, 8.9, 10.3, 10.4, 13.7, 19.2**
-  - [ ]* 4.4 Write property test for tenant-bound secret resolution
+  - [x]* 4.4 Write property test for tenant-bound secret resolution
     - **Property 12: Secret resolution is bound to tenant and mode**
     - **Validates: Requirements 4.5, 4.7**
 
@@ -99,10 +99,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - Deviation: private defaults are checked by a static HCL scan; the plan-JSON check is opt-in (DPE_CONFORMANCE_TF_PLAN=1) because provider data sources call the API with mock credentials. `terraform test` with mock_provider is a follow-up.
     - Capability declaration, schema validation, render tagging, private network defaults, secret-free outputs; `GET /v1/providers`
     - _Requirements: 5.1, 5.4, 5.5, 6.1, 6.3, 6.4_
-  - [ ]* 5.2 Write property test for provider resolution and capability checking
+  - [x]* 5.2 Write property test for provider resolution and capability checking
     - **Property 13: Provider resolution and capability checking**
     - **Validates: Requirements 5.4, 5.6, 6.1**
-  - [ ]* 5.3 Write property test for resource tagging
+  - [x]* 5.3 Write property test for resource tagging
     - **Property 14: Resource tagging**
     - **Validates: Requirements 5.8**
   - [x] 5.4 Implement blueprint model, validation and versioning
@@ -122,10 +122,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 6.2 Implement `can_apply` guard and plan, approve, apply, destroy, cancel routes
     - Approval type and plan reference checks, blueprint version match, separate destroy approval, outputs with sensitive values redacted
     - _Requirements: 8.1, 8.2, 8.3, 8.9, 8.10, 21.3_
-  - [ ]* 6.3 Write property test for policy gating of approval
+  - [x]* 6.3 Write property test for policy gating of approval
     - **Property 17: Policy gating of approval**
     - **Validates: Requirements 7.3, 7.4, 7.5, 7.6**
-  - [ ]* 6.4 Write property test for the apply guard
+  - [x]* 6.4 Write property test for the apply guard
     - **Property 18: Apply guard**
     - **Validates: Requirements 8.2, 8.3, 8.10, 13.4, 17.3**
 
@@ -269,7 +269,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 13.1 Implement quotas, usage records and cost estimates
     - Per-tenant quotas on projects, environments, concurrent runs and agent calls; usage records; estimate attached to plans; tenant-scoped usage endpoint
     - _Requirements: 14.1, 14.2, 14.3, 14.4, 14.5_
-  - [ ]* 13.2 Write property test for quota enforcement
+  - [x]* 13.2 Write property test for quota enforcement
     - **Property 32: Quota enforcement**
     - **Validates: Requirements 14.1, 14.2**
 

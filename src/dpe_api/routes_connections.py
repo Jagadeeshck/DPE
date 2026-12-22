@@ -6,7 +6,7 @@ from typing import Any, Protocol
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from dpe.secrets import Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
+from dpe.secrets import _SENSITIVE_KEY_MARKERS, Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_connection_verifier, get_repository
 from dpe_api.guards import Permission, check_body_tenant, not_found, require
@@ -78,6 +78,10 @@ def create_connection(payload: ConnectionCreate, ctx: TenantContext = Depends(re
                       repo=Depends(get_repository)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     _check_scope(ctx, payload.secret_ref)
+    if any(marker in str(key).lower() for key in payload.metadata for marker in _SENSITIVE_KEY_MARKERS):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail={"rule_id": "PLAINTEXT_SECRET",
+                                    "message": "Connection metadata must not hold secret values; use secret_ref"})
     conn = repo.for_tenant(ctx).connections.create(payload.provider_id, payload.name, payload.secret_ref,
                                                    payload.metadata)
     return _dump(conn)

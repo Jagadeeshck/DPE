@@ -52,6 +52,16 @@ def test_redact_sensitive_mapping() -> None:
     assert redacted["safe_field"] == "ok"
 
 
+def test_redact_sensitive_mapping_recurses_into_lists_and_tuples() -> None:
+    redacted = redact_sensitive_mapping(
+        {"items": [{"password": "x", "plain": "z"}, [{"api_token": "y"}]], "pair": ({"secret": "w"},)}
+    )
+    assert redacted == {
+        "items": [{"password": "[REDACTED]", "plain": "z"}, [{"api_token": "[REDACTED]"}]],
+        "pair": [{"secret": "[REDACTED]"}],
+    }
+
+
 def test_scrub_text_masks_secret_shaped_text() -> None:
     redactor = Redactor()
     key_id = "AKIA" + "A" * 16

@@ -105,16 +105,21 @@ def resolve_secret_value(value: object, field_path: str, allow_plaintext: bool =
     )
 
 
+def _redact_nested(value: Any) -> Any:
+    if isinstance(value, dict):
+        return redact_sensitive_mapping(value)
+    if isinstance(value, (list, tuple)):
+        return [_redact_nested(item) for item in value]
+    return value
+
+
 def redact_sensitive_mapping(mapping: dict) -> dict:
     redacted: dict[str, Any] = {}
     for key, value in mapping.items():
         if any(marker in str(key).lower() for marker in _SENSITIVE_KEY_MARKERS):
             redacted[key] = "[REDACTED]"
             continue
-        if isinstance(value, dict):
-            redacted[key] = redact_sensitive_mapping(value)
-        else:
-            redacted[key] = value
+        redacted[key] = _redact_nested(value)
     return redacted
 
 
