@@ -32,6 +32,7 @@ _RETRYABLE = re.compile(
     r"connection (?:reset|refused|closed)|temporarily unavailable|service unavailable|"
     r"error acquiring the state lock|state lock|i/o timeout|no such host|tls handshake|try again", re.I)
 _TAIL_LINES = 200
+_CHANGING_STEPS = frozenset({"apply", "destroy"})  # once one of these starts, Terraform may have changed the account
 _IGNORE = shutil.ignore_patterns(".terraform", "*.tfstate", "*.tfstate.*", ".terraform.lock.hcl", "tfplan")
 
 Command = tuple[str, list[str]]
@@ -83,7 +84,8 @@ class TerraformJobRunner:
         self._mode_policy = mode_policy
         self._queue = queue
         self._work_root = work_root
-        self._terraform_bin = terraform_bin
+        # The child env has no PATH, so a bare name must be resolved to an absolute path here.
+        self._terraform_bin = shutil.which(terraform_bin) or terraform_bin
         self._terraform_root = Path(terraform_root) if terraform_root else Path(__file__).resolve().parents[2]
         self._keep_work_dir = keep_work_dir
 
@@ -160,7 +162,8 @@ class TerraformJobRunner:
                 code = VALIDATION_FAILED if name == "validate" else TERRAFORM_FAILED
                 logger.log("error", f"terraform {name} failed", step=name, exit_code=result.returncode,
                            retryable=retryable)
-                return JobResult(False, code, retryable, message=redactor.scrub_text(f"terraform {name} failed"))
+                return JobResult(False, code, retryable, message=redactor.scrub_text(f"terraform {name} failed"),
+                                 change_started=name in _CHANGING_STEPS)
         outputs = self._outputs(exec_dir, env_base, redactor, cancel) if job.action == "apply" else {}
         logger.log("info", f"{job.action} completed")
         return JobResult(True, outputs=outputs, message="ok")

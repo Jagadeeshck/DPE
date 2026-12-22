@@ -126,6 +126,9 @@ class Worker:
             self.queue.complete(job.id, JobStatus.succeeded)
             return
         code = result.error_code or INTERNAL_ERROR
+        if result.change_started and result.retryable:
+            self._finish_needs_review(job, tenant_repo, run, logger, code)
+            return
         if self.policy.should_retry(job.attempts, result.retryable, job.max_attempts):
             delay = self.policy.delay(job.attempts)
             logger.log("warning", f"attempt {job.attempts} failed with {code}; retrying", code=code,
@@ -136,6 +139,15 @@ class Worker:
                    detail=self._redactor.scrub_text(result.message))
         tenant_repo.runs.transition(run.id, RunStatus.failed, error=code)
         self.queue.complete(job.id, JobStatus.failed, error=code)
+
+    def _finish_needs_review(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun, logger: RunLogger,
+                             code: str) -> None:
+        """A retryable failure after apply or destroy started is never re-run: a person reviews the run."""
+        logger.log("error", f"{job.action} failed with a retryable error after it started; needs review", code=code,
+                   attempts=job.attempts)
+        tenant_repo.runs.transition(run.id, RunStatus.interrupted)
+        tenant_repo.runs.transition(run.id, RunStatus.needs_review)
+        self.queue.complete(job.id, JobStatus.needs_review, error=code)
 
     def _finish_cancelled(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun,
                           logger: RunLogger) -> None:

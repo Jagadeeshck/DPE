@@ -1,6 +1,6 @@
 # State Backend Contract
 
-- **Version:** 1.1.0
+- **Version:** 1.2.0
 - **Producer:** WS3 (`src/dpe_state/`, `src/dpe_worker/`)
 - **Consumers:** WS1 (verify routes), WS4, WS5, WS6 (`ProviderAdapter.backend_config`)
 - **Requirements:** 8, 17, 16.7
@@ -65,7 +65,7 @@ class JobQueue(Protocol):   # the five methods above plus
 7. Configuration is OpenTofu compatible.
 8. A job runs with an empty environment plus the resolved credentials of its tenant connection. Logs are redacted before write. The child process environment is exactly `TF_IN_AUTOMATION`, `TF_INPUT` and the job credentials; the child runs in its own session and is stopped with SIGTERM, then SIGKILL after a grace period.
 9. Claiming uses `SELECT ... FOR UPDATE SKIP LOCKED`. A job is held by at most one worker.
-10. Retryable errors (network, throttling, lock contention) retry with exponential backoff up to `max_attempts`, which is the retry limit N: a job that fails with a retryable error every time runs N + 1 times. A retry requeues the job only and the run stays `running`. Validation and policy errors never retry.
+10. Retryable errors (network, throttling, lock contention) retry with exponential backoff up to `max_attempts`, which is the retry limit N: a job that fails with a retryable error every time runs N + 1 times. A retry requeues the job only and the run stays `running`. Validation and policy errors never retry. Plan and drift (refresh-only) jobs retry on any retryable error. Apply and destroy jobs retry only when the failure happened before Terraform could change anything: pre-run check failures (held lock, unreachable backend, credentials) and a failed `terraform init`. A retryable error after `terraform apply` or `destroy` has started ends the job and the run in `needs_review` and is never retried.
 11. A stale heartbeat marks the job `interrupted`: plan jobs are requeued, apply jobs go to `needs_review` and are never blindly re-applied.
 12. Drift jobs run `plan -refresh-only` and never apply.
 
@@ -81,3 +81,4 @@ See `README.md` common rules. Additionally:
 
 - 1.0.0: initial version.
 - 1.1.0: additive. Extra `JobQueue` methods and `enqueue(..., account_id, max_attempts)`; `max_attempts` means retries; pre-run failure codes with retry classes (adds `secret_unavailable`); UUID requirement for key derivation; proof-of-concept tenant definition; `BackendCheck`, `release_lock` and bootstrap references.
+- 1.2.0: additive clarification of invariant 10. Apply and destroy jobs retry only before Terraform could change anything (pre-run checks, `terraform init`). A retryable error after apply or destroy started sends the job and run to `needs_review`. `JobResult.change_started` carries the phase. The runner resolves `terraform_bin` to an absolute path.

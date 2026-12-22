@@ -61,6 +61,41 @@ def test_retry_keeps_run_running_and_backs_off_exponentially():
     assert policy.delay(1) == 2.0 and policy.should_retry(3, True, 3) and not policy.should_retry(4, True, 3)
 
 
+@pytest.mark.parametrize("action", [RunAction.apply, RunAction.destroy])
+def test_retryable_failure_after_apply_or_destroy_started_goes_to_needs_review_without_a_retry(action):
+    world = make_world()
+    runner = ScriptedRunner([JobResult(False, "terraform_failed", True, change_started=True), OK])
+    worker, queue = make_worker(world, runner, clock=FakeClock())
+    run, job = _enqueue(world, queue, action, max_attempts=3)
+    assert worker.run_once() is True
+    assert (queue.get(job.id).status, queue.get(job.id).last_error) == (JobStatus.needs_review, "terraform_failed")
+    assert world.t.runs.get(run.id).status == RunStatus.needs_review
+    assert "needs review" in read_logs(world.t, run.id)[-1].message
+    assert worker.run_once() is False and runner.calls == 1
+
+
+@pytest.mark.parametrize("action", [RunAction.apply, RunAction.destroy])
+def test_retryable_failure_before_apply_or_destroy_started_retries_within_the_bound(action):
+    world = make_world()
+    runner = ScriptedRunner([RETRYABLE, RETRYABLE, OK])
+    clock = FakeClock()
+    worker, queue = make_worker(world, runner, clock=clock, retry_policy=RetryPolicy(max_attempts=2, base_delay=1.0))
+    run, job = _enqueue(world, queue, action, max_attempts=2)
+    for _ in range(3):
+        worker.run_once()
+        clock.advance(10_000)
+    assert runner.calls == 3 and world.t.runs.get(run.id).status == RunStatus.succeeded
+
+
+def test_non_retryable_failure_after_apply_started_still_fails_the_run():
+    world = make_world()
+    runner = ScriptedRunner([JobResult(False, "terraform_failed", False, change_started=True)])
+    worker, queue = make_worker(world, runner)
+    run, job = _enqueue(world, queue, RunAction.apply)
+    worker.run_once()
+    assert (queue.get(job.id).status, world.t.runs.get(run.id).status) == (JobStatus.failed, RunStatus.failed)
+
+
 def test_non_retryable_failure_fails_the_run_with_the_code_and_logs_it():
     world = make_world()
     worker, queue = make_worker(world, ScriptedRunner([JobResult(False, "validation_failed", False, message="bad")]))

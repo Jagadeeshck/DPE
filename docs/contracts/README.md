@@ -12,7 +12,7 @@ Contracts are the only way two workstreams share an interface. A workstream may 
 | Observability gateway | `observability-gateway.md` | 1.0.0 | WS7 | WS1, WS8, WS9, WS11 |
 | Agent protocol | `agent-protocol.md` | 1.1.0 | WS8 | WS1, WS7 |
 | Tenancy | `tenancy.md` | 1.1.0 | WS1 | all |
-| State backend | `state-backend.md` | 1.1.0 | WS3 | WS1, WS4, WS5, WS6 |
+| State backend | `state-backend.md` | 1.2.0 | WS3 | WS1, WS4, WS5, WS6 |
 | Governance | `governance.md` | 1.0.2 | WS1 | WS3, WS7, WS9 |
 | Connector contract | `connector-contract.md` | 1.0.0 | WS11 | WS1, WS3, WS7, WS9 |
 

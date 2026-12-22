@@ -63,6 +63,7 @@ class JobResult:
     outputs: dict[str, Any] = field(default_factory=dict)
     message: str = ""
     cancelled: bool = False
+    change_started: bool = False  # terraform apply or destroy had started, so the account may have changed
 
 
 @dataclass(frozen=True)

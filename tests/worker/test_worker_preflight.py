@@ -194,6 +194,38 @@ def test_failed_step_classification(tmp_path, step, lines, retryable, code):
     assert (result.ok, result.error_code, result.retryable) == (False, code, retryable)
 
 
+@pytest.mark.parametrize("action, step, started", [
+    ("plan", "init", False), ("plan", "plan", False), ("apply", "init", False), ("apply", "apply", True),
+    ("destroy", "init", False), ("destroy", "destroy", True),
+])
+def test_change_started_marks_only_failures_of_the_apply_or_destroy_step(tmp_path, action, step, started):
+    from dpe_store.models import RunAction
+    world = make_world()
+    queue, job = _job(world, run=world.new_run(RunAction(action)))
+    executor = FakeExecutor({step: (1, ["Error: Throttling: Rate exceeded"])})
+    result = _runner(world, queue, executor, tmp_path).run(job, job_context(job), SecretResolver())
+    assert (result.ok, result.retryable, result.change_started) == (False, True, started)
+
+
+def test_a_bare_terraform_name_is_resolved_to_an_absolute_path_that_needs_no_path_variable(tmp_path):
+    world = make_world()
+    queue, _ = _job(world)
+    tool = tmp_path / "bin" / "terraform"
+    tool.parent.mkdir()
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    tool.chmod(0o755)
+    old = os.environ["PATH"]
+    os.environ["PATH"] = str(tool.parent) + os.pathsep + old
+    try:
+        runner = TerraformJobRunner(world.repo, default_registry(), FakeExecutor(), FakeIssuer(),
+                                    world.backend_factory(None), ModePolicy(), queue, str(tmp_path / "w"))
+    finally:
+        os.environ["PATH"] = old
+    assert runner._terraform_bin == str(tool)
+    import subprocess
+    assert subprocess.run([runner._terraform_bin], env={"A": "1"}).returncode == 0
+
+
 def test_cancel_during_a_step_ends_the_run_as_cancelled_result(tmp_path):
     world = make_world()
     queue, job = _job(world)
