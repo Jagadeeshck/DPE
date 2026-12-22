@@ -38,16 +38,16 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 2.2 Implement `PostgresRepository`, Alembic migrations and row-level security
     - Forward-only migrations, `tenant_id` NOT NULL and indexed on every tenant table, RLS policies using `app.tenant_id`, audit hash chain, database role without UPDATE or DELETE on audit
     - _Requirements: 1.3, 3.1, 3.2, 3.3, 3.4, 3.7_
-  - [ ]* 2.3 Write property test for cross-tenant isolation of reads
+  - [x]* 2.3 Write property test for cross-tenant isolation of reads
     - **Property 1: Cross-tenant isolation of reads**
     - **Validates: Requirements 1.4, 3.6, 4.8, 14.5**
-  - [ ]* 2.4 Write property test for persistence round trip
+  - [x]* 2.4 Write property test for persistence round trip
     - **Property 8: Persistence round trip**
     - **Validates: Requirements 3.1**
-  - [ ]* 2.5 Write property test for audit of every mutation
+  - [x]* 2.5 Write property test for audit of every mutation
     - **Property 9: Every mutation is audited**
     - **Validates: Requirements 3.3, 10.2, 20.13**
-  - [ ]* 2.6 Write property test for terminal run immutability
+  - [x]* 2.6 Write property test for terminal run immutability
     - **Property 10: Terminal runs are immutable**
     - **Validates: Requirements 3.5**
 
