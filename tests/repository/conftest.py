@@ -1,19 +1,36 @@
 from __future__ import annotations
 
+import os
+
 import pytest
-
-from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store import InMemoryRepository
+from repo_helpers import make_ctx
+
+DATABASE_URL_ENV = "DPE_TEST_DATABASE_URL"
 
 
-@pytest.fixture
-def repo():
-    return InMemoryRepository()
+@pytest.fixture(scope="session")
+def postgres_url():
+    """Owner-level URL of a disposable PostgreSQL database, with the migrations applied (see README.md)."""
+    url = os.environ.get(DATABASE_URL_ENV)
+    if not url:
+        pytest.skip(f"{DATABASE_URL_ENV} is not set")
+    from dpe_store.migrate import upgrade
+
+    upgrade(url)
+    return url
 
 
-def make_ctx(repo, name: str, role: Role = Role.admin) -> TenantContext:
-    tenant = repo.platform.tenants.create(name)
-    return TenantContext(tenant_id=tenant.id, user_id=f"user-{name}", role=role, tenant_status=TenantStatus.active)
+@pytest.fixture(params=["memory", "postgres"])
+def repo(request):
+    if request.param == "memory":
+        yield InMemoryRepository()
+        return
+    from dpe_store.postgres import PostgresRepository
+
+    repository = PostgresRepository(request.getfixturevalue("postgres_url"))
+    yield repository
+    repository.dispose()
 
 
 @pytest.fixture

@@ -35,7 +35,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - Tenant, user, membership, workspace, project, environment, blueprint, run, approval, connection, account, audit, usage, quota entities
     - Tenant-bound `for_tenant(ctx)` access; cross-tenant get returns `None`; audit repository is append and read only
     - _Requirements: 1.3, 1.4, 3.1, 3.4_
-  - [~] 2.2 Implement `PostgresRepository`, Alembic migrations and row-level security
+  - [x] 2.2 Implement `PostgresRepository`, Alembic migrations and row-level security
     - Forward-only migrations, `tenant_id` NOT NULL and indexed on every tenant table, RLS policies using `app.tenant_id`, audit hash chain, database role without UPDATE or DELETE on audit
     - _Requirements: 1.3, 3.1, 3.2, 3.3, 3.4, 3.7_
   - [ ]* 2.3 Write property test for cross-tenant isolation of reads

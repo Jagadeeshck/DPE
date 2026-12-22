@@ -17,8 +17,18 @@ __all__ = [
     "ImmutableRecordError",
     "InMemoryRepository",
     "InvalidTransitionError",
+    "PostgresRepository",
     "Repository",
     "StoreError",
     "TenantRepository",
     "TenantSuspendedError",
 ]
+
+
+def __getattr__(name: str):
+    # Loaded lazily so in-memory use does not require the PostgreSQL driver.
+    if name == "PostgresRepository":
+        from dpe_store.postgres import PostgresRepository
+
+        return PostgresRepository
+    raise AttributeError(name)

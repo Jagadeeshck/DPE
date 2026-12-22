@@ -5,6 +5,8 @@ import dataclasses
 from dpe.tenancy import ActorType
 from dpe_store.audit_chain import GENESIS_HASH
 
+from repo_helpers import tamper_audit
+
 
 def test_each_mutation_appends_one_audit_event(repo, ctx_a):
     t = repo.for_tenant(ctx_a)
@@ -48,8 +50,7 @@ def test_tampering_is_detected(repo, ctx_a):
     t = repo.for_tenant(ctx_a)
     for name in ("one", "two", "three"):
         t.projects.create(name)
-    chain = repo._data.audit[ctx_a.tenant_id]
-    chain[1] = chain[1].model_copy(update={"action": "project.deleted"})
+    tamper_audit(repo, ctx_a.tenant_id, 2, "project.deleted")
     assert t.audit.first_broken_link() == 2
 
 

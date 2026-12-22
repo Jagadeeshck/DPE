@@ -17,7 +17,10 @@ dependencies = [
   "fastapi>=0.110,<1.0",
   "uvicorn>=0.27,<1.0",
   "pydantic>=2.0,<3.0",
-  "cryptography>=42.0,<52.0"
+  "cryptography>=42.0,<52.0",
+  "SQLAlchemy>=2.0,<3.0",
+  "alembic>=1.13,<2.0",
+  "psycopg[binary]>=3.1,<4.0"
 ]
 
 [project.scripts]
