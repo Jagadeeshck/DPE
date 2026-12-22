@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confirm the change before the next public release.
 
 ### Added
+- Provider contract, `ProviderRegistry`, conformance suite and AWS, GCP and Azure adapters (`src/dpe_providers/`),
+  per-component Terraform modules with tenant tags, blueprint roots and state bootstrap modules. Azure gains a VNet,
+  NSGs, private DNS and private endpoints.
 - Multi-cloud Terraform foundations for AWS, GCP, and Azure provider modules.
 - FastAPI control-plane API with project, validation, policy, deployment, and audit endpoints.
 - Frontend Vite/React guided platform builder MVP with API and mock modes.

@@ -65,3 +65,28 @@ Configuration management (Ansible / Puppet / scripts)
 - The API enforces policy and approval checks before apply execution.
 - Background worker jobs invoke shared deployment logic in `src/dpe/`.
 - Terraform performs infrastructure provisioning; post-provisioning uses configuration-management tooling.
+
+## Provider adapters
+
+Each cloud has a `ProviderAdapter` in `src/dpe_providers/<provider>/` (contract: `docs/contracts/provider-contract.md`).
+An adapter validates components, renders tfvars and tags, and returns the state backend. The Terraform it targets is
+`terraform/<provider>/blueprint`, a thin root that composes `terraform/<provider>/modules/*`. The flat files in
+`terraform/<provider>/` remain the legacy root used by the `dpe` CLI. They duplicate part of the module logic, and
+their variable defaults are unchanged. `default_registry()` registers all three adapters.
+
+The capability matrix is identical on every cloud:
+
+| Component | Mode | AWS | GCP | Azure |
+|---|---|---|---|---|
+| streaming | managed | MSK | Pub/Sub | Event Hubs, private endpoint |
+| rdbms | managed | RDS | Cloud SQL, private IP | PostgreSQL Flexible Server, VNet integrated |
+| search | self_managed | EC2 in private subnets | VM without external IP | Linux VM, private NIC |
+| object_storage | managed | S3, public access blocked | GCS, public access prevention | Storage account, private endpoint |
+| compute | managed | EMR | Dataproc, internal IP | Databricks, VNet injection, no public IP |
+| observability | self_managed | VM in private subnet | VM without external IP | Linux VM, private NIC |
+
+State backends: AWS `s3` (with DynamoDB lock table), GCP `gcs`, Azure `azurerm`. Every key is
+`tenants/{tenant}/projects/{project}/envs/{environment}`. Every taggable resource carries `dpe_tenant`,
+`dpe_project` and `dpe_environment` (labels on GCP). Secrets are passed as references (secret or Key Vault secret
+names) and read by Terraform data sources. Networking defaults to private; public access is an explicit component
+setting `public: true`.

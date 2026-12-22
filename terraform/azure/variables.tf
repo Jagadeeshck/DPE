@@ -130,3 +130,20 @@ variable "observability_workspace_name" {
   type        = string
   default     = "dpe-observability"
 }
+variable "dpe_tenant" {
+  description = "Tenant id, applied as the dpe_tenant tag"
+  type        = string
+  default     = "unassigned"
+}
+
+variable "dpe_project" {
+  description = "Project id, applied as the dpe_project tag"
+  type        = string
+  default     = "unassigned"
+}
+
+variable "dpe_environment" {
+  description = "Environment id, applied as the dpe_environment tag"
+  type        = string
+  default     = "unassigned"
+}

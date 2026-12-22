@@ -95,7 +95,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 4.5, 4.7**
 
 - [ ] 5. Provider contract, registry and blueprints [WS1, WS4-6]
-  - [~] 5.1 Implement `ProviderAdapter` protocol, `ProviderRegistry` and conformance suite
+  - [x] 5.1 Implement `ProviderAdapter` protocol, `ProviderRegistry` and conformance suite (the `GET /v1/providers` route is WS1's and uses `ProviderRegistry.list()`)
     - Capability declaration, schema validation, render tagging, private network defaults, secret-free outputs; `GET /v1/providers`
     - _Requirements: 5.1, 5.4, 5.5, 6.1, 6.3, 6.4_
   - [ ]* 5.2 Write property test for provider resolution and capability checking
@@ -158,13 +158,13 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - **Validates: Requirements 17.6, 17.7**
 
 - [ ] 9. Provider adapters and Terraform modules [WS4, WS5, WS6]
-  - [~] 9.1 AWS adapter
+  - [x] 9.1 AWS adapter
     - Refactor `terraform/aws` into per-component modules; implement adapter, tags, private networking defaults, S3 and DynamoDB or lockfile state bootstrap; pass conformance suite
     - _Requirements: 5.2, 5.3, 5.7, 5.8_
-  - [~] 9.2 GCP adapter
+  - [x] 9.2 GCP adapter
     - Refactor `terraform/gcp` into per-component modules; implement adapter, labels, private networking defaults, GCS state bootstrap; pass conformance suite
     - _Requirements: 5.2, 5.3, 5.7, 5.8_
-  - [~] 9.3 Azure adapter with parity
+  - [x] 9.3 Azure adapter with parity
     - Add VNet, subnets, NSGs, private endpoints and observability; per-component modules; Blob state bootstrap; capability matrix equal to AWS and GCP; pass conformance suite
     - _Requirements: 5.2, 5.3, 5.7, 5.8, 5.9_
 

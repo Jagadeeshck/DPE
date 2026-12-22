@@ -18,9 +18,18 @@ provider "azurerm" {
 #  resources.
 # -----------------------------------------------------------------------------
 
+locals {
+  dpe_tags = {
+    dpe_tenant      = var.dpe_tenant
+    dpe_project     = var.dpe_project
+    dpe_environment = var.dpe_environment
+  }
+}
+
 resource "azurerm_resource_group" "main" {
   name     = var.resource_group_name
   location = var.location
+  tags     = local.dpe_tags
 }
 
 resource "azurerm_eventhub_namespace" "streaming_namespace" {
@@ -29,15 +38,15 @@ resource "azurerm_eventhub_namespace" "streaming_namespace" {
   location            = azurerm_resource_group.main.location
   resource_group_name = azurerm_resource_group.main.name
   sku                 = "Standard"
+  tags                = local.dpe_tags
 }
 
 resource "azurerm_eventhub" "streaming_hub" {
-  count               = var.enable_streaming ? 1 : 0
-  name                = var.eventhub_name
-  namespace_name      = var.eventhub_namespace_name
-  resource_group_name = azurerm_resource_group.main.name
-  partition_count     = var.eventhub_partition_count
-  message_retention   = var.eventhub_message_retention
+  count             = var.enable_streaming ? 1 : 0
+  name              = var.eventhub_name
+  namespace_id      = azurerm_eventhub_namespace.streaming_namespace[0].id
+  partition_count   = var.eventhub_partition_count
+  message_retention = var.eventhub_message_retention
 }
 
 resource "azurerm_postgresql_flexible_server" "rdbms" {
@@ -51,6 +60,7 @@ resource "azurerm_postgresql_flexible_server" "rdbms" {
   administrator_password = var.rdbms_admin_password
   storage_mb             = var.rdbms_storage_mb
   backup_retention_days  = 7
+  tags                   = local.dpe_tags
 }
 
 resource "azurerm_storage_account" "object_storage" {
@@ -60,6 +70,7 @@ resource "azurerm_storage_account" "object_storage" {
   location                 = azurerm_resource_group.main.location
   account_tier             = "Standard"
   account_replication_type = "LRS"
+  tags                     = local.dpe_tags
 }
 
 # Example: Conditional output for storage account ID

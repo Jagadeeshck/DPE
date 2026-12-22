@@ -18,5 +18,6 @@ resource "azurerm_synapse_spark_pool" "spark" {
   node_count                  = 3
   auto_pause_enabled           = true
   auto_pause_delay_in_minutes  = 15
+  tags                         = local.dpe_tags # dpe_tenant, dpe_project, dpe_environment
 }
 */
