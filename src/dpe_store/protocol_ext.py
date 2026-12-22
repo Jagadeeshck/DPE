@@ -1,4 +1,4 @@
-"""Repository protocols added in contract version 1.4.0 (docs/contracts/repository.md).
+"""Repository protocols added in contract version 1.5.0 (docs/contracts/repository.md).
 Same rules as ``protocol.py``: tenant-bound, cross-tenant ids look missing, one audit event per mutation.
 """
 from __future__ import annotations

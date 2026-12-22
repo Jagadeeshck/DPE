@@ -1,4 +1,4 @@
-"""In-memory repositories added in contract version 1.4.0. Wired into ``InMemoryTenantRepository`` by memory.py."""
+"""In-memory repositories added in contract version 1.5.0. Wired into ``InMemoryTenantRepository`` by memory.py."""
 from __future__ import annotations
 import copy
 from datetime import datetime, timezone

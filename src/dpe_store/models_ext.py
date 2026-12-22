@@ -1,4 +1,4 @@
-"""Records added in repository contract 1.4.0: remediations, notification channels, DataObs registrations,
+"""Records added in repository contract 1.5.0: remediations, notification channels, DataObs registrations,
 connector integrations, access requests and grants, platform resources and connector plugins.
 Secrets appear only as ``SecretRef``. Every record except ``AccessApproval`` (stored inside its request) carries one
 ``tenant_id``.

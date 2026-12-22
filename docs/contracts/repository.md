@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.4.0
+- **Version:** 1.5.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -75,6 +75,9 @@ class RunLogRepo(Protocol):
 `StateBackendRecord` carries `tenant_id`, `environment_id`, `account_id`, `strategy` (`tenant_account`, `tfc_workspace`, `platform_managed`), `config`, `status` (`pending`, `active`, `failed`), `verified_at` and `created_at`. `create` copies `account_id` from the environment's bound account. It returns `None` for a missing or other-tenant environment, raises `ConflictError` when the environment has no bound account or already has a backend (one backend per environment, unique `environment_id`), and raises `ValueError` when `config` contains a key that `redact_sensitive_mapping` would redact (state-backend.md invariant 4). `set_status` to `active` sets `verified_at` to now unless `verified_at` is given. Both mutations append `state_backend.created` and `state_backend.status_changed` audit events.
 `RunLogRecord` carries `tenant_id`, `run_id`, `seq` (starts at 1, +1 per run, assigned under a lock on the run id), `level` (`debug`, `info`, `warning`, `error`), `message`, `fields` and `created_at`. The caller redacts before appending. `run_logs` is append-only: `append` writes no audit event, is allowed for a suspended tenant (a worker still logs the end of a run), and returns `None` for a missing or other-tenant run. `list` returns an empty list for those runs.
 Migration 0005 also creates the `jobs` table (queue state: `run_id`, `action`, `account_id`, `status`, `worker_id`, `heartbeat_at`, `attempts`, `max_attempts`, `next_attempt_at`, `cancel_requested`, `last_error`, `requested_by`, `requested_role`). It has no repository in `TenantRepository`: only the queue classes in `src/dpe_worker/` read and write it. It has `tenant_id NOT NULL`, forced RLS and the tenant isolation policy, SELECT, INSERT and UPDATE grants for `dpe_app` (enqueue runs as the tenant), and a `platform_access` policy with SELECT and UPDATE grants for `dpe_platform`, so a worker can claim jobs across tenants. Grants on the other new tables for `dpe_app`: `state_backends` SELECT, INSERT, UPDATE; `run_logs` SELECT, INSERT.
+Added in 1.5.0 (additive, migration 0006):
+```python
+class TenantRepository(Protocol):
     remediations: RemediationRepo; notification_channels: NotificationChannelRepo
     dataobs_registrations: DataObsRegistrationRepo; connector_integrations: ConnectorIntegrationRepo
     access_requests: AccessRequestRepo; access_grants: AccessGrantRepo
@@ -93,7 +96,7 @@ Signatures live in `src/dpe_store/protocol_ext.py`, records in `src/dpe_store/mo
 - `access_grants`: one grant per request (`ConflictError` otherwise), states `active`, `review_due`, `expired`, `revoked` (`ACCESS_GRANT_TRANSITIONS`). `set_state(id, state, **fields)` accepts `next_review_at`, `review_deadline`, `last_reviewed_at`, `revoked_at`; other keys raise `ValueError`.
 - `platform_resources.register(...)` is idempotent for an active resource with the same `(component_type, provider_id, external_id)` and appends no event when it returns the existing one. `retire(id)` marks it `retired`. `connector_plugins.record(...)` returns the existing row for the same `(plugin_id, version)` without an event.
 - Audit actions written by the repositories: `remediation.proposed|selected|outcome_recorded`, `notification_channel.created|deleted`, `dataobs_registration.set`, `connector_integration.set`, `access_request.submitted|state_changed|approval_recorded`, `access_grant.created|state_changed`, `platform_resource.registered|retired`, `connector_plugin.installed`. Metadata never holds a `SecretRef`, comment or statement text.
-- Migration 0005 adds the eight tables with `tenant_id NOT NULL`, an index, forced RLS and `tenant_isolation`, and `incidents.environment_id` (nullable text, no foreign key). `dpe_app` gets SELECT, INSERT and UPDATE (`connector_plugins`: SELECT and INSERT; `notification_channels` also DELETE). Backward compatible with 1.3.0: yes.
+- Migration 0006 adds the eight tables with `tenant_id NOT NULL`, an index, forced RLS and `tenant_isolation`, and `incidents.environment_id` (nullable text, no foreign key). `dpe_app` gets SELECT, INSERT and UPDATE (`connector_plugins`: SELECT and INSERT; `notification_channels` also DELETE). Backward compatible with 1.4.0: yes.
 Reference code: `src/dpe_store/protocol.py` (signatures) and `src/dpe_store/memory.py` (`InMemoryRepository`).
 Mutations append their own audit event inside the repository, with actor taken from `ctx` (`ctx.actor_type`,
 `ctx.user_id`), so callers must not append a second event for the same mutation. The one exception is `agent_tasks`: its mutations append no audit event, because `AgentService` appends `agent.run.started`, `agent.run.completed` or `agent.run.failed` for the same resource id (agent-protocol.md invariant 5), and a second event per mutation would duplicate them. Writes by a suspended tenant
@@ -139,4 +142,4 @@ See `README.md` common rules. Additionally:
 - 1.2.0: add `agent_tasks` (`AgentTaskRepo`, migration 0003). Its mutations append no audit event of their own; the agent layer appends the `agent.run.*` events.
 - 1.3.0: add `QuotaExceededError` and `enforce_quota` on the project, environment and run creates; add `update` and `delete` to `WorkspaceRepo` and `EnvironmentRepo` (migration 0004).
 - 1.4.0: add `state_backends` (`StateBackendRepo`) and `run_logs` (`RunLogRepo`) and the `jobs` queue table, which is used only by `dpe_worker` (migration 0005).
-- 1.4.0: add `remediations`, `notification_channels`, `dataobs_registrations` (with the platform lookup), `connector_integrations`, `access_requests`, `access_grants`, `platform_resources` and `connector_plugins`; add `IncidentState.cleared` and `Incident.environment_id` (migration 0005).
+- 1.5.0: add `remediations`, `notification_channels`, `dataobs_registrations` (with the platform lookup), `connector_integrations`, `access_requests`, `access_grants`, `platform_resources` and `connector_plugins`; add `IncidentState.cleared` and `Incident.environment_id` (migration 0006).

@@ -1,4 +1,4 @@
-"""Repository contract 1.4.0: remediations, channels, registrations, integrations, access requests and grants,
+"""Repository contract 1.5.0: remediations, channels, registrations, integrations, access requests and grants,
 platform resources and connector plugins. Runs against the in-memory and PostgreSQL implementations."""
 from __future__ import annotations
 import json

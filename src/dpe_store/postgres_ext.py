@@ -1,4 +1,4 @@
-"""PostgreSQL repositories added in contract version 1.4.0. Wired into ``PostgresTenantRepository`` by postgres.py.
+"""PostgreSQL repositories added in contract version 1.5.0. Wired into ``PostgresTenantRepository`` by postgres.py.
 Foreign key checks bypass row-level security, so every parent row is read through the tenant-bound ``_Scope`` before
 an insert. A parent of another tenant therefore looks missing, exactly as in the in-memory implementation.
 """

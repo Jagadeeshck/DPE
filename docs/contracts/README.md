@@ -8,7 +8,7 @@ Contracts are the only way two workstreams share an interface. A workstream may 
 |---|---|---|---|---|
 | Provider contract | `provider-contract.md` | 1.0.0 | WS4, WS5, WS6 (adapters), WS1 (registry) | WS1, WS3, WS10 |
 | REST API v1 | `rest-api-v1.yaml` | 1.2.0 | WS1 | WS9, WS10 |
-| Repository | `repository.md` | 1.4.0 | WS2 | WS1, WS3, WS7, WS8, WS11 |
+| Repository | `repository.md` | 1.5.0 | WS2 | WS1, WS3, WS7, WS8, WS11 |
 | Observability gateway | `observability-gateway.md` | 1.0.0 | WS7 | WS1, WS8, WS9, WS11 |
 | Agent protocol | `agent-protocol.md` | 1.1.0 | WS8 | WS1, WS7 |
 | Tenancy | `tenancy.md` | 1.1.0 | WS1 | all |

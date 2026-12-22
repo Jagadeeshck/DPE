@@ -112,7 +112,7 @@ class PlatformRepository(Protocol):
 
     tenants: TenantRepo
     users: UserRepo
-    dataobs_registrations: PlatformDataObsRegistrationRepo   # added in 1.4.0
+    dataobs_registrations: PlatformDataObsRegistrationRepo   # added in 1.5.0
 
 
 class WorkspaceRepo(Protocol):
@@ -298,7 +298,7 @@ class TenantRepository(Protocol):
     audit: AuditRepo
     usage: UsageRepo
     quotas: QuotaRepo
-    # Added in 1.4.0
+    # Added in 1.5.0
     remediations: RemediationRepo
     notification_channels: NotificationChannelRepo
     dataobs_registrations: DataObsRegistrationRepo

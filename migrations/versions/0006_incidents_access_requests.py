@@ -1,6 +1,6 @@
 """Incident remediation, notification, DataObs webhook, connector access and platform resource tables.
-Revision ID: 0005
-Revises: 0004
+Revision ID: 0006
+Revises: 0005
 Backward compatible with the previous application version: yes. This only adds tables and one nullable column
 (``incidents.environment_id``). The previous version does not read or write them, and ``SELECT *`` on ``incidents``
 still maps because the new field is optional.
@@ -18,8 +18,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-revision = "0005"
-down_revision = "0004"
+revision = "0006"
+down_revision = "0005"
 branch_labels = None
 depends_on = None
 TS = sa.TIMESTAMP(timezone=True)
