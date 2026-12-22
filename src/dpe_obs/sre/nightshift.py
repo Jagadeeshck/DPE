@@ -13,9 +13,9 @@ from datetime import datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 from pydantic import BaseModel, Field
+from dpe.secrets import Redactor
 from dpe.tenancy import TenantContext
 from dpe_obs.models import FieldFilter, Query, TimeRange
-from dpe_obs.redact import redact_text
 from dpe_obs.sre.approvals import authorize_runbook_action
 from dpe_obs.sre.handover import build_handover
 from dpe_obs.sre.models import HandoverReport, RunbookAction, RunbookJob, TriageRecord
@@ -32,6 +32,7 @@ from dpe_obs.sre.protocols import (
 from dpe_obs.sre.runbooks import RunbookCatalog
 
 logger = logging.getLogger(__name__)
+_REDACTOR = Redactor()
 EVIDENCE_LOOKBACK_MINUTES = 60
 
 
@@ -154,7 +155,8 @@ class NightShiftScheduler:
                     try:
                         job_id = self.worker_queue.enqueue_runbook(ctx, job)
                     except Exception as exc:  # noqa: BLE001 - recorded as an escalation, never raised
-                        logger.warning("runbook enqueue failed (%s): %s", type(exc).__name__, redact_text(str(exc)))
+                        detail = _REDACTOR.scrub_text(str(exc))
+                        logger.warning("runbook enqueue failed (%s): %s", type(exc).__name__, detail)
                         escalation_reason = "enqueue_failed"
         if job_id is not None and runbook_id is not None:
             actions.append(f"incident {incident.id}: runbook {runbook_id} enqueued as job {job_id}")
@@ -190,7 +192,7 @@ class NightShiftScheduler:
             try:
                 self.notifier.notify(ctx, recipient, subject, body)
             except Exception as exc:  # noqa: BLE001 - a notification failure becomes a pending decision
-                logger.warning("notification failed (%s): %s", type(exc).__name__, redact_text(str(exc)))
+                logger.warning("notification failed (%s): %s", type(exc).__name__, _REDACTOR.scrub_text(str(exc)))
                 pending.append(f"incident {incident.id}: notification to {recipient} failed, contact them directly")
         self.repo.triage.create(
             TriageRecord(
@@ -214,7 +216,7 @@ class NightShiftScheduler:
             causes = (task.output or {}).get("causes", [])
             return [c for c in causes if isinstance(c, dict)]
         except Exception as exc:  # noqa: BLE001 - analysis failure leads to escalation, not a crash
-            logger.warning("incident analysis failed (%s): %s", type(exc).__name__, redact_text(str(exc)))
+            logger.warning("incident analysis failed (%s): %s", type(exc).__name__, _REDACTOR.scrub_text(str(exc)))
             return []
 
     def _evidence(self, incident: Any, now: datetime) -> list[dict[str, str]]:

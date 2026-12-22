@@ -90,6 +90,8 @@ class AlertCorrelator:
             latest[fp] = group
 
     def metrics(self) -> AlertZeroMetrics:
+        # Interpretation of Property 39: suppressed alerts never reach grouping, so they are excluded from the
+        # denominator. Equals 1 - incidents/alerts when nothing is suppressed. Spec owner to confirm (WS10 contract).
         grouped = self.volume - len(self.suppressed)
         ratio = None if grouped == 0 else 1 - len(self.groups) / grouped
         backlog = 0

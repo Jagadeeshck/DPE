@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -63,7 +64,7 @@ class FakeKibana:
 
     def _record(self, name, space, ident, body):
         if self.fail:
-            raise RuntimeError("kibana down password=hunter2")
+            raise RuntimeError("kibana down password=hunter2 api_key=abc123SECRET")
         self.calls.append((name, space, ident, body))
         return {"ok": True}
 
@@ -86,7 +87,7 @@ class FakeWorkerQueue:
 
     def enqueue_runbook(self, ctx, job):
         if self.fail:
-            raise RuntimeError("queue down")
+            raise RuntimeError("queue down password=hunter2 api_key=abc123SECRET")
         self.jobs.append((ctx, job))
         return f"job-{len(self.jobs)}"
 
@@ -97,7 +98,7 @@ class FakeNotifier:
 
     def notify(self, ctx, user_id, subject, body):
         if self.fail:
-            raise RuntimeError("smtp down")
+            raise RuntimeError("smtp down password=hunter2 api_key=abc123SECRET")
         self.sent.append((user_id, subject, body))
 
 
@@ -584,6 +585,38 @@ def test_notifier_and_queue_failures_become_pending_decisions_not_exceptions():
     rig.scheduler().tick(NIGHT)
     record = rig.sre.for_tenant(rig.ctx).triage.get(rig.incident.id)
     assert any("enqueue_failed" in d for d in record.pending_decisions)
+
+
+class FailingAnalyzer:
+    def run(self, *args, **kwargs):
+        raise RuntimeError("analysis down password=hunter2 api_key=abc123SECRET")
+
+
+def _assert_no_secret(caplog, marker):
+    assert marker in caplog.text
+    assert "hunter2" not in caplog.text and "abc123SECRET" not in caplog.text
+
+
+def test_failure_logs_never_contain_secret_shaped_exception_text(caplog):
+    caplog.set_level(logging.WARNING)
+    failing, _ = manager(client=FakeKibana(fail=True))
+    failing.open_case(ctx(), CaseSpec(title="t"))
+    _assert_no_secret(caplog, "sre management call failed")
+    caplog.clear()
+    rig = Rig(queue_fails=True)
+    rig.grant()
+    rig.scheduler().tick(NIGHT)
+    _assert_no_secret(caplog, "runbook enqueue failed")
+    caplog.clear()
+    rig = Rig(notifier_fails=True)
+    rig.scheduler().tick(NIGHT)
+    _assert_no_secret(caplog, "notification failed")
+    caplog.clear()
+    rig = Rig()
+    scheduler = rig.scheduler()
+    scheduler.analyzer = FailingAnalyzer()
+    scheduler.tick(NIGHT)
+    _assert_no_secret(caplog, "incident analysis failed")
 
 
 def test_night_shift_does_nothing_when_disabled_or_during_business_hours():

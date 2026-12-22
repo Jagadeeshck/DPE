@@ -10,15 +10,16 @@ import logging
 import re
 from typing import Any, Callable, Literal, Protocol
 from pydantic import BaseModel, Field
+from dpe.secrets import Redactor
 from dpe.tenancy import Role, TenantContext
 from dpe_obs.gateway import CircuitBreaker
 from dpe_obs.models import GatewayResult, ObservabilityStatus
 from dpe_obs.query import index_pattern, kibana_space_id, safe_tenant_id, tenant_filter
-from dpe_obs.redact import redact_text
 from dpe_obs.sre.models import Slo
 from dpe_obs.version import VersionStatus
 
 logger = logging.getLogger(__name__)
+_REDACTOR = Redactor()
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _WRITE_ROLES = (Role.builder, Role.approver, Role.admin)
 
@@ -227,7 +228,7 @@ class SreManager:
             response = op(space)
         except Exception as exc:  # noqa: BLE001 - a backend failure must never reach the caller's flow
             self._breaker.record_failure()
-            logger.warning("sre management call failed (%s): %s", type(exc).__name__, redact_text(str(exc)))
+            logger.warning("sre management call failed (%s): %s", type(exc).__name__, _REDACTOR.scrub_text(str(exc)))
             return GatewayResult(data=None, observability_status="degraded")
         self._breaker.record_success()
         data: dict[str, Any] = {"space": space, "response": response if isinstance(response, dict) else {}}
