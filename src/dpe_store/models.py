@@ -186,6 +186,37 @@ class TenantAccount(TenantRecord):
     verified_at: datetime | None = None
 
 
+class StateBackendStrategy(str, Enum):
+    tenant_account = "tenant_account"
+    tfc_workspace = "tfc_workspace"
+    platform_managed = "platform_managed"
+
+
+class StateBackendStatus(str, Enum):
+    pending = "pending"
+    active = "active"
+    failed = "failed"
+
+
+class StateBackendRecord(TenantRecord):
+    """Where an environment's Terraform state lives. ``config`` holds no secrets (bucket, table, workspace id)."""
+    environment_id: str
+    account_id: str
+    strategy: StateBackendStrategy
+    config: dict[str, Any] = Field(default_factory=dict)
+    status: StateBackendStatus = StateBackendStatus.pending
+    verified_at: datetime | None = None
+
+
+class RunLogRecord(TenantRecord):
+    """One redacted log line of a deployment run. ``seq`` starts at 1 and increases by one per run."""
+    run_id: str
+    seq: int = Field(ge=1)
+    level: Literal["debug", "info", "warning", "error"]
+    message: str
+    fields: dict[str, Any] = Field(default_factory=dict)
+
+
 class IncidentState(str, Enum):
     open = "open"
     acknowledged = "acknowledged"

@@ -11,6 +11,7 @@ Rules every implementation follows:
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Protocol
 
 from dpe.tenancy import Role, TenantContext, TenantStatus
@@ -32,8 +33,12 @@ from dpe_store.models import (
     Project,
     Quota,
     RunAction,
+    RunLogRecord,
     RunStatus,
     SecretRef,
+    StateBackendRecord,
+    StateBackendStatus,
+    StateBackendStrategy,
     Tenant,
     TenantAccount,
     UsageRecord,
@@ -216,6 +221,29 @@ class AgentTaskRepo(Protocol):
     def update(self, task_id: str, **changes: Any) -> AgentTaskRecord | None: ...
 
 
+class StateBackendRepo(Protocol):
+    """``create`` returns None for a missing or other-tenant environment, raises ``ConflictError`` when the environment
+    has no bound account or already has a backend, and ``ValueError`` when ``config`` holds a sensitive key.
+    Mutations append ``state_backend.created`` and ``state_backend.status_changed``."""
+    def create(self, environment_id: str, strategy: StateBackendStrategy,
+               config: dict[str, Any] | None = None) -> StateBackendRecord | None: ...
+
+    def get(self, backend_id: str) -> StateBackendRecord | None: ...
+    def get_for_environment(self, environment_id: str) -> StateBackendRecord | None: ...
+    def list(self) -> list[StateBackendRecord]: ...
+    def set_status(self, backend_id: str, status: StateBackendStatus,
+                   verified_at: datetime | None = None) -> StateBackendRecord | None: ...
+
+
+class RunLogRepo(Protocol):
+    """Append and read only, no audit event. ``append`` is allowed for suspended tenants (workers still log) and
+    returns None for a missing or other-tenant run. ``list`` is ordered by ``seq``."""
+    def append(self, run_id: str, level: str, message: str,
+               fields: dict[str, Any] | None = None) -> RunLogRecord | None: ...
+
+    def list(self, run_id: str, after_seq: int = 0, limit: int | None = None) -> list[RunLogRecord]: ...
+
+
 class AuditRepo(Protocol):
     """Append and read only. There is deliberately no update or delete."""
 
@@ -253,6 +281,8 @@ class TenantRepository(Protocol):
     accounts: AccountRepo
     incidents: IncidentRepo
     agent_tasks: AgentTaskRepo
+    state_backends: StateBackendRepo
+    run_logs: RunLogRepo
     audit: AuditRepo
     usage: UsageRepo
     quotas: QuotaRepo

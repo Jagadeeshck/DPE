@@ -32,8 +32,12 @@ from dpe_store.models import (
     Project,
     Quota,
     RunAction,
+    RunLogRecord,
     RunStatus,
     SecretRef,
+    StateBackendRecord,
+    StateBackendStatus,
+    StateBackendStrategy,
     Tenant,
     TenantAccount,
     TenantRecord,
@@ -644,6 +648,87 @@ class _AgentTaskRepo:
         return self.s.mutate(op)
 
 
+class _StateBackendRepo:
+    TABLE = "state_backends"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, environment_id: str, strategy: StateBackendStrategy,
+               config: dict[str, Any] | None = None) -> StateBackendRecord | None:
+        config = copy.deepcopy(config or {})
+        if redact_sensitive_mapping(config) != config:
+            raise ValueError("state backend config must not contain secrets")
+
+        def op() -> StateBackendRecord | None:
+            env = self.s.get("environments", environment_id, Environment)
+            if env is None:
+                return None
+            if env.account_id is None:
+                raise ConflictError("environment has no bound account")
+            if self.get_for_environment(env.id) is not None:
+                raise ConflictError("environment already has a state backend")
+            record = StateBackendRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                        environment_id=env.id, account_id=env.account_id,
+                                        strategy=StateBackendStrategy(strategy), config=config)
+            self.s.put(self.TABLE, record)
+            self.s.audit("state_backend.created", "state_backend", record.id,
+                         {"environment_id": env.id, "strategy": record.strategy.value})
+            return record
+        return self.s.mutate(op)
+
+    def get(self, backend_id: str) -> StateBackendRecord | None:
+        return self.s.get(self.TABLE, backend_id, StateBackendRecord)
+
+    def get_for_environment(self, environment_id: str) -> StateBackendRecord | None:
+        return next(iter(self.s.list(self.TABLE, StateBackendRecord, lambda b: b.environment_id == environment_id)),
+                    None)
+
+    def list(self) -> list[StateBackendRecord]:
+        return self.s.list(self.TABLE, StateBackendRecord)
+
+    def set_status(self, backend_id: str, status: StateBackendStatus,
+                   verified_at: datetime | None = None) -> StateBackendRecord | None:
+        def op() -> StateBackendRecord | None:
+            current = self.get(backend_id)
+            if current is None:
+                return None
+            status_value = StateBackendStatus(status)
+            if verified_at is not None:
+                verified = verified_at
+            else:
+                verified = _now() if status_value == StateBackendStatus.active else current.verified_at
+            updated = current.model_copy(update={"status": status_value, "verified_at": verified})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("state_backend.status_changed", "state_backend", backend_id, {"status": status_value.value})
+            return updated
+        return self.s.mutate(op)
+
+
+class _RunLogRepo:
+    """No audit events. Appending is allowed for suspended tenants, like ``audit.append``, so workers can log."""
+    TABLE = "run_logs"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def append(self, run_id: str, level: str, message: str,
+               fields: dict[str, Any] | None = None) -> RunLogRecord | None:
+        with self.s.data.lock:
+            if self.s.get("runs", run_id, DeploymentRun) is None:
+                return None
+            seq = len(self.s.list(self.TABLE, RunLogRecord, lambda r: r.run_id == run_id)) + 1
+            record = RunLogRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), run_id=run_id,
+                                  seq=seq, level=level, message=message, fields=copy.deepcopy(fields or {}))
+            self.s.put(self.TABLE, record)
+            return record
+
+    def list(self, run_id: str, after_seq: int = 0, limit: int | None = None) -> list[RunLogRecord]:
+        rows = self.s.list(self.TABLE, RunLogRecord, lambda r: r.run_id == run_id and r.seq > after_seq)
+        rows = sorted(rows, key=lambda r: r.seq)
+        return rows if limit is None else rows[:max(limit, 0)]
+
+
 class _AuditRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
@@ -721,6 +806,8 @@ class InMemoryTenantRepository:
         self.accounts = _AccountRepo(scope)
         self.incidents = _IncidentRepo(scope)
         self.agent_tasks = _AgentTaskRepo(scope)
+        self.state_backends = _StateBackendRepo(scope)
+        self.run_logs = _RunLogRepo(scope)
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)

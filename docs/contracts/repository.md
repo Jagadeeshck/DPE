@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.3.0
+- **Version:** 1.4.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -58,6 +58,23 @@ class EnvironmentRepo(Protocol):
 
 With `enforce_quota=True` a create reads the tenant's quota (`projects`, `environments` or `concurrent_runs`) before any other check, inside the same lock (memory) or transaction holding the per-tenant advisory lock (PostgreSQL), and raises `QuotaExceededError` when the current count is at or above the limit. Counts are all projects, all environments, and runs with status `queued` or `running`. No quota row means unlimited. Migration 0004 grants `dpe_app` UPDATE and DELETE on `workspaces` and DELETE on `environments`.
 
+Added in 1.4.0 (additive, migration 0005):
+```python
+class TenantRepository(Protocol):
+    state_backends: StateBackendRepo; run_logs: RunLogRepo   # in addition to the 1.3.0 attributes
+class StateBackendRepo(Protocol):
+    def create(self, environment_id: str, strategy: StateBackendStrategy, config: dict | None = None) -> StateBackendRecord | None: ...
+    def get(self, backend_id: str) -> StateBackendRecord | None: ...
+    def get_for_environment(self, environment_id: str) -> StateBackendRecord | None: ...
+    def list(self) -> list[StateBackendRecord]: ...
+    def set_status(self, backend_id: str, status: StateBackendStatus, verified_at: datetime | None = None) -> StateBackendRecord | None: ...
+class RunLogRepo(Protocol):
+    def append(self, run_id: str, level: str, message: str, fields: dict | None = None) -> RunLogRecord | None: ...
+    def list(self, run_id: str, after_seq: int = 0, limit: int | None = None) -> list[RunLogRecord]: ...   # ordered by seq
+```
+`StateBackendRecord` carries `tenant_id`, `environment_id`, `account_id`, `strategy` (`tenant_account`, `tfc_workspace`, `platform_managed`), `config`, `status` (`pending`, `active`, `failed`), `verified_at` and `created_at`. `create` copies `account_id` from the environment's bound account. It returns `None` for a missing or other-tenant environment, raises `ConflictError` when the environment has no bound account or already has a backend (one backend per environment, unique `environment_id`), and raises `ValueError` when `config` contains a key that `redact_sensitive_mapping` would redact (state-backend.md invariant 4). `set_status` to `active` sets `verified_at` to now unless `verified_at` is given. Both mutations append `state_backend.created` and `state_backend.status_changed` audit events.
+`RunLogRecord` carries `tenant_id`, `run_id`, `seq` (starts at 1, +1 per run, assigned under a lock on the run id), `level` (`debug`, `info`, `warning`, `error`), `message`, `fields` and `created_at`. The caller redacts before appending. `run_logs` is append-only: `append` writes no audit event, is allowed for a suspended tenant (a worker still logs the end of a run), and returns `None` for a missing or other-tenant run. `list` returns an empty list for those runs.
+Migration 0005 also creates the `jobs` table (queue state: `run_id`, `action`, `account_id`, `status`, `worker_id`, `heartbeat_at`, `attempts`, `max_attempts`, `next_attempt_at`, `cancel_requested`, `last_error`, `requested_by`, `requested_role`). It has no repository in `TenantRepository`: only the queue classes in `src/dpe_worker/` read and write it. It has `tenant_id NOT NULL`, forced RLS and the tenant isolation policy, SELECT, INSERT and UPDATE grants for `dpe_app` (enqueue runs as the tenant), and a `platform_access` policy with SELECT and UPDATE grants for `dpe_platform`, so a worker can claim jobs across tenants. Grants on the other new tables for `dpe_app`: `state_backends` SELECT, INSERT, UPDATE; `run_logs` SELECT, INSERT.
 Reference code: `src/dpe_store/protocol.py` (signatures) and `src/dpe_store/memory.py` (`InMemoryRepository`).
 Mutations append their own audit event inside the repository, with actor taken from `ctx` (`ctx.actor_type`,
 `ctx.user_id`), so callers must not append a second event for the same mutation. The one exception is `agent_tasks`: its mutations append no audit event, because `AgentService` appends `agent.run.started`, `agent.run.completed` or `agent.run.failed` for the same resource id (agent-protocol.md invariant 5), and a second event per mutation would duplicate them. Writes by a suspended tenant
@@ -102,3 +119,4 @@ See `README.md` common rules. Additionally:
 - 1.1.1: clarifications only. Append-only audit is also enforced against the table owner, RLS covers `tenants`, down scripts are test-only, `UnknownTenantError` for unknown tenants on PostgreSQL, driver is pg8000.
 - 1.2.0: add `agent_tasks` (`AgentTaskRepo`, migration 0003). Its mutations append no audit event of their own; the agent layer appends the `agent.run.*` events.
 - 1.3.0: add `QuotaExceededError` and `enforce_quota` on the project, environment and run creates; add `update` and `delete` to `WorkspaceRepo` and `EnvironmentRepo` (migration 0004).
+- 1.4.0: add `state_backends` (`StateBackendRepo`) and `run_logs` (`RunLogRepo`) and the `jobs` queue table, which is used only by `dpe_worker` (migration 0005).

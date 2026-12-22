@@ -44,8 +44,12 @@ from dpe_store.models import (
     Project,
     Quota,
     RunAction,
+    RunLogRecord,
     RunStatus,
     SecretRef,
+    StateBackendRecord,
+    StateBackendStatus,
+    StateBackendStrategy,
     Tenant,
     TenantAccount,
     UsageRecord,
@@ -64,7 +68,7 @@ from dpe_store.protocol import (
 T = TypeVar("T")
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]*$")
 _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
-                          "input", "output"})
+                          "input", "output", "config", "fields"})
 
 
 def normalize_url(url: str) -> str:
@@ -781,6 +785,99 @@ class _AgentTaskRepo:
             return self.s.update(conn, "agent_tasks", current.id, changes, AgentTaskRecord)
 
 
+class _StateBackendRepo:
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, environment_id: str, strategy: StateBackendStrategy,
+               config: dict[str, Any] | None = None) -> StateBackendRecord | None:
+        config = config or {}
+        if redact_sensitive_mapping(config) != config:
+            raise ValueError("state backend config must not contain secrets")
+        strategy = StateBackendStrategy(strategy)
+        with self.s.write() as conn:
+            env = self.s.get(conn, "environments", environment_id, Environment)
+            if env is None:
+                return None
+            if env.account_id is None:
+                raise ConflictError("environment has no bound account")
+            if self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": env.id}):
+                raise ConflictError("environment already has a state backend")
+            record = StateBackendRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                        environment_id=env.id, account_id=env.account_id, strategy=strategy,
+                                        config=config)
+            self.s.insert(conn, "state_backends", {**record.model_dump(), "strategy": strategy.value,
+                                                   "status": record.status.value})
+            self.s.audit(conn, "state_backend.created", "state_backend", record.id,
+                         {"environment_id": env.id, "strategy": strategy.value})
+            return record
+
+    def get(self, backend_id: str) -> StateBackendRecord | None:
+        with self.s.read() as conn:
+            return self.s.get(conn, "state_backends", backend_id, StateBackendRecord)
+
+    def get_for_environment(self, environment_id: str) -> StateBackendRecord | None:
+        eid = _uid(environment_id)
+        if eid is None:
+            return None
+        with self.s.read() as conn:
+            rows = self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": eid})
+            return rows[0] if rows else None
+
+    def list(self) -> list[StateBackendRecord]:
+        with self.s.read() as conn:
+            return self.s.list(conn, "state_backends", StateBackendRecord)
+    def set_status(self, backend_id: str, status: StateBackendStatus,
+                   verified_at: datetime | None = None) -> StateBackendRecord | None:
+        status = StateBackendStatus(status)
+        with self.s.write() as conn:
+            current = self.s.get(conn, "state_backends", backend_id, StateBackendRecord)
+            if current is None:
+                return None
+            if verified_at is not None:
+                verified = verified_at
+            else:
+                verified = _now() if status == StateBackendStatus.active else current.verified_at
+            updated = self.s.update(conn, "state_backends", current.id,
+                                    {"status": status.value, "verified_at": verified}, StateBackendRecord)
+            self.s.audit(conn, "state_backend.status_changed", "state_backend", backend_id, {"status": status.value})
+            return updated
+
+
+class _RunLogRepo:
+    """No audit events. Appending is allowed for suspended tenants, like ``audit.append``, so workers can log."""
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def append(self, run_id: str, level: str, message: str,
+               fields: dict[str, Any] | None = None) -> RunLogRecord | None:
+        rid = _uid(run_id)
+        if rid is None:
+            return None
+        with self.s.read() as conn:
+            if self.s.get(conn, "deployment_runs", rid, DeploymentRun) is None:
+                return None
+            conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:r, 0))"), {"r": rid})
+            seq = conn.execute(text("SELECT coalesce(max(seq), 0) + 1 FROM run_logs "
+                                    "WHERE tenant_id = :t AND run_id = :r"),
+                               {"t": self.s.tenant_id, "r": rid}).scalar_one()
+            record = RunLogRecord(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), run_id=rid,
+                                  seq=seq, level=level, message=message, fields=fields or {})
+            self.s.insert(conn, "run_logs", record.model_dump())
+            return record
+
+    def list(self, run_id: str, after_seq: int = 0, limit: int | None = None) -> list[RunLogRecord]:
+        rid = _uid(run_id)
+        if rid is None:
+            return []
+        suffix = "" if limit is None else f" LIMIT {max(int(limit), 0)}"
+        with self.s.read() as conn:
+            rows = conn.execute(text("SELECT * FROM run_logs WHERE tenant_id = :t AND run_id = :r AND seq > :a "
+                                     f"ORDER BY seq{suffix}"),
+                                {"t": self.s.tenant_id, "r": rid, "a": after_seq}).all()
+            return [_build(RunLogRecord, r) for r in rows]
+
+
 class _AuditRepo:
     """Append and read only. There is deliberately no update or delete."""
 
@@ -867,6 +964,8 @@ class PostgresTenantRepository:
         self.accounts = _AccountRepo(scope)
         self.incidents = _IncidentRepo(scope)
         self.agent_tasks = _AgentTaskRepo(scope)
+        self.state_backends = _StateBackendRepo(scope)
+        self.run_logs = _RunLogRepo(scope)
         self.audit = _AuditRepo(scope)
         self.usage = _UsageRepo(scope)
         self.quotas = _QuotaRepo(scope)
