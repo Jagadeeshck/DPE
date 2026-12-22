@@ -63,3 +63,4 @@ See `README.md` common rules. Additionally:
 ## Change log
 
 - 1.0.0: initial version.
+- 1.0.0 (note): the default private-by-default conformance check is a static HCL scan of modules and blueprint. The `terraform show -json` plan check is opt-in (`DPE_CONFORMANCE_TF_PLAN=1`) because provider data sources call the cloud API even with mock credentials. A `terraform test` with `mock_provider` is a follow-up.
