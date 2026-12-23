@@ -115,7 +115,7 @@ export default function RequestDetailPage() {
             )}
             {req.access_mode === "write" ? <p>Write access: data owner approval may be required.</p> : null}
           </Card>
-          <PlanPreview statements={req.plan_preview} />
+          <PlanPreview statements={req.plan_preview ?? undefined} />
           {canDecide && req.state === "pending_approval" ? (
             <Card title="Decision">
               <WriteNotice gate={gate} />

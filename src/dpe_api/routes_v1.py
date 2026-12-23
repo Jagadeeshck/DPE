@@ -59,14 +59,45 @@ def _require_platform_operator(ctx: TenantContext = Depends(require(Permission.a
 
 
 @router.get("/me")
-def get_me(ctx: TenantContext = Depends(tenant_ctx)) -> dict[str, Any]:
+def get_me(ctx: TenantContext = Depends(tenant_ctx), repo=Depends(get_repository)) -> dict[str, Any]:
     return {
         "tenant_id": ctx.tenant_id,
         "user_id": ctx.user_id,
         "role": ctx.role.value,
         "tenant_status": ctx.tenant_status.value,
         "permissions": permissions_for(ctx.role),
+        "memberships": _memberships(ctx, repo),
     }
+
+
+def _membership_body(tenant: Any, role: Any) -> dict[str, Any]:
+    settings = tenant.settings or {}
+    return {
+        "tenant_id": tenant.id,
+        "name": tenant.name,
+        "role": role.value,
+        "tenant_status": tenant.status.value,
+        "oidc_issuer": settings.get("oidc_issuer") or None,
+        "oidc_client_id": settings.get("oidc_client_id") or None,
+    }
+
+
+def _memberships(ctx: TenantContext, repo: Any) -> list[dict[str, Any]]:
+    """Tenants of the credential's user, from the platform repository only. The active tenant is always first."""
+    users = repo.platform.users
+    user = users.get(ctx.user_id) or users.get_by_subject(ctx.user_id)
+    result: list[dict[str, Any]] = []
+    seen = {ctx.tenant_id}
+    for membership in users.memberships(user.id) if user is not None else []:
+        tenant = repo.platform.tenants.get(membership.tenant_id)
+        if tenant is None or tenant.id in seen:
+            continue
+        seen.add(tenant.id)
+        result.append(_membership_body(tenant, membership.role))
+    active = repo.platform.tenants.get(ctx.tenant_id)
+    if active is not None:
+        result.insert(0, _membership_body(active, ctx.role))
+    return result
 
 
 @router.post("/tenants", status_code=status.HTTP_201_CREATED)

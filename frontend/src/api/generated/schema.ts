@@ -1471,6 +1471,17 @@ export interface components {
             /** @enum {string} */
             tenant_status: "active" | "suspended";
             permissions: ("read" | "write" | "approve" | "admin")[];
+            /** @description Added in 1.4.0. Tenants of the caller, active tenant first. Read-only data for tenant selection. */
+            memberships?: components["schemas"]["Membership"][];
+        };
+        Membership: {
+            tenant_id: string;
+            name: string;
+            role: components["schemas"]["Role"];
+            /** @enum {string} */
+            tenant_status: "active" | "suspended";
+            oidc_issuer: string | null;
+            oidc_client_id: string | null;
         };
         /** @enum {string} */
         Role: "viewer" | "builder" | "approver" | "admin";

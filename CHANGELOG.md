@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   confirm the change before the next public release.
 
 ### Added
+- Tenant selection and SSO bearer (REST API v1.4.0, tenancy 1.3.0, repository 1.7.1): `GET /v1/me` lists `memberships`,
+  the header tenant switcher re-runs the OIDC flow against the chosen tenant's issuer and client id, the API accepts
+  only OIDC access tokens with `aud == oidc_audience` and rejects ID tokens, and `.env.example` lists `VITE_DPE_OIDC_*`.
 - Access request lifecycle for external platforms (REST API v1.2.0, connector contract 1.0.1): connector catalog and
   integrations, access requests with policy evaluation, tenant approver and data owner approvals, separation of duties,
   governed Snowflake grant job with plan preview and plan-bound check, platform resource registration, revoke, expiry,

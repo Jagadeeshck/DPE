@@ -400,13 +400,17 @@ Observation, not fixed here: `quota_used("agent_calls")` sums usage kind `agent.
 - Each property test carries the tag `Feature: dpe-multitenant-platform, Property N` and runs at least 100 examples.
 - Adding Snowflake-like platforms later needs a new connector and a conformance run. Adding VMware or other targets later needs a new adapter, Terraform modules and a conformance run, and no change to the control plane or frontend.
 
-## Decided follow-ups (not yet implemented)
-
-- **Tenant selection (contract gap found in 15.1).** Add `memberships: [{tenant_id, name, role, tenant_status, oidc_issuer, oidc_client_id}]` to `Me` in `rest-api-v1.yaml` (minor version). The console re-runs the OIDC flow against the chosen tenant's issuer through `TenantSwitcher.onSelect`. Tenant identity still comes only from the credential, and no route accepts a tenant id to choose scope. Owners: WS1 (contract, `/v1/me`) and WS9 (wire the switcher).
-- **SSO bearer token.** The API accepts the OIDC **access token** as the bearer, with audience equal to the tenant's `oidc_audience`. ID tokens are not accepted as bearers. Document this in `tenancy.md` and `rest-api-v1.yaml`, and set the frontend default `VITE_DPE_OIDC_BEARER=access_token`.
-- Add the `VITE_DPE_OIDC_*` variables to the root `.env.example`.
-- Replace the remaining `$` end anchors with `\Z` in identifier checks in `src/dpe_providers/base.py`, `src/dpe/secrets.py` and `src/dpe_store/postgres.py`. A trailing newline currently passes those checks.
-- Limit plugin network permission ports to 1–65535 in `connector-contract.md` and the plugin validator.
+## Follow-ups (hardening wave 2)
+Decided follow-ups are closed. Done on branch `hardening/wave2`:
+- ws1 incidents and access issues 1-10: scheduled access review, expiry and incident clearance run as worker jobs (`src/dpe_worker/scheduled.py`). Grant, revoke and the sweep run in the worker, so connector code and the admin credential stay out of the API process. Suspended tenants are swept too, with an audit record. A connector integration is production unless it says otherwise (explicit boolean required). Remediation select is atomic (409 `remediation_already_selected`). Grants stuck in `approved` are retried by the worker. Incident webhooks dedupe by `source_ref` (migration 0008) and bad-signature audit events are rate limited. The agent-actor guard is in `AccessService.decide`. Rejection notices are stored per user (`access_notices`).
+- ws7 items 1-2: Night_Shift reserves the triage record before enqueueing a runbook (triage persisted in the store), and delivery webhooks check the 1 MB body size before the HMAC.
+- `\Z` end anchors in identifier checks and plugin network ports limited to 1-65535 (connector contract 1.1.0).
+- Starlette 422 and 413 constants renamed.
+- Tenant selection: `GET /v1/me` returns `memberships` (REST API 1.4.0, tenancy 1.3.0, repository 1.7.1 for `UserRepo.get_by_subject`). `TenantSwitcher` is wired in `AppShell`; a selection starts the OIDC flow against that membership's issuer and client id. A membership without an issuer is shown disabled. No route accepts a tenant id to choose scope.
+- SSO bearer: the API accepts the access token only (`aud == oidc_audience`) and rejects ID tokens. The frontend default is `VITE_DPE_OIDC_BEARER=access_token`, and the `VITE_DPE_OIDC_*` variables are in the root `.env.example`.
+Not finished:
+- Nothing builds the worker process with `AccessService` and `ScheduledTasks` yet. Deployment wiring (Helm, entrypoint) is still outstanding.
+- Memberships appear only for users that exist in the platform `users` table (matched by id or `idp_subject`). Nothing provisions users from the first OIDC sign-in yet, so an unprovisioned OIDC user sees the active tenant only.
 
 ## Task Dependency Graph
 

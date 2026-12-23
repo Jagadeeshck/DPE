@@ -49,6 +49,15 @@ interface Transaction {
   verifier: string;
   returnTo: string;
   createdAt: number;
+  /** Set when the sign-in targets another provider than the configured one (tenant selection). */
+  authority?: string;
+  clientId?: string;
+}
+
+/** Per-call provider settings. Both must be given. They replace the configured authority and client id. */
+export interface LoginTarget {
+  authority: string;
+  clientId: string;
 }
 
 interface Tokens {
@@ -118,6 +127,8 @@ type Listener = (bearer: string | null) => void;
 export class OidcClient {
   private readonly deps: OidcDeps;
   private discovery: Discovery | null = null;
+  private authority: string;
+  private clientId: string;
   private tokens: Tokens | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private refreshing: Promise<void> | null = null;
@@ -128,6 +139,8 @@ export class OidcClient {
     deps: Partial<OidcDeps> = {},
   ) {
     this.deps = { ...defaultDeps(), ...deps };
+    this.authority = config.authority;
+    this.clientId = config.clientId;
   }
 
   /** Called with the bearer token after sign-in and each refresh, and with null when the session ends. */
@@ -142,7 +155,8 @@ export class OidcClient {
   }
 
   /** Stores a fresh transaction and sends the browser to the authorization endpoint. */
-  async startLogin(returnTo = "/"): Promise<void> {
+  async startLogin(returnTo = "/", target?: LoginTarget): Promise<void> {
+    if (target) this.useProvider(target.authority, target.clientId);
     const discovery = await this.discover();
     const verifier = createCodeVerifier();
     const tx: Transaction = {
@@ -151,12 +165,13 @@ export class OidcClient {
       verifier,
       returnTo: safeReturnTo(returnTo),
       createdAt: this.deps.now(),
+      ...(target ? { authority: target.authority, clientId: target.clientId } : {}),
     };
     this.deps.storage.setItem(TX_KEY, JSON.stringify(tx));
     const url = new URL(discovery.authorization_endpoint);
     url.search = new URLSearchParams({
       response_type: "code",
-      client_id: this.config.clientId,
+      client_id: this.clientId,
       redirect_uri: this.config.redirectUri,
       scope: this.config.scope,
       state: tx.state,
@@ -175,6 +190,7 @@ export class OidcClient {
   async completeLogin(search: string): Promise<{ returnTo: string }> {
     const params = new URLSearchParams(search);
     const tx = this.takeTransaction();
+    if (tx.authority && tx.clientId) this.useProvider(tx.authority, tx.clientId);
     if (params.get("state") !== tx.state) throw new OidcError("state_mismatch", "The sign-in response did not match this browser session.");
     const providerError = params.get("error");
     if (providerError) {
@@ -186,7 +202,7 @@ export class OidcClient {
       grant_type: "authorization_code",
       code,
       redirect_uri: this.config.redirectUri,
-      client_id: this.config.clientId,
+      client_id: this.clientId,
       code_verifier: tx.verifier,
     });
     const response = await this.tokenRequest(body, "token_exchange_failed");
@@ -222,7 +238,7 @@ export class OidcClient {
       const discovery = await this.discover();
       if (discovery.end_session_endpoint && isSecureEndpoint(discovery.end_session_endpoint)) {
         const url = new URL(discovery.end_session_endpoint);
-        url.searchParams.set("client_id", this.config.clientId);
+        url.searchParams.set("client_id", this.clientId);
         url.searchParams.set("post_logout_redirect_uri", this.config.postLogoutRedirectUri);
         if (idToken) url.searchParams.set("id_token_hint", idToken);
         this.deps.navigate(url.toString());
@@ -240,7 +256,7 @@ export class OidcClient {
     }
     try {
       const response = await this.tokenRequest(
-        new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: this.config.clientId }),
+        new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: this.clientId }),
         "refresh_failed",
       );
       if (typeof response.id_token === "string") this.checkIdToken(response.id_token);
@@ -249,6 +265,13 @@ export class OidcClient {
       this.clear();
       throw e instanceof OidcError ? e : new OidcError("refresh_failed", "The session could not be refreshed.");
     }
+  }
+
+  /** Points the client at another provider. Discovery is repeated for it. */
+  private useProvider(authority: string, clientId: string): void {
+    if (authority !== this.authority) this.discovery = null;
+    this.authority = authority;
+    this.clientId = clientId;
   }
 
   private takeTransaction(): Transaction {
@@ -268,7 +291,7 @@ export class OidcClient {
 
   private async discover(): Promise<Discovery> {
     if (this.discovery) return this.discovery;
-    const authority = trimSlash(this.config.authority);
+    const authority = trimSlash(this.authority);
     let doc: Partial<Discovery>;
     try {
       const response = await this.deps.fetch(`${authority}/.well-known/openid-configuration`, {
@@ -317,8 +340,8 @@ export class OidcClient {
     const claims = decodeClaims(idToken);
     const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
     const nowSeconds = this.deps.now() / 1000;
-    const issuerOk = typeof claims.iss === "string" && trimSlash(claims.iss) === trimSlash(this.config.authority);
-    const audOk = aud.includes(this.config.clientId) && (aud.length === 1 || claims.azp === this.config.clientId);
+    const issuerOk = typeof claims.iss === "string" && trimSlash(claims.iss) === trimSlash(this.authority);
+    const audOk = aud.includes(this.clientId) && (aud.length === 1 || claims.azp === this.clientId);
     const expOk = typeof claims.exp === "number" && claims.exp + CLOCK_SKEW_SECONDS > nowSeconds;
     if (!issuerOk || !audOk || !expOk) throw new OidcError("invalid_id_token", "The identity token was not issued for this application.");
     return claims;

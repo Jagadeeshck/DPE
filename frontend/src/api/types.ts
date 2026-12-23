@@ -34,12 +34,23 @@ export interface SecretRef {
   scope: string;
 }
 
+export interface Membership {
+  tenant_id: string;
+  name: string;
+  role: Role;
+  tenant_status: TenantStatus;
+  oidc_issuer: string | null;
+  oidc_client_id: string | null;
+}
+
 export interface Me {
   tenant_id: string;
   user_id: string;
   role: Role;
   tenant_status: TenantStatus;
   permissions: Permission[];
+  /** Tenants of the caller, active tenant first. Absent from older servers. */
+  memberships?: Membership[];
   /** Tenant setting `refresh_interval` in seconds. Absent means the console default (15). */
   refresh_interval?: number;
   /** Assumption: tenant setting `observability_mode` is echoed by GET /v1/me. Absent means not reported. */
@@ -251,7 +262,7 @@ export type AccessRequest = AccessRequestInput & {
     | "submitted" | "policy_checked" | "pending_approval" | "approved" | "rejected" | "granting"
     | "active" | "review_due" | "expired" | "revoked" | "failed";
   policy_results?: PolicyResult[];
-  plan_preview?: string[];
+  plan_preview?: string[] | null;
   approvals?: Array<{ approver?: string; kind?: "tenant_approver" | "data_owner"; decision?: string; comment?: string }>;
   decided_at?: string;
 };
@@ -263,8 +274,8 @@ export interface AccessGrant {
   granted_mode?: "read" | "write";
   granted_scope?: Record<string, unknown>;
   expires_at?: string;
-  next_review_at?: string;
-  resource_id?: string;
+  next_review_at?: string | null;
+  resource_id?: string | null;
 }
 
 export type HealthState = "healthy" | "degraded" | "unhealthy" | "unknown";

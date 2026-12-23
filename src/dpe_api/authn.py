@@ -179,6 +179,14 @@ def unverified_issuer(token: str) -> str:
     return issuer
 
 
+def _is_id_token(claims: dict[str, Any]) -> bool:
+    """ID tokens are not bearers. They carry a ``nonce`` or are marked ``id``/``id_token`` by ``token_use``/``typ``."""
+    if "nonce" in claims:
+        return True
+    marks = (str(claims.get("token_use", "")).lower(), str(claims.get("typ", "")).lower())
+    return any(m in ("id", "id_token") for m in marks)
+
+
 class OidcAuthenticator:
     """Tenant settings: ``oidc_issuer``, optional ``oidc_audience``, ``idp_groups_claim`` and ``idp_group_roles``."""
 
@@ -198,6 +206,8 @@ class OidcAuthenticator:
             raise AuthenticationError() from exc
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject:
+            raise AuthenticationError()
+        if _is_id_token(claims):
             raise AuthenticationError()
         role = self._role_from_groups(tenant.settings, claims)
         if role is None:

@@ -9,6 +9,7 @@ import type {
   AuditEvent,
   ChangeRequest,
   Connection,
+  Membership,
   DriftFinding,
   Freeze,
   GovernanceProfile,
@@ -311,6 +312,8 @@ export interface MockOptions {
   separationOfDuties?: boolean
   role?: Role;
   tenantStatus?: TenantStatus;
+  /** Other tenants of the mock user, listed after the active tenant in GET /v1/me. Default none. */
+  otherMemberships?: Membership[];
   /** When true the client starts with a session. Default false (signed out). */
   signedIn?: boolean;
 }
@@ -396,6 +399,10 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
         role,
         tenant_status: tenantStatus,
         permissions: PERMISSIONS[role],
+        memberships: [
+          { tenant_id: MOCK_TENANT, name: "Acme Demo", role, tenant_status: tenantStatus, oidc_issuer: null, oidc_client_id: null },
+          ...(options.otherMemberships ?? []),
+        ],
         refresh_interval: 15,
       };
     },

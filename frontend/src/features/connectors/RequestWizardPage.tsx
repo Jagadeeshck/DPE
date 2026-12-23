@@ -62,7 +62,7 @@ export default function RequestWizardPage() {
         <StatusBanner tone="info">
           {`Nothing has been granted yet. The request is ${created.state.replace(/_/g, " ")} and waits for approval.`}
         </StatusBanner>
-        <PlanPreview statements={created.plan_preview} />
+        <PlanPreview statements={created.plan_preview ?? undefined} />
         <p>
           <Link to={`/connectors/requests/${created.id}`}>Confirm and open the request</Link>
         </p>

@@ -6,6 +6,8 @@ export interface TenantOption {
   tenant_id: string;
   role: Role;
   tenant_status: TenantStatus;
+  /** False when the tenant has no sign-in provider, so it is listed but cannot be chosen. Default true. */
+  selectable?: boolean;
 }
 
 function describe(t: TenantOption): string {
@@ -42,7 +44,7 @@ export function TenantSwitcher({
           </label>
           <select id={id} value={active.tenant_id} onChange={(e) => onSelect?.(e.target.value)}>
             {options.map((t) => (
-              <option key={t.tenant_id} value={t.tenant_id}>
+              <option key={t.tenant_id} value={t.tenant_id} disabled={t.selectable === false}>
                 {describe(t)}
               </option>
             ))}

@@ -10,7 +10,7 @@ import { NAV_ITEMS } from "./nav";
 import { TenantSwitcher } from "./TenantSwitcher";
 
 export function AppShell() {
-  const { me, hasRole, signOut } = useSession();
+  const { me, hasRole, signOut, switchTenant, ssoAvailable } = useSession();
   const { theme, toggle } = useTheme();
   const [aboutOpen, setAboutOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -46,7 +46,18 @@ export function AppShell() {
         <Button variant="ghost" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Control+K Meta+K">
           Search (Ctrl+K)
         </Button>
-        {me ? <TenantSwitcher active={me} /> : null}
+        {me ? (
+          <TenantSwitcher
+            active={me}
+            tenants={(me.memberships ?? []).map((m) => ({
+              tenant_id: m.tenant_id,
+              role: m.role,
+              tenant_status: m.tenant_status,
+              selectable: m.tenant_id === me.tenant_id || Boolean(m.oidc_issuer && m.oidc_client_id),
+            }))}
+            onSelect={ssoAvailable ? (id) => void switchTenant(id).catch(() => undefined) : undefined}
+          />
+        ) : null}
         <Button variant="ghost" onClick={toggle} aria-pressed={theme === "dark"}>
           {theme === "dark" ? "Dark theme" : "Light theme"}
         </Button>

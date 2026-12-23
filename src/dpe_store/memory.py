@@ -1277,6 +1277,9 @@ class _UserAdminRepo:
     def get(self, user_id: str) -> User | None:
         return self.d.users.get(user_id)
 
+    def get_by_subject(self, idp_subject: str) -> User | None:
+        return next((u for u in self.d.users.values() if u.idp_subject == idp_subject), None) if idp_subject else None
+
     def add_membership(self, tenant_id: str, user_id: str, role: Role) -> Membership:
         with self.d.lock:
             if tenant_id not in self.d.tenants or user_id not in self.d.users:

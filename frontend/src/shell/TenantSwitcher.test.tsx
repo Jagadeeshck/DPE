@@ -46,6 +46,12 @@ describe("TenantSwitcher", () => {
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["acme (admin)", "globex (viewer, suspended)"]);
   });
 
+  it("shows a tenant without a sign-in provider as disabled", () => {
+    render(<TenantSwitcher active={acme} tenants={[acme, { ...globex, selectable: false }]} onSelect={() => undefined} />);
+    expect(screen.getByRole("option", { name: "globex (viewer, suspended)" })).toBeDisabled();
+    expect(screen.getByRole("option", { name: "acme (admin)" })).toBeEnabled();
+  });
+
   it("has no axe violations as a badge or as a list", async () => {
     const { container, rerender } = render(<TenantSwitcher active={acme} />);
     await expectNoAxeViolations(container);

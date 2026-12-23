@@ -1,6 +1,6 @@
 # Tenancy Contract
 
-- **Version:** 1.2.0
+- **Version:** 1.3.0
 - **Producer:** WS1 (`src/dpe_api/`)
 - **Consumers:** all workstreams
 - **Requirements:** 1, 2, 16.7
@@ -50,6 +50,8 @@ FastAPI dependencies: `tenant_ctx` (the only source of tenant identity), `requir
 8. Resource attributes on telemetry are `dpe.tenant`, `dpe.project`, `dpe.environment`, `dpe.component`.
 9. Every audit event carries the tenant id and the actor from the context.
 10. Where no tenant is configured, the platform runs with one default tenant.
+11. OIDC bearer: the API accepts only the **access token**, and its `aud` must equal the tenant setting `oidc_audience` (a tenant without one is refused). An ID token is never a bearer: a token that carries a `nonce` claim, or whose `token_use` or `typ` is `id` or `id_token`, returns 401. The console sends the access token (`VITE_DPE_OIDC_BEARER=access_token`).
+12. Tenant selection: `GET /v1/me` lists `memberships` (`tenant_id`, `name`, `role`, `tenant_status`, `oidc_issuer`, `oidc_client_id`) read from the platform repository for the credential's user (matched by user id, then by IdP subject). The active tenant is always listed first. No route accepts a tenant id to choose scope. Switching tenant means signing in again at that tenant's issuer, which yields a new credential.
 
 ## Permission matrix (v1)
 
@@ -73,3 +75,4 @@ See `README.md` common rules. Additionally:
 - 1.0.0: initial version.
 - 1.1.0: module location `dpe.tenancy`; `ActorType` and `TenantContext.actor_type`.
 - 1.2.0: legacy `DPE_API_TOKEN`/`DPE_API_USERS` map to the default tenant; platform operator is role `admin` in the default tenant; `tenant_ctx` rejects a query `tenant_id` that differs from the context with 403; OIDC tenant lookup by `oidc_issuer` and `idp_group_roles` in tenant settings.
+- 1.3.0: invariants 11 and 12: access-token-only OIDC bearer with `aud == oidc_audience`, and `memberships` on `GET /v1/me` for tenant selection.

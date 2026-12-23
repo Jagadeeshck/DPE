@@ -25,6 +25,11 @@ interface SessionValue {
   signInWithSso: (returnTo?: string) => Promise<void>;
   /** Handles the redirect back from the provider. Resolves to the in-app path to open next. */
   completeSso: (search: string) => Promise<string>;
+  /**
+   * Signs in again at the identity provider of one of the caller's memberships. The tenant is not sent to the API:
+   * the new credential decides it. Throws when the membership is unknown or has no issuer and client id.
+   */
+  switchTenant: (tenantId: string) => Promise<void>;
   can: (permission: Permission) => boolean;
   hasRole: (min: Role) => boolean;
   /** False for a suspended tenant (read-only) or when the user lacks write permission. */
@@ -98,6 +103,15 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
     },
     [oidc, client, load],
   );
+  const switchTenant = useCallback(
+    async (tenantId: string) => {
+      if (!oidc) throw new Error("SSO is not configured");
+      const target = me?.memberships?.find((m) => m.tenant_id === tenantId);
+      if (!target?.oidc_issuer || !target.oidc_client_id) throw new Error("This tenant has no sign-in provider.");
+      await oidc.startLogin("/", { authority: target.oidc_issuer, clientId: target.oidc_client_id });
+    },
+    [oidc, me],
+  );
   const signOut = useCallback(() => {
     client.setToken(null);
     setMe(null);
@@ -118,11 +132,12 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
       ssoAvailable: oidc !== null,
       signInWithSso,
       completeSso,
+      switchTenant,
       can,
       hasRole: (min) => (me ? roleAtLeast(me.role, min) : false),
       writable: me !== null && me.tenant_status === "active" && can("write"),
     };
-  }, [me, status, signIn, signOut, oidc, signInWithSso, completeSso]);
+  }, [me, status, signIn, signOut, oidc, signInWithSso, completeSso, switchTenant]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

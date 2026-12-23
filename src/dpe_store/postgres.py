@@ -1502,6 +1502,14 @@ class _UserAdminRepo:
             row = conn.execute(text("SELECT * FROM users WHERE id = :id"), {"id": uid}).first()
             return _build(User, row) if row else None
 
+    def get_by_subject(self, idp_subject: str) -> User | None:
+        if not idp_subject:
+            return None
+        with self.r._session(self.r.platform_role) as conn:
+            row = conn.execute(text("SELECT * FROM users WHERE idp_subject = :s ORDER BY created_at, id LIMIT 1"),
+                               {"s": idp_subject}).first()
+            return _build(User, row) if row else None
+
     def add_membership(self, tenant_id: str, user_id: str, role: Role) -> Membership:
         tid, uid = _uid(tenant_id), _uid(user_id)
         if tid is None or uid is None:

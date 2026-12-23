@@ -220,3 +220,28 @@ describe("OidcClient refresh and sign-out", () => {
     expect(navigations).toHaveLength(before);
   });
 });
+
+describe("OidcClient provider override (tenant selection)", () => {
+  it("uses the given authority and client id for the redirect and the code exchange, and keeps the return path safe", async () => {
+    const { authority, client, navigations, store } = setup();
+    await client.startLogin("//evil.example", { authority: ISSUER, clientId: "tenant-two-web" });
+    const url = new URL(navigations[0]);
+    expect(url.searchParams.get("client_id")).toBe("tenant-two-web");
+    const tx = JSON.parse(store.get(TX_KEY) ?? "{}");
+    expect(tx.returnTo).toBe("/");
+    expect(tx.clientId).toBe("tenant-two-web");
+    // A fresh page load builds a new client from the configured defaults. The transaction restores the override.
+    const fresh = new OidcClient(TEST_CONFIG, {
+      fetch: authority.fetch,
+      storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
+      navigate: () => undefined,
+    });
+    await expect(fresh.completeLogin(authority.approve(navigations[0]))).rejects.toMatchObject({ code: "invalid_id_token" });
+  });
+
+  it("does not change the configured provider when no override is given", async () => {
+    const { client, navigations } = setup();
+    await client.startLogin("/", undefined);
+    expect(new URL(navigations[0]).searchParams.get("client_id")).toBe("dpe-console");
+  });
+});

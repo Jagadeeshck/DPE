@@ -191,3 +191,26 @@ def test_pyjwt_verifier_rejects_missing_exp_wrong_or_unset_audience(monkeypatch,
     good_token = jwt.encode(good, key, algorithm="RS256", headers={"kid": "k1"})
     if audience:
         assert verifier.verify(good_token, ISSUER, audience)["sub"] == "u"
+@pytest.mark.parametrize("extra", [{"nonce": "n-1"}, {"token_use": "id"}, {"typ": "ID_Token"}, {"token_use": "id_token"}])
+def test_oidc_rejects_id_token_as_bearer(repo, oidc_tenant, extra):
+    token = "Bearer " + make_jwt({"iss": ISSUER, "sub": "u1", "exp": 2000, "groups": ["dpe-admins"], **extra})
+    with pytest.raises(AuthenticationError):
+        _oidc(repo).authenticate(token)
+
+
+def test_oidc_accepts_access_token_markers(repo, oidc_tenant):
+    token = "Bearer " + make_jwt({"iss": ISSUER, "sub": "u1", "exp": 2000, "groups": ["dpe-admins"],
+                                  "token_use": "access", "typ": "at+jwt"})
+    assert _oidc(repo).authenticate(token).role == Role.admin
+
+
+def test_oidc_audience_passed_to_verifier_is_tenant_oidc_audience(repo, oidc_tenant):
+    seen = []
+
+    class Spy(Hs256Verifier):
+        def verify(self, token, issuer, audience):
+            seen.append(audience)
+            return super().verify(token, issuer, audience)
+
+    OidcAuthenticator(repo, Spy()).authenticate(_bearer(["dpe-admins"]))
+    assert seen == ["dpe-api"]
