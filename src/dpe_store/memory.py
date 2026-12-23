@@ -59,6 +59,7 @@ from dpe_store.models import (
 )
 from dpe_store.memory_ext import (
     _AccessGrantRepo,
+    _AccessNoticeRepo,
     _AccessRequestRepo,
     _ConnectorIntegrationRepo,
     _ConnectorPluginRepo,
@@ -67,6 +68,8 @@ from dpe_store.memory_ext import (
     _PlatformDataObsRegistrations,
     _PlatformResourceRepo,
     _RemediationRepo,
+    _TriageRepo,
+    _WebhookThrottleRepo,
 )
 from dpe_store.protocol import (
     ConflictError,
@@ -641,6 +644,19 @@ class _IncidentRepo:
             return updated
         return self.s.mutate(op)
 
+    def get_by_source_ref(self, source_ref: str) -> Incident | None:
+        return next((i for i in self.list() if i.source_ref == source_ref), None)
+
+    def create_or_get(self, severity: str, title: str, resource_id: str | None = None,
+                      source_ref: str | None = None, environment_id: str | None = None) -> tuple[Incident, bool]:
+        """Return ``(incident, True)`` for a new row, ``(existing, False)`` when ``source_ref`` is already used."""
+        def op() -> tuple[Incident, bool]:
+            existing = self.get_by_source_ref(source_ref) if source_ref is not None else None
+            if existing is not None:
+                return existing, False
+            return self.create(severity, title, resource_id, source_ref, environment_id), True
+        return self.s.mutate(op)
+
 
 class _AgentTaskRepo:
     """No audit calls here: ``AgentService`` appends the ``agent.run.*`` events for the same resource id."""
@@ -1211,6 +1227,9 @@ class InMemoryTenantRepository:
         self.access_grants = _AccessGrantRepo(scope)
         self.platform_resources = _PlatformResourceRepo(scope)
         self.connector_plugins = _ConnectorPluginRepo(scope)
+        self.triage = _TriageRepo(scope)
+        self.access_notices = _AccessNoticeRepo(scope)
+        self.webhook_throttle = _WebhookThrottleRepo(scope)
 
 
 class _TenantAdminRepo:

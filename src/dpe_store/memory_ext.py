@@ -12,6 +12,7 @@ from dpe_store.models_ext import (
     ACCESS_REQUEST_TRANSITIONS,
     AccessApproval,
     AccessGrantRecord,
+    AccessNotice,
     AccessRequestRecord,
     ConnectorIntegration,
     ConnectorPluginRecord,
@@ -19,6 +20,8 @@ from dpe_store.models_ext import (
     NotificationChannel,
     PlatformResource,
     Remediation,
+    TriageEntry,
+    WebhookThrottleWindow,
 )
 from dpe_store.protocol import ConflictError, InvalidTransitionError, StoreError
 if TYPE_CHECKING:  # memory.py imports this module, so the scope type is only needed for annotations
@@ -82,6 +85,52 @@ class _RemediationRepo:
             self.s.put(self.TABLE, updated)
             self.s.audit("remediation.selected", "remediation", remediation_id,
                          {"incident_id": rem.incident_id, "run_id": run_id})
+            return updated
+        return self.s.mutate(op)
+
+    def claim_selected(self, remediation_id: str) -> Remediation | None:
+        """Atomically move ``proposed`` to ``selected``. ``None`` when missing, other tenant or already claimed."""
+        def op() -> Remediation | None:
+            rem = self.get(remediation_id)
+            if rem is None or rem.state != "proposed":
+                return None
+            updated = rem.model_copy(update={"state": "selected", "selected_by": self.s.ctx.user_id,
+                                             "selected_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("remediation.claimed", "remediation", remediation_id, {"incident_id": rem.incident_id})
+            return updated
+        return self.s.mutate(op)
+
+    def finalize_selected(self, remediation_id: str, run_id: str, blueprint_id: str) -> Remediation | None:
+        """Attach the plan run and blueprint to a claimed remediation."""
+        def op() -> Remediation | None:
+            rem = self.get(remediation_id)
+            if rem is None:
+                return None
+            if self.s.get("runs", run_id, DeploymentRun) is None or \
+                    self.s.get("blueprints", blueprint_id, Blueprint) is None:
+                return None
+            if rem.state != "selected" or rem.run_id is not None:
+                raise InvalidTransitionError("only a claimed remediation without a run can be finalized")
+            updated = rem.model_copy(update={"run_id": run_id, "blueprint_id": blueprint_id})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("remediation.selected", "remediation", remediation_id,
+                         {"incident_id": rem.incident_id, "run_id": run_id})
+            return updated
+        return self.s.mutate(op)
+
+    def release_claim(self, remediation_id: str) -> Remediation | None:
+        """Compensate a claim whose plan run was never created: ``selected`` without a run goes back to ``proposed``."""
+        def op() -> Remediation | None:
+            rem = self.get(remediation_id)
+            if rem is None:
+                return None
+            if rem.state != "selected" or rem.run_id is not None:
+                raise InvalidTransitionError("only a claim without a run can be released")
+            updated = rem.model_copy(update={"state": "proposed", "selected_by": None, "selected_at": None})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("remediation.claim_released", "remediation", remediation_id,
+                         {"incident_id": rem.incident_id})
             return updated
         return self.s.mutate(op)
 
@@ -274,7 +323,7 @@ class _AccessRequestRepo:
 
 class _AccessGrantRepo:
     TABLE = "access_grants"
-    FIELDS = frozenset({"next_review_at", "review_deadline", "last_reviewed_at", "revoked_at"})
+    FIELDS = frozenset({"next_review_at", "review_deadline", "last_reviewed_at", "revoked_at", "revoke_requested_at"})
 
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
@@ -324,6 +373,22 @@ class _AccessGrantRepo:
             updated = grant.model_copy(update={"state": state, **fields})
             self.s.put(self.TABLE, updated)
             self.s.audit("access_grant.state_changed", "access_grant", grant_id, {"from": grant.state, "state": state})
+            return updated
+        return self.s.mutate(op)
+
+    def request_revoke(self, grant_id: str) -> AccessGrantRecord | None:
+        """Ask the worker to revoke the grant. Idempotent. Only ``active`` and ``review_due`` grants qualify."""
+        def op() -> AccessGrantRecord | None:
+            grant = self.get(grant_id)
+            if grant is None:
+                return None
+            if grant.revoke_requested_at is not None:
+                return grant
+            if grant.state not in ("active", "review_due"):
+                raise InvalidTransitionError(f"a {grant.state} grant cannot be revoked")
+            updated = grant.model_copy(update={"revoke_requested_at": _now()})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("access_grant.revoke_requested", "access_grant", grant_id, {"state": grant.state})
             return updated
         return self.s.mutate(op)
 
@@ -397,3 +462,115 @@ class _ConnectorPluginRepo:
 
     def list(self) -> list[ConnectorPluginRecord]:
         return self.s.list(self.TABLE, ConnectorPluginRecord)
+
+
+class _TriageRepo:
+    """Night_Shift bookkeeping: no audit event and no suspension check, like the dpe_obs.sre triage collection."""
+    TABLE = "triage_records"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def reserve(self, incident_id: str) -> tuple[TriageEntry, bool] | None:
+        """Return ``(entry, True)`` when this call reserved the incident, ``(entry, False)`` when a row exists."""
+        with self.s.data.lock:
+            if self.s.get("incidents", incident_id, Incident) is None:
+                return None
+            existing = self.get(incident_id)
+            if existing is not None:
+                return existing, False
+            entry = TriageEntry(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), incident_id=incident_id)
+            self.s.put(self.TABLE, entry)
+            return entry, True
+
+    def complete(self, incident_id: str, cause_kinds: list[str], summary: str, actions: list[str],
+                 pending_decisions: list[str]) -> TriageEntry | None:
+        with self.s.data.lock:
+            entry = self.get(incident_id)
+            if entry is None:
+                return None
+            updated = entry.model_copy(update={"state": "done", "triaged_at": _now(), "cause_kinds": list(cause_kinds),
+                                               "summary": summary, "actions": list(actions),
+                                               "pending_decisions": list(pending_decisions)})
+            self.s.put(self.TABLE, updated)
+            return updated
+
+    def release(self, incident_id: str) -> bool:
+        """Drop a ``reserved`` entry so the incident can be triaged again. A ``done`` entry is kept."""
+        with self.s.data.lock:
+            entry = self.get(incident_id)
+            if entry is None or entry.state != "reserved":
+                return False
+            del self.s.data.table(self.TABLE)[entry.id]
+            return True
+
+    def get(self, incident_id: str) -> TriageEntry | None:
+        return next((e for e in self.list() if e.incident_id == incident_id), None)
+
+    def list(self) -> list[TriageEntry]:
+        return self.s.list(self.TABLE, TriageEntry)
+
+
+class _AccessNoticeRepo:
+    TABLE = "access_notices"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, user_id: str, request_id: str, kind: str, message: str = "") -> AccessNotice | None:
+        def op() -> AccessNotice | None:
+            if self.s.get("access_requests", request_id, AccessRequestRecord) is None:
+                return None
+            notice = AccessNotice(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), user_id=user_id,
+                                  request_id=request_id, kind=kind, message=message)
+            self.s.put(self.TABLE, notice)
+            return notice
+        return self.s.mutate(op)
+
+    def list_for_user(self, user_id: str, unread_only: bool = False) -> list[AccessNotice]:
+        return self.s.list(self.TABLE, AccessNotice,
+                           lambda n: n.user_id == user_id and (not unread_only or n.read_at is None))
+
+    def mark_read(self, notice_id: str) -> AccessNotice | None:
+        def op() -> AccessNotice | None:
+            notice = self.s.get(self.TABLE, notice_id, AccessNotice)
+            if notice is None:
+                return None
+            if notice.read_at is not None:
+                return notice
+            updated = notice.model_copy(update={"read_at": _now()})
+            self.s.put(self.TABLE, updated)
+            return updated
+        return self.s.mutate(op)
+
+
+class _WebhookThrottleRepo:
+    """Counters that bound webhook audit writes. No audit event (it would defeat the purpose) and no suspension
+    check, because the webhook must be able to count while the tenant is suspended."""
+    TABLE = "webhook_audit_throttle"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def hit(self, registration_id: str, window_start: datetime) -> int | None:
+        """Count one event in the window and return the new count. ``None`` when the registration is not ours."""
+        with self.s.data.lock:
+            reg = self.s.get("dataobs_registrations", registration_id, DataObsRegistration)
+            if reg is None:
+                return None
+            row = next((r for r in self.s.list(self.TABLE, WebhookThrottleWindow)
+                        if r.registration_id == reg.id and r.window_start == window_start), None)
+            if row is None:
+                row = WebhookThrottleWindow(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(),
+                                            registration_id=reg.id, window_start=window_start, count=0)
+            updated = row.model_copy(update={"count": row.count + 1})
+            self.s.put(self.TABLE, updated)
+            return updated.count
+
+    def prune(self, before: datetime) -> int:
+        """Delete this tenant's windows that started before ``before``. Returns how many were removed."""
+        with self.s.data.lock:
+            old = [r for r in self.s.list(self.TABLE, WebhookThrottleWindow) if r.window_start < before]
+            for row in old:
+                del self.s.data.table(self.TABLE)[row.id]
+            return len(old)

@@ -70,6 +70,7 @@ from dpe_store.models import (
 )
 from dpe_store.postgres_ext import (
     _AccessGrantRepo,
+    _AccessNoticeRepo,
     _AccessRequestRepo,
     _ConnectorIntegrationRepo,
     _ConnectorPluginRepo,
@@ -78,6 +79,8 @@ from dpe_store.postgres_ext import (
     _PlatformDataObsRegistrations,
     _PlatformResourceRepo,
     _RemediationRepo,
+    _TriageRepo,
+    _WebhookThrottleRepo,
 )
 from dpe_store.protocol import (
     ConflictError,
@@ -93,7 +96,8 @@ _IDENT = re.compile(r"^[a-z_][a-z0-9_]*\Z")
 _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "outputs", "secret_ref", "metadata",
                            "input", "output", "scope", "policy_results", "plan_preview", "approvals", "granted_scope",
                            "statements", "manifest", "config", "events", "blueprint_diff", "admin_ref", "fields",
-                           "allowed_windows", "ordered_environment_ids", "environment_ids", "details", "content"})
+                           "allowed_windows", "ordered_environment_ids", "environment_ids", "details", "content",
+                           "cause_kinds", "actions", "pending_decisions"})
 # Column names that are jsonb only in some tables. ``summary`` is jsonb in drift_findings but text in remediations.
 _TABLE_JSON_COLUMNS: dict[str, frozenset[str]] = {"drift_findings": frozenset({"summary"})}
 
@@ -780,6 +784,33 @@ class _IncidentRepo:
             self.s.audit(conn, "incident.state_changed", "incident", incident_id, {"state": state.value})
             return updated
 
+    def get_by_source_ref(self, source_ref: str) -> Incident | None:
+        with self.s.read() as conn:
+            rows = self.s.list(conn, "incidents", Incident, "source_ref = :r", {"r": source_ref})
+            return rows[0] if rows else None
+
+    def create_or_get(self, severity: str, title: str, resource_id: str | None = None,
+                      source_ref: str | None = None, environment_id: str | None = None) -> tuple[Incident, bool]:
+        """Return ``(incident, True)`` for a new row, ``(existing, False)`` when ``source_ref`` is already used.
+        The partial unique index ``(tenant_id, source_ref)`` decides races: ``ON CONFLICT DO NOTHING`` inserts
+        nothing for the loser, which then reads the winner's row."""
+        incident = Incident(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), severity=severity,
+                            title=title, resource_id=resource_id, source_ref=source_ref,
+                            environment_id=environment_id)
+        values = {"tenant_id": self.s.tenant_id, **incident.model_dump(), "state": incident.state.value}
+        cols = ", ".join(f'"{k}"' for k in values)
+        marks = ", ".join(f":{k}" for k in values)
+        with self.s.write() as conn:
+            inserted = conn.execute(
+                text(f"INSERT INTO incidents ({cols}) VALUES ({marks}) "
+                     "ON CONFLICT (tenant_id, source_ref) WHERE source_ref IS NOT NULL DO NOTHING RETURNING id"),
+                values).first()
+            if inserted is None:
+                rows = self.s.list(conn, "incidents", Incident, "source_ref = :r", {"r": source_ref})
+                return rows[0], False
+            self.s.audit(conn, "incident.opened", "incident", incident.id, {"severity": severity})
+        return incident, True
+
 
 class _AgentTaskRepo:
     """No audit calls here: ``AgentService`` appends the ``agent.run.*`` events for the same resource id."""
@@ -1409,6 +1440,9 @@ class PostgresTenantRepository:
         self.access_grants = _AccessGrantRepo(scope)
         self.platform_resources = _PlatformResourceRepo(scope)
         self.connector_plugins = _ConnectorPluginRepo(scope)
+        self.triage = _TriageRepo(scope)
+        self.access_notices = _AccessNoticeRepo(scope)
+        self.webhook_throttle = _WebhookThrottleRepo(scope)
 
 
 class _TenantAdminRepo:

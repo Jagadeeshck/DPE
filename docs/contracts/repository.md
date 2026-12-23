@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.6.2
+- **Version:** 1.7.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -156,6 +156,35 @@ class DriftFindingRepo(Protocol):
 ```
 Migration 0007 adds `governance_profiles`, `promotion_paths`, `change_requests`, `review_tasks`, `freezes`, `integrations`, `implementation_packages`, `evidence_bundles` and `drift_findings`, each with `tenant_id NOT NULL`, an index on it and forced RLS. `dpe_app` gets no DELETE grant. `freezes`, `evidence_bundles` and `drift_findings` are insert-only; the other tables allow SELECT, INSERT and UPDATE. Unique keys: `(tenant_id, project_id)` on promotion paths, `(tenant_id, kind)` on integrations, `(change_request_id, version)` on packages, `(change_request_id)` on evidence bundles, `(tenant_id, environment_id)` on profiles plus a partial unique index on `(tenant_id) WHERE environment_id IS NULL` for the tenant default.
 Rules: a missing or other-tenant id (including a plan run, environment, project or change request named in a create) returns `None`, never raises. Each mutation appends one audit event (`change_request.created|updated|closed`, `break_glass`, `review_task.created|state_changed`, `governance_profile.set`, `promotion_path.set`, `freeze.created`, `integration.put`, `package.created|ticket_set`, `evidence.created`, `drift_finding.created`). `accept_break_glass` sets `kind=break_glass`, `reason` and `break_glass_approved_by` (the context user), creates the review task and appends `break_glass` in one transaction; a blank reason raises `ValueError`. `close` accepts only `applied`, `failed` or `cancelled` (`ValueError` otherwise). A change request in one of those states is immutable: update, close and accept_break_glass raise `ImmutableRecordError`, and a database trigger rejects the UPDATE for every role. A second evidence bundle for a change request raises `ConflictError`. `integrations.put` raises `StoreError` for a `SecretRef` whose scope is not the tenant. `governance_profiles.set` raises `ValueError` for unknown fields or invalid values.
+Added in 1.7.0 (additive, migration 0008):
+```python
+class TenantRepository(Protocol):
+    triage: TriageRepo; access_notices: AccessNoticeRepo; webhook_throttle: WebhookThrottleRepo   # plus the 1.6.0 attributes
+class IncidentRepo(Protocol):
+    def get_by_source_ref(self, source_ref: str) -> Incident | None: ...
+    def create_or_get(self, severity, title, resource_id=None, source_ref=None, environment_id=None) -> tuple[Incident, bool]: ...   # (incident, created)
+class RemediationRepo(Protocol):
+    def claim_selected(self, remediation_id: str) -> Remediation | None: ...       # atomic proposed -> selected, None when not proposed
+    def finalize_selected(self, remediation_id: str, run_id: str, blueprint_id: str) -> Remediation | None: ...
+    def release_claim(self, remediation_id: str) -> Remediation | None: ...        # selected without a run -> proposed
+class AccessGrantRepo(Protocol):
+    def request_revoke(self, grant_id: str) -> AccessGrantRecord | None: ...       # sets revoke_requested_at, idempotent
+class TriageRepo(Protocol):
+    def reserve(self, incident_id: str) -> tuple[TriageEntry, bool] | None: ...    # (entry, reserved_now); None for an unknown incident
+    def complete(self, incident_id, cause_kinds, summary, actions, pending_decisions) -> TriageEntry | None: ...
+    def release(self, incident_id: str) -> bool: ...                               # drops a reserved entry only
+    def get(self, incident_id: str) -> TriageEntry | None: ...
+    def list(self) -> list[TriageEntry]: ...
+class AccessNoticeRepo(Protocol):
+    def create(self, user_id: str, request_id: str, kind: str, message: str = "") -> AccessNotice | None: ...
+    def list_for_user(self, user_id: str, unread_only: bool = False) -> list[AccessNotice]: ...
+    def mark_read(self, notice_id: str) -> AccessNotice | None: ...
+class WebhookThrottleRepo(Protocol):
+    def hit(self, registration_id: str, window_start: datetime) -> int | None: ...  # atomic increment, returns the new count
+    def prune(self, before: datetime) -> int: ...
+```
+Migration 0008 adds `triage_records` (unique `(tenant_id, incident_id)`, state `reserved|done`), `access_notices`, `webhook_audit_throttle` (unique `(tenant_id, registration_id, window_start)`), the nullable column `access_grants.revoke_requested_at` and the partial unique index `incidents (tenant_id, source_ref) WHERE source_ref IS NOT NULL`. Each new table has `tenant_id NOT NULL`, an index on it and forced RLS. `dpe_app` gets SELECT, INSERT and UPDATE on all three, plus DELETE on `triage_records` (release a reservation) and `webhook_audit_throttle` (prune). The migration fails on a database that already holds two incidents of one tenant with the same `source_ref`; resolve them first.
+Rules: `create_or_get` returns the existing incident with `created=False` when the tenant already has that `source_ref`, and appends `incident.opened` only when it creates. The unique index decides races on PostgreSQL. `claim_selected` returns `None` for a missing, other-tenant or non-`proposed` remediation and appends `remediation.claimed`. `finalize_selected` (audit `remediation.selected`) needs a claimed remediation without a run and raises `InvalidTransitionError` otherwise; `release_claim` (audit `remediation.claim_released`) needs the same state. `mark_selected` is unchanged. `request_revoke` appends `access_grant.revoke_requested` once, returns the grant unchanged when already requested, and raises `InvalidTransitionError` for an `expired` or `revoked` grant; `set_state` also accepts the field `revoke_requested_at`. `triage`, `webhook_throttle` append no audit event and do not check suspension, because they are system bookkeeping (the throttle exists to bound audit writes). `access_notices` writes append no audit event and follow the suspension rule. A missing or other-tenant incident, request, registration or notice returns `None`.
 ## Invariants
 
 1. Every row of every tenant-scoped table carries `tenant_id`. Every query made through `TenantRepository` filters by `ctx.tenant_id`.
@@ -194,3 +223,4 @@ See `README.md` common rules. Additionally:
 - 1.6.0: add governance repositories (`governance_profiles`, `promotion_paths`, `change_requests`, `review_tasks`, `freezes`, `integrations`, `packages`, `evidence`, `drift_findings`) and migration 0007.
 - 1.6.1: `PackageRepo.create` takes an optional `expected_version` and raises `ConflictError` when the version the store would assign differs (additive).
 - 1.6.2: `ReviewTask` gains `ticket_ref` and the state `overdue`; `ReviewTaskRepo.set_ticket_ref` (audit `review_task.ticket_set`). Migration 0007 adds the `review_tasks.ticket_ref` column and widens the state check (the migration is not released yet, so it is edited in place).
+- 1.7.0: add `triage`, `access_notices` and `webhook_throttle`; `IncidentRepo.get_by_source_ref` and `create_or_get`; `RemediationRepo.claim_selected`, `finalize_selected` and `release_claim`; `AccessGrantRepo.request_revoke` and `AccessGrantRecord.revoke_requested_at`; migration 0008 (unique `(tenant_id, source_ref)` on incidents).

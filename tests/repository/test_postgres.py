@@ -225,3 +225,44 @@ def test_database_rejects_changes_to_terminal_change_requests(pg):
     t.change_requests.close(cr.id, ChangeRequestState.failed, None, None)
     with pytest.raises(DBAPIError, match="terminal change requests are immutable"):
         _as_app(pg, ctx.tenant_id, "UPDATE change_requests SET reason = 'x'")
+
+
+HARDENING_TABLES = {"triage_records", "access_notices", "webhook_audit_throttle"}
+
+
+def test_hardening_tables_have_forced_rls_tenant_id_and_expected_grants(pg):
+    with pg.engine.connect() as conn:
+        forced = {r[0] for r in conn.execute(text("SELECT relname FROM pg_class WHERE relforcerowsecurity"))}
+        with_tenant = {r[0] for r in conn.execute(text(
+            "SELECT table_name FROM information_schema.columns WHERE column_name = 'tenant_id' "
+            "AND is_nullable = 'NO' AND table_schema = 'public'"))}
+        privileges = {(t, p): conn.execute(text("SELECT has_table_privilege('dpe_app', :t, :p)"),
+                                           {"t": t, "p": p}).scalar()
+                      for t in HARDENING_TABLES for p in ("SELECT", "INSERT", "UPDATE", "DELETE")}
+    assert HARDENING_TABLES <= forced and HARDENING_TABLES <= with_tenant
+    assert all(privileges[(t, p)] for t in HARDENING_TABLES for p in ("SELECT", "INSERT", "UPDATE"))
+    assert privileges[("triage_records", "DELETE")] and privileges[("webhook_audit_throttle", "DELETE")]
+    assert privileges[("access_notices", "DELETE")] is False
+
+
+def test_rls_hides_other_tenants_triage_and_notices(pg):
+    a, b = make_ctx(pg, "rls-h-a"), make_ctx(pg, "rls-h-b")
+    ids = {}
+    for ctx in (a, b):
+        t = pg.for_tenant(ctx)
+        incident = t.incidents.create("low", "x")
+        ids[ctx.tenant_id] = t.triage.reserve(incident.id)[0].id
+    assert _as_app(pg, a.tenant_id, "SELECT id::text FROM triage_records") == [(ids[a.tenant_id],)]
+    assert _as_app(pg, None, "SELECT * FROM triage_records") == []
+    assert _as_app(pg, None, "SELECT * FROM access_notices") == []
+    with pytest.raises(DBAPIError):
+        _as_app(pg, a.tenant_id, "DELETE FROM access_notices")
+
+
+def test_database_rejects_duplicate_incident_source_ref_per_tenant(pg):
+    ctx = make_ctx(pg, "dup-src")
+    t = pg.for_tenant(ctx)
+    t.incidents.create("low", "one", source_ref="same")
+    with pytest.raises(DBAPIError, match="ux_incidents_tenant_source_ref"):
+        t.incidents.create("low", "two", source_ref="same")
+    assert len(t.incidents.list()) == 1

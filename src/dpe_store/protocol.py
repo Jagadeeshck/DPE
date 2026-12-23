@@ -58,6 +58,7 @@ from dpe_store.models import (
 )
 from dpe_store.protocol_ext import (
     AccessGrantRepo,
+    AccessNoticeRepo,
     AccessRequestRepo,
     ConnectorIntegrationRepo,
     ConnectorPluginRepo,
@@ -66,6 +67,8 @@ from dpe_store.protocol_ext import (
     PlatformDataObsRegistrationRepo,
     PlatformResourceRepo,
     RemediationRepo,
+    TriageRepo,
+    WebhookThrottleRepo,
 )
 
 
@@ -233,6 +236,9 @@ class IncidentRepo(Protocol):
     def list(self, state: IncidentState | None = None) -> list[Incident]: ...
 
     def set_state(self, incident_id: str, state: IncidentState) -> Incident | None: ...
+    def get_by_source_ref(self, source_ref: str) -> Incident | None: ...
+    def create_or_get(self, severity: str, title: str, resource_id: str | None = None,
+                      source_ref: str | None = None, environment_id: str | None = None) -> tuple[Incident, bool]: ...
 
 
 class AgentTaskRepo(Protocol):
@@ -411,6 +417,10 @@ class TenantRepository(Protocol):
     access_grants: AccessGrantRepo
     platform_resources: PlatformResourceRepo
     connector_plugins: ConnectorPluginRepo
+    # Added in 1.7.0
+    triage: TriageRepo
+    access_notices: AccessNoticeRepo
+    webhook_throttle: WebhookThrottleRepo
 
 
 class Repository(Protocol):

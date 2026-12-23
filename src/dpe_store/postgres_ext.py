@@ -3,9 +3,11 @@ Foreign key checks bypass row-level security, so every parent row is read throug
 an insert. A parent of another tenant therefore looks missing, exactly as in the in-memory implementation.
 """
 from __future__ import annotations
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterator
 from uuid import UUID, uuid4
+from sqlalchemy import Connection as SAConnection
 from sqlalchemy import text
 from dpe_store.models import Blueprint, DeploymentRun, Incident, SecretRef
 from dpe_store.models_ext import (
@@ -15,6 +17,7 @@ from dpe_store.models_ext import (
     ACCESS_REQUEST_TRANSITIONS,
     AccessApproval,
     AccessGrantRecord,
+    AccessNotice,
     AccessRequestRecord,
     ConnectorIntegration,
     ConnectorPluginRecord,
@@ -22,6 +25,7 @@ from dpe_store.models_ext import (
     NotificationChannel,
     PlatformResource,
     Remediation,
+    TriageEntry,
 )
 from dpe_store.protocol import ConflictError, InvalidTransitionError, StoreError
 if TYPE_CHECKING:  # postgres.py imports this module, so these are only needed for annotations
@@ -105,6 +109,53 @@ class _RemediationRepo:
                                      "selected_by": self.s.ctx.user_id, "selected_at": _now()}, Remediation)
             self.s.audit(conn, "remediation.selected", "remediation", rem.id,
                          {"incident_id": rem.incident_id, "run_id": updated.run_id})
+            return updated
+
+    def claim_selected(self, remediation_id: str) -> Remediation | None:
+        """Atomically move ``proposed`` to ``selected``. ``None`` when missing, other tenant or already claimed."""
+        rid = _uid(remediation_id)
+        if rid is None:
+            return None
+        with self.s.write() as conn:
+            row = conn.execute(
+                text(f"UPDATE {self.T} SET state = 'selected', selected_by = :u, selected_at = :n "
+                     "WHERE id = :id AND tenant_id = :t AND state = 'proposed' RETURNING *"),
+                {"u": self.s.ctx.user_id, "n": _now(), "id": rid, "t": self.s.tenant_id}).first()
+            if row is None:
+                return None
+            from dpe_store.postgres import _build
+            rem = _build(Remediation, row)
+            self.s.audit(conn, "remediation.claimed", "remediation", rem.id, {"incident_id": rem.incident_id})
+            return rem
+
+    def finalize_selected(self, remediation_id: str, run_id: str, blueprint_id: str) -> Remediation | None:
+        """Attach the plan run and blueprint to a claimed remediation."""
+        with self.s.write() as conn:
+            rem = self.s.get(conn, self.T, remediation_id, Remediation)
+            if rem is None:
+                return None
+            if self.s.get(conn, "deployment_runs", run_id, DeploymentRun) is None or \
+                    self.s.get(conn, "blueprints", blueprint_id, Blueprint) is None:
+                return None
+            if rem.state != "selected" or rem.run_id is not None:
+                raise InvalidTransitionError("only a claimed remediation without a run can be finalized")
+            updated = self.s.update(conn, self.T, rem.id, {"run_id": _uid(run_id), "blueprint_id": _uid(blueprint_id)},
+                                    Remediation)
+            self.s.audit(conn, "remediation.selected", "remediation", rem.id,
+                         {"incident_id": rem.incident_id, "run_id": updated.run_id})
+            return updated
+
+    def release_claim(self, remediation_id: str) -> Remediation | None:
+        """Compensate a claim whose plan run was never created: ``selected`` without a run goes back to ``proposed``."""
+        with self.s.write() as conn:
+            rem = self.s.get(conn, self.T, remediation_id, Remediation)
+            if rem is None:
+                return None
+            if rem.state != "selected" or rem.run_id is not None:
+                raise InvalidTransitionError("only a claim without a run can be released")
+            updated = self.s.update(conn, self.T, rem.id,
+                                    {"state": "proposed", "selected_by": None, "selected_at": None}, Remediation)
+            self.s.audit(conn, "remediation.claim_released", "remediation", rem.id, {"incident_id": rem.incident_id})
             return updated
 
     def set_outcome(self, remediation_id: str, outcome: str) -> Remediation | None:
@@ -306,7 +357,7 @@ class _AccessRequestRepo:
 
 class _AccessGrantRepo:
     T = "access_grants"
-    FIELDS = frozenset({"next_review_at", "review_deadline", "last_reviewed_at", "revoked_at"})
+    FIELDS = frozenset({"next_review_at", "review_deadline", "last_reviewed_at", "revoked_at", "revoke_requested_at"})
 
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
@@ -365,6 +416,20 @@ class _AccessGrantRepo:
             updated = self.s.update(conn, self.T, grant.id, {"state": state, **fields}, AccessGrantRecord)
             self.s.audit(conn, "access_grant.state_changed", "access_grant", grant.id,
                          {"from": grant.state, "state": state})
+            return updated
+
+    def request_revoke(self, grant_id: str) -> AccessGrantRecord | None:
+        """Ask the worker to revoke the grant. Idempotent. Only ``active`` and ``review_due`` grants qualify."""
+        with self.s.write() as conn:
+            grant = self.s.get(conn, self.T, grant_id, AccessGrantRecord)
+            if grant is None:
+                return None
+            if grant.revoke_requested_at is not None:
+                return grant
+            if grant.state not in ("active", "review_due"):
+                raise InvalidTransitionError(f"a {grant.state} grant cannot be revoked")
+            updated = self.s.update(conn, self.T, grant.id, {"revoke_requested_at": _now()}, AccessGrantRecord)
+            self.s.audit(conn, "access_grant.revoke_requested", "access_grant", grant.id, {"state": grant.state})
             return updated
 
 
@@ -440,3 +505,138 @@ class _ConnectorPluginRepo:
     def list(self) -> list[ConnectorPluginRecord]:
         with self.s.read() as conn:
             return self.s.list(conn, self.T, ConnectorPluginRecord)
+
+
+@contextmanager
+def _bookkeeping(scope: _Scope) -> Iterator[SAConnection]:
+    """Tenant-bound session without the suspension check, for system bookkeeping that stays writable while the
+    tenant is suspended (triage reservations, webhook throttle counters). RLS still applies."""
+    with scope.repo._session(scope.repo.app_role, scope.tenant_id) as conn:
+        yield conn
+
+
+class _TriageRepo:
+    """Night_Shift bookkeeping: no audit event and no suspension check, like the dpe_obs.sre triage collection."""
+    T = "triage_records"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def reserve(self, incident_id: str) -> tuple[TriageEntry, bool] | None:
+        """Return ``(entry, True)`` when this call reserved the incident, ``(entry, False)`` when a row exists."""
+        from dpe_store.postgres import _build
+        iid = _uid(incident_id)
+        if iid is None:
+            return None
+        with _bookkeeping(self.s) as conn:
+            if self.s.get(conn, "incidents", iid, Incident) is None:
+                return None
+            row = conn.execute(
+                text(f"INSERT INTO {self.T} (id, tenant_id, incident_id, state, created_at) "
+                     "VALUES (:id, :t, :i, 'reserved', :n) ON CONFLICT (tenant_id, incident_id) DO NOTHING "
+                     "RETURNING *"), {"id": _new_id(), "t": self.s.tenant_id, "i": iid, "n": _now()}).first()
+            if row is not None:
+                return _build(TriageEntry, row), True
+            existing = self.s.list(conn, self.T, TriageEntry, "incident_id = :i", {"i": iid})
+            return existing[0], False
+
+    def complete(self, incident_id: str, cause_kinds: list[str], summary: str, actions: list[str],
+                 pending_decisions: list[str]) -> TriageEntry | None:
+        iid = _uid(incident_id)
+        if iid is None:
+            return None
+        with _bookkeeping(self.s) as conn:
+            rows = self.s.list(conn, self.T, TriageEntry, "incident_id = :i", {"i": iid})
+            if not rows:
+                return None
+            return self.s.update(conn, self.T, rows[0].id,
+                                 {"state": "done", "triaged_at": _now(), "cause_kinds": list(cause_kinds),
+                                  "summary": summary, "actions": list(actions),
+                                  "pending_decisions": list(pending_decisions)}, TriageEntry)
+
+    def release(self, incident_id: str) -> bool:
+        """Drop a ``reserved`` entry so the incident can be triaged again. A ``done`` entry is kept."""
+        iid = _uid(incident_id)
+        if iid is None:
+            return False
+        with _bookkeeping(self.s) as conn:
+            result = conn.execute(
+                text(f"DELETE FROM {self.T} WHERE tenant_id = :t AND incident_id = :i AND state = 'reserved'"),
+                {"t": self.s.tenant_id, "i": iid})
+            return result.rowcount > 0
+
+    def get(self, incident_id: str) -> TriageEntry | None:
+        iid = _uid(incident_id)
+        if iid is None:
+            return None
+        with self.s.read() as conn:
+            rows = self.s.list(conn, self.T, TriageEntry, "incident_id = :i", {"i": iid})
+            return rows[0] if rows else None
+
+    def list(self) -> list[TriageEntry]:
+        with self.s.read() as conn:
+            return self.s.list(conn, self.T, TriageEntry)
+
+
+class _AccessNoticeRepo:
+    T = "access_notices"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def create(self, user_id: str, request_id: str, kind: str, message: str = "") -> AccessNotice | None:
+        rid = _uid(request_id)
+        if rid is None:
+            return None
+        notice = AccessNotice(id=_new_id(), tenant_id=self.s.tenant_id, created_at=_now(), user_id=user_id,
+                              request_id=rid, kind=kind, message=message)
+        with self.s.write() as conn:
+            if self.s.get(conn, "access_requests", rid, AccessRequestRecord) is None:
+                return None
+            self.s.insert(conn, self.T, notice.model_dump())
+        return notice
+
+    def list_for_user(self, user_id: str, unread_only: bool = False) -> list[AccessNotice]:
+        where = "user_id = :u" + (" AND read_at IS NULL" if unread_only else "")
+        with self.s.read() as conn:
+            return self.s.list(conn, self.T, AccessNotice, where, {"u": user_id})
+
+    def mark_read(self, notice_id: str) -> AccessNotice | None:
+        with self.s.write() as conn:
+            notice = self.s.get(conn, self.T, notice_id, AccessNotice)
+            if notice is None:
+                return None
+            if notice.read_at is not None:
+                return notice
+            return self.s.update(conn, self.T, notice.id, {"read_at": _now()}, AccessNotice)
+
+
+class _WebhookThrottleRepo:
+    """Counters that bound webhook audit writes. No audit event (it would defeat the purpose) and no suspension
+    check, because the webhook must be able to count while the tenant is suspended."""
+    T = "webhook_audit_throttle"
+
+    def __init__(self, scope: _Scope) -> None:
+        self.s = scope
+
+    def hit(self, registration_id: str, window_start: datetime) -> int | None:
+        """Count one event in the window and return the new count. ``None`` when the registration is not ours."""
+        rid = _uid(registration_id)
+        if rid is None:
+            return None
+        with _bookkeeping(self.s) as conn:
+            if self.s.get(conn, "dataobs_registrations", rid, DataObsRegistration) is None:
+                return None
+            return conn.execute(
+                text(f"INSERT INTO {self.T} (id, tenant_id, registration_id, window_start, count, created_at) "
+                     "VALUES (:id, :t, :r, :w, 1, :n) "
+                     "ON CONFLICT (tenant_id, registration_id, window_start) "
+                     f"DO UPDATE SET count = {self.T}.count + 1 RETURNING count"),
+                {"id": _new_id(), "t": self.s.tenant_id, "r": rid, "w": window_start, "n": _now()}).scalar_one()
+
+    def prune(self, before: datetime) -> int:
+        """Delete this tenant's windows that started before ``before``. Returns how many were removed."""
+        with _bookkeeping(self.s) as conn:
+            result = conn.execute(text(f"DELETE FROM {self.T} WHERE tenant_id = :t AND window_start < :b"),
+                                  {"t": self.s.tenant_id, "b": before})
+            return result.rowcount

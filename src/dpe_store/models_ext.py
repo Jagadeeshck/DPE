@@ -118,6 +118,7 @@ class AccessGrantRecord(TenantRecord):
     review_deadline: datetime | None = None
     last_reviewed_at: datetime | None = None
     revoked_at: datetime | None = None
+    revoke_requested_at: datetime | None = None
     resource_id: str | None = None
 
 
@@ -139,3 +140,33 @@ class ConnectorPluginRecord(TenantRecord):
     version: str
     manifest: dict[str, Any] = Field(default_factory=dict)
     signature_valid: bool
+
+
+class TriageEntry(TenantRecord):
+    """Persistent Night_Shift triage of one incident. ``reserved`` claims the incident, ``done`` holds the result."""
+
+    incident_id: str
+    state: Literal["reserved", "done"] = "reserved"
+    triaged_at: datetime | None = None
+    cause_kinds: list[str] = Field(default_factory=list)
+    summary: str = ""
+    actions: list[str] = Field(default_factory=list)
+    pending_decisions: list[str] = Field(default_factory=list)
+
+
+class AccessNotice(TenantRecord):
+    """A notice for one user about an access request. ``read_at`` is set when the user has seen it."""
+
+    user_id: str
+    request_id: str
+    kind: str
+    message: str = ""
+    read_at: datetime | None = None
+
+
+class WebhookThrottleWindow(TenantRecord):
+    """Count of webhook audit events written for one registration in one time window."""
+
+    registration_id: str
+    window_start: datetime
+    count: int = Field(ge=0)
