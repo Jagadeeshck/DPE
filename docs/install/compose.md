@@ -15,7 +15,7 @@ The `docker-compose.yml` at the repository root is for local development and is 
 | `dpe-worker` | Job worker with a pinned Terraform binary (checksum verified at build). |
 | `dpe-scheduled-worker` | Access grants, revokes, sweeps and incident clearance. |
 
-Tags are `<version>` and `<version>-<short git sha>`, for example `0.1.0` and `0.1.0-f94a9b241c5f`. `latest` is never used.
+Tags are `<version>` and `<version>-<short git sha>`, for example `0.1.0-alpha.1` and `0.1.0-alpha.1-f94a9b241c5f`. `latest` is never used.
 Build and tag them with `scripts/build_images.sh` (set `REGISTRY=` and `PUSH=true` to publish). The images carry the
 labels `org.opencontainers.image.vendor=KJC InfoTech Limited` and `org.opencontainers.image.licenses=LicenseRef-Proprietary`.
 

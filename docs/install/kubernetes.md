@@ -36,7 +36,7 @@ The frontend uses `/nginx-health`. The workers use an exec probe on a heartbeat 
    helm install dpe helm/dpe -n dpe \
      --set database.existingSecret=dpe-db \
      --set images.registry=registry.example.com/dpe \
-     --set images.tag=0.1.0 \
+     --set images.tag=0.1.0-alpha.1 \
      --set networkPolicy.postgres.cidr=<database CIDR> \
      --set ingress.enabled=true --set ingress.host=dpe.example.com --set ingress.className=nginx \
      --set oidc.issuer=https://idp.example.com --set oidc.audience=<audience> --set oidc.clientId=<public client id> \

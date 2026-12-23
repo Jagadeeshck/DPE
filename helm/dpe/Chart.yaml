@@ -3,7 +3,7 @@ name: dpe
 description: DPE (Data Platforms Engine) control plane, frontend, worker and scheduled worker against an external PostgreSQL.
 type: application
 version: 0.1.0
-appVersion: "0.1.0"
+appVersion: "0.1.0-alpha.1"
 kubeVersion: ">=1.25.0-0"
 maintainers:
   - name: KJC InfoTech Limited
