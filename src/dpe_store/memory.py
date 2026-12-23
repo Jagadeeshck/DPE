@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
-from dpe.secrets import shared_redactor
+from dpe.secrets import shape_scrubber
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
 from dpe_store.models import (
@@ -155,7 +155,7 @@ class _Scope:
             "action": action,
             "resource_type": resource_type,
             "resource_id": resource_id,
-            "metadata": shared_redactor().scrub(metadata or {}),
+            "metadata": shape_scrubber().scrub(metadata or {}),
         }
         draft = AuditEvent(**fields, prev_hash=prev_hash, hash=GENESIS_HASH)
         event = draft.model_copy(update={"hash": compute_hash(prev_hash, draft.model_dump(mode="json"))})

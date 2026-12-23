@@ -9,12 +9,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from core_support import BACKENDS, PROPERTY_SETTINGS, build_app, new_ctx, open_repo, secret_values
-from dpe.secrets import (Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError, SecretValue,
-                         shared_redactor)
+from dpe.secrets import (Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError, SecretValue)
 from dpe.tenancy import Role
 from dpe_api.dependencies import get_redactor, get_runner
+from dpe_api.dependencies import redactor as process_redactor
 from dpe_store.models import ConnectionStatus, EnvironmentType, RunAction, SecretRef
 
+# Text a JSON column can store: PostgreSQL rejects the NUL character in jsonb.
+json_text = st.text(alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="\x00"), max_size=12)
 SENSITIVE_KEYS = ["password", "api_token", "secret", "client_secret", "access_key", "private_key", "token"]
 SAFE_KEYS = ["items", "meta", "outer", "detail", "rows", "note"]
 BACKEND_NAMES = ["aws-secretsmanager", "gcp-secretmanager", "azure-keyvault"]
@@ -191,21 +193,22 @@ def test_audit_metadata_masks_secret_shaped_text_under_non_sensitive_keys(kind, 
 # Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system
 @pytest.mark.parametrize("kind", BACKENDS)
 @PROPERTY_SETTINGS
-@given(secret=secret_values, key=st.sampled_from(SAFE_KEYS), before=st.text(max_size=12), after=st.text(max_size=12))
-def test_audit_metadata_masks_a_known_value_under_a_non_sensitive_key(kind, secret, key, before, after):
-    """A value the resolver handed out is masked in audit metadata whatever key and text surround it."""
-    shared = shared_redactor()
-    shared.register(SecretValue(secret))
-    try:
-        with open_repo(kind) as repo:
-            tenant_repo = repo.for_tenant(new_ctx(repo))
-            text = f"{before} {secret} {after}"
-            event = tenant_repo.audit.append("x.changed", "thing", "t-1", {key: text, "items": [{key: text}]})
-            assert secret not in json.dumps(event.metadata)
-            assert secret not in _dump(tenant_repo.audit.list())
-            assert tenant_repo.audit.first_broken_link() is None
-    finally:
-        shared._values.discard(secret)
+@given(secret=secret_values, key=st.sampled_from(SAFE_KEYS), before=json_text, after=json_text)
+def test_audit_metadata_does_not_depend_on_values_another_tenant_resolved(kind, secret, key, before, after):
+    """A value registered on a process-wide redactor (as if resolved for one tenant) must not change what another
+    tenant's audit event stores, or the audit trail would confirm guesses of that value."""
+    text = f"{before} {secret} {after}"
+    metadata = {key: text, "items": [{key: text}]}
+    with open_repo(kind) as repo:
+        tenant_repo = repo.for_tenant(new_ctx(repo))
+        baseline = tenant_repo.audit.append("x.changed", "thing", "t-1", metadata).metadata
+        process_redactor.register(SecretValue(secret))
+        try:
+            event = tenant_repo.audit.append("x.changed", "thing", "t-1", metadata)
+        finally:
+            process_redactor._values.discard(secret)
+        assert event.metadata == baseline
+        assert tenant_repo.audit.first_broken_link() is None
 
 
 # Feature: dpe-multitenant-platform, Property 11: Secrets never leave the system

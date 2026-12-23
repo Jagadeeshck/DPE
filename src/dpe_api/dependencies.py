@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import Depends
 
 from dpe import runner as dpe_runner
-from dpe.secrets import Redactor, SecretResolver, shared_redactor
+from dpe.secrets import Redactor, SecretResolver
 from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
     Authenticator,
@@ -73,7 +73,7 @@ def get_tenant_state(repo: InMemoryRepository = Depends(get_repository)) -> Tena
     return _tenant_states[repo]
 
 
-redactor = shared_redactor()
+redactor = Redactor()  # never holds registered values: those belong on a redactor scoped to one tenant and job
 _secret_resolver: SecretResolver | None = None
 
 
@@ -92,4 +92,4 @@ def get_secret_resolver() -> SecretResolver:
 def get_connection_verifier():
     from dpe_api.routes_connections import DefaultConnectionVerifier
 
-    return DefaultConnectionVerifier(get_secret_resolver(), get_redactor())
+    return DefaultConnectionVerifier(get_secret_resolver())

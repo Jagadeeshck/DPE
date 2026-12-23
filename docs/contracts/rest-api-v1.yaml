@@ -403,7 +403,14 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Blueprint"}
         "403": {$ref: "#/components/responses/Forbidden"}
-        "422": {$ref: "#/components/responses/Unprocessable"}
+        "422":
+          description: >
+            Validation failure. Schema or Provider_Contract errors return `detail` `{code: blueprint_invalid,
+            errors: [{message, index, component, provider_id, field}]}` with every error found. A raw secret value
+            returns `detail` `{rule_id: PLAINTEXT_SECRET, message}`.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
   /v1/blueprints/validate:
     post:
       tags: [blueprints]
@@ -1864,6 +1871,12 @@ components:
           type: array
           items: {$ref: "#/components/schemas/ComponentSpec"}
         constraints: {type: object, additionalProperties: true}
+        provider_id:
+          type: string
+          description: >
+            Optional, on create and validate only. Provider whose Provider_Contract the components are validated
+            against. Defaults to the project's provider; with neither, only the schema is checked. It is not stored
+            on the Blueprint.
     Blueprint:
       allOf:
         - $ref: "#/components/schemas/BlueprintInput"
@@ -1883,8 +1896,10 @@ components:
           items:
             type: object
             properties:
+              index: {type: integer, description: Position of the component in the request}
               component: {type: string}
               provider_id: {type: string}
+              field: {type: string}
               message: {type: string}
     Policy:
       type: object

@@ -47,17 +47,20 @@ class ConnectionVerifier(Protocol):
 
 
 class DefaultConnectionVerifier:
-    """Read-only check: scope and backend availability, plus a dev-mode env resolve. No cloud calls."""
+    """Read-only check: scope and backend availability, plus a dev-mode env resolve. No cloud calls.
 
-    def __init__(self, resolver: SecretResolver, redactor: Redactor) -> None:
+    A resolved value lives only in a redactor created for this call. Nothing is registered on state that outlives
+    the call or is shared between tenants."""
+
+    def __init__(self, resolver: SecretResolver) -> None:
         self._resolver = resolver
-        self._redactor = redactor
 
     def verify_connection(self, connection: Connection, ctx: TenantContext) -> bool:
         ref = connection.secret_ref
         try:
             if ref.backend == "env":
-                self._redactor.register(self._resolver.resolve(ref, ctx.tenant_id))
+                scoped = Redactor()
+                scoped.register(self._resolver.resolve(ref, ctx.tenant_id))
             else:
                 self._resolver.check(ref, ctx.tenant_id)
         except (SecretScopeError, SecretBackendUnavailable):

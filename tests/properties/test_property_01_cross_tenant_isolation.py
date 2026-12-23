@@ -24,8 +24,6 @@ from core_support import BACKENDS, PROPERTY_SETTINGS, json_objects, names, new_c
 KINDS = ["workspace", "project", "environment", "blueprint", "run", "approval", "connection", "account",
          "incident", "usage", "quota", "agent_task"]
 
-# Feature: dpe-multitenant-platform, Property 1: Cross-tenant isolation of reads
-
 
 def _build(t, ctx, kinds: list[str], labels: list[str], components: list[Any]) -> list[tuple[str, str]]:
     """Create one resource per drawn kind (and the parents it needs) as tenant A. Returns (kind, id) pairs."""
@@ -137,6 +135,7 @@ def _denied_changes(tb, kind: str, record_id: str, a_refs: dict[str, Any]) -> li
     return []
 
 
+# Feature: dpe-multitenant-platform, Property 1: Cross-tenant isolation of reads
 @pytest.mark.parametrize("backend", BACKENDS)
 @PROPERTY_SETTINGS
 @given(kinds=st.lists(st.sampled_from(KINDS), min_size=1, max_size=14), labels=st.lists(names, min_size=1, max_size=4),

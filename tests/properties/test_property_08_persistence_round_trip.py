@@ -16,13 +16,12 @@ from dpe_store.models import (
 
 from core_support import BACKENDS, PROPERTY_SETTINGS, json_objects, json_values, names, new_ctx, open_repo
 
-# Feature: dpe-multitenant-platform, Property 8: Persistence round trip
-
 label_maps = st.dictionaries(names, names, max_size=3)
 components = st.lists(json_objects, max_size=3)
 secret_backends = st.sampled_from(["aws-secretsmanager", "gcp-secretmanager", "azure-keyvault", "env"])
 
 
+# Feature: dpe-multitenant-platform, Property 8: Persistence round trip
 @pytest.mark.parametrize("backend", BACKENDS)
 @PROPERTY_SETTINGS
 @given(name=names, description=names, owner=st.none() | names, labels=label_maps, provider=st.none() | names,

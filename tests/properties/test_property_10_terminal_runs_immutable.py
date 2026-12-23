@@ -12,8 +12,6 @@ from dpe_store.models import RUN_TRANSITIONS, TERMINAL_RUN_STATUSES, RunAction, 
 
 from core_support import BACKENDS, PROPERTY_SETTINGS, json_objects, names, new_ctx, open_repo
 
-# Feature: dpe-multitenant-platform, Property 10: Terminal runs are immutable
-
 TERMINALS = sorted(TERMINAL_RUN_STATUSES, key=lambda s: s.value)
 
 
@@ -38,6 +36,7 @@ def _assert_unchanged(t, run_id: str, run, events: list) -> None:
     assert t.audit.list() == events
 
 
+# Feature: dpe-multitenant-platform, Property 10: Terminal runs are immutable
 @pytest.mark.parametrize("backend", BACKENDS)
 @PROPERTY_SETTINGS
 @given(target=st.sampled_from(TERMINALS), wander=st.lists(st.integers(0, 20), max_size=6),

@@ -25,8 +25,6 @@ from dpe_store.models import (
 
 from core_support import BACKENDS, PROPERTY_SETTINGS, names, new_ctx, open_repo
 
-# Feature: dpe-multitenant-platform, Property 9: Every mutation is audited
-
 MUTATIONS = [
     "workspace_create", "workspace_update", "workspace_delete", "project_create", "project_update",
     "project_delete", "environment_create", "environment_update", "environment_delete", "environment_bind_account",
@@ -191,6 +189,7 @@ def _apply_silent(t, op: str, n: int, label: str, i: int) -> None:
     return None
 
 
+# Feature: dpe-multitenant-platform, Property 9: Every mutation is audited
 @pytest.mark.parametrize("backend", BACKENDS)
 @PROPERTY_SETTINGS
 @given(plan=steps)

@@ -280,9 +280,8 @@ class Redactor:
         return self.redact_values(redact_sensitive_mapping(mapping))
 
 
-_SHARED_REDACTOR = Redactor()
-
-
-def shared_redactor() -> Redactor:
-    """The process-wide Redactor. The API registers resolved values on it, repositories scrub audit data with it."""
-    return _SHARED_REDACTOR
+def shape_scrubber() -> Redactor:
+    """A new Redactor with no registered values, so it masks by key name and secret shape only. It holds no state
+    from any tenant, so its output is the same for every tenant and every process. Known-value masking needs a
+    Redactor scoped to one tenant and one job or request, created where the secret is resolved."""
+    return Redactor()

@@ -9,8 +9,6 @@ from hypothesis import strategies as st
 
 from core_support import BACKENDS, PROPERTY_SETTINGS, component_dicts, json_objects, new_ctx, open_repo
 
-# Feature: dpe-multitenant-platform, Property 16: Blueprint versions are append-only
-
 saves = st.lists(
     st.tuples(st.integers(min_value=0, max_value=1), st.lists(component_dicts, max_size=3), json_objects),
     min_size=1, max_size=8,
@@ -45,6 +43,7 @@ def _check(tenant_repo: Any, env_ids: list[str], saved: list[dict[str, Any]]) ->
         assert (latest.version if latest else 0) == len(mine)
 
 
+# Feature: dpe-multitenant-platform, Property 16: Blueprint versions are append-only
 @pytest.mark.parametrize("kind", BACKENDS)
 @PROPERTY_SETTINGS
 @given(plan=saves)

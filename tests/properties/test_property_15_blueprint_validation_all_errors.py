@@ -11,8 +11,6 @@ from dpe_providers import default_registry
 from dpe_providers.base import PUBLIC_CAPABLE, _is_sensitive
 from dpe_providers.contract import ComponentType
 
-# Feature: dpe-multitenant-platform, Property 15: Blueprint validation reports all errors
-
 REGISTRY = default_registry()
 PROVIDER_IDS = [info.provider_id for info in REGISTRY.list()]
 FAULTS = ["unsupported_type", "unsupported_mode", "public_compute", "unknown_setting", "raw_password",
@@ -71,6 +69,7 @@ def scenarios(draw: Any) -> tuple[str, list[dict[str, Any]], list[tuple[int, str
     return provider_id, components, injected
 
 
+# Feature: dpe-multitenant-platform, Property 15: Blueprint validation reports all errors
 @PROPERTY_SETTINGS
 @given(scenario=scenarios())
 def test_validation_reports_one_error_per_injected_fault(scenario: tuple) -> None:
@@ -92,3 +91,52 @@ def test_validation_reports_one_error_per_injected_fault(scenario: tuple) -> Non
         elif fault == "unsupported_mode":
             ctype = faulty[index]["type"]
             assert any("teleport" in e.message and ctype in e.message and provider_id in e.message for e in at_index)
+
+
+# Independent faults in one component. Type-level faults (unsupported or missing type, settings that are not an
+# object) stop the check of the component, so they are excluded here. The faults below act on different fields
+# (mode, public, one distinct setting key each), so each one must yield its own error.
+INDEPENDENT_FAULTS = ["unsupported_mode", "public_flag", "unknown_setting_a", "unknown_setting_b", "raw_password"]
+
+
+@st.composite
+def same_component_scenarios(draw: Any) -> tuple[str, dict[str, Any], list[str]]:
+    provider_id = draw(st.sampled_from(PROVIDER_IDS))
+    adapter = REGISTRY.get(provider_id)
+    capability = draw(st.sampled_from(adapter.capabilities()))
+    component = draw(valid_component(adapter, capability))
+    faults = draw(st.lists(st.sampled_from(INDEPENDENT_FAULTS), min_size=2, max_size=5, unique=True))
+    if "public_flag" in faults and capability.component in PUBLIC_CAPABLE:
+        faults.remove("public_flag")
+    if len(faults) < 2:
+        faults = ["unsupported_mode", "raw_password"]
+    return provider_id, component, faults
+
+
+# Feature: dpe-multitenant-platform, Property 15: Blueprint validation reports all errors
+@PROPERTY_SETTINGS
+@given(scenario=same_component_scenarios())
+def test_validation_reports_one_error_per_independent_fault_in_the_same_component(scenario: tuple) -> None:
+    provider_id, component, faults = scenario
+    faulty = dict(component)
+    settings = dict(faulty.get("settings", {}))
+    for fault in faults:
+        if fault == "unsupported_mode":
+            faulty["mode"] = "teleport"
+        elif fault == "public_flag":
+            faulty["public"] = True
+        elif fault == "unknown_setting_a":
+            settings["zz_unknown_setting_a"] = 1
+        elif fault == "unknown_setting_b":
+            settings["zz_unknown_setting_b"] = 1
+        elif fault == "raw_password":
+            settings["password"] = "unit-test-not-a-real-password"
+    faulty["settings"] = settings
+    errors = validate_blueprint([faulty], {}, provider_id, REGISTRY)
+    assert len(errors) >= len(faults)
+    messages = " | ".join(e.message for e in errors)
+    expected = {"unsupported_mode": "teleport", "public_flag": "cannot be public",
+                "unknown_setting_a": "zz_unknown_setting_a", "unknown_setting_b": "zz_unknown_setting_b",
+                "raw_password": "password"}
+    for fault in faults:
+        assert expected[fault] in messages, f"no error for {fault}"

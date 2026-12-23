@@ -9,8 +9,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from core_support import PROPERTY_SETTINGS, secret_values
-from dpe.secrets import Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
+from dpe.secrets import SecretBackendUnavailable, SecretResolver, SecretScopeError
 from dpe.tenancy import Role, TenantContext
+from dpe_api.dependencies import redactor as process_redactor
 from dpe_api.routes_connections import DefaultConnectionVerifier
 from dpe_store.models import Connection, SecretRef
 
@@ -105,14 +106,12 @@ def test_connection_verification_follows_the_same_rules(pair, secret, var, backe
     ref = SecretRef(backend=backend, name=var if backend == "env" else "dpe/unit-test", scope=owner)
     conn = Connection(id="c1", tenant_id=owner, created_at="2030-01-01T00:00:00Z", provider_id="aws",
                       name="unit-test", secret_ref=ref)
-    redactor = Redactor()
     resolver = SecretResolver({b: Holder(secret) for b in CLOUD_BACKENDS}, dev_mode=dev_mode)
-    verifier = DefaultConnectionVerifier(resolver, redactor)
+    verifier = DefaultConnectionVerifier(resolver)
     ctx_owner = TenantContext(tenant_id=owner, user_id="unit-test-user", role=Role.admin)
     ctx_other = TenantContext(tenant_id=other, user_id="unit-test-user", role=Role.admin)
     with env_var(var, secret):
         assert verifier.verify_connection(conn, ctx_other) is False
         assert verifier.verify_connection(conn, ctx_owner) is (backend != "env" or dev_mode)
-    if backend == "env" and dev_mode:
-        # A value read in dev mode is registered, so it is masked from then on.
-        assert secret not in redactor.redact_text(f"leaked {secret}")
+    # The resolved value is not kept on any process-wide state, so it cannot affect another tenant's output.
+    assert process_redactor.redact_text(f"text {secret} text") == f"text {secret} text"
