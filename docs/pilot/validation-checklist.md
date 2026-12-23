@@ -46,8 +46,8 @@ Date: ____  Tester: ____  DPE build: `0.1.0-pilot` / commit ____  AWS account (l
 
 | # | Check | Pass | Fail | Evidence |
 |---|---|---|---|---|
-| 4.1 | Connection, account and state backend verify `ok` | [ ] | [ ] | |
-| 4.2 | Connecting the wrong account id fails verification (`account_mismatch`) | [ ] | [ ] | |
+| 4.1 | Connection and account verify `active`. State backend is bound and `active` (no REST route in this build, see guide step 4) | [ ] | [ ] | |
+| 4.2 | Not covered by default verification: connection verify makes no AWS call and does not compare account ids. Check that a plan against a wrong account id fails at the worker, or mark N/A | [ ] | [ ] | |
 | 4.3 | Plan shows only the expected resources | [ ] | [ ] | |
 | 4.4 | Apply succeeds and state appears under `tenants/<TENANT_ID>/projects/<PROJECT_ID>/envs/<ENVIRONMENT_ID>` | [ ] | [ ] | |
 | 4.5 | Every taggable resource has `dpe_tenant`, `dpe_project`, `dpe_environment` | [ ] | [ ] | |

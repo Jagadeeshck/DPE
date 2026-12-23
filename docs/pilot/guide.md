@@ -27,52 +27,53 @@ Expected: `tenant_status` is `active` and your role is `admin` for the setup ste
 Note the project and environment ids.
 
 ## 3. Connect the AWS account
-
-1. Create the role and credentials secret as described in [prerequisites.md](prerequisites.md).
-2. Create the connection. It holds a reference to the secret and non-secret metadata only:
-
+1. Create the role and the credentials value as described in [prerequisites.md](prerequisites.md).
+2. Create the connection. It holds a reference to the secret and non-secret metadata only. `name` is required.
+   The allowed `backend` values are `aws-secretsmanager`, `gcp-secretmanager`, `azure-keyvault` and `env`:
    ```bash
    api -X POST $DPE_URL/v1/connections -d '{
      "provider_id": "aws",
-     "secret_ref": {"backend": "aws_secrets_manager", "name": "<SECRET_NAME>", "scope": "<TENANT_ID>"},
+     "name": "pilot-sandbox",
+     "secret_ref": {"backend": "aws-secretsmanager", "name": "<SECRET_NAME>", "scope": "<TENANT_ID>"},
      "metadata": {"region": "us-east-1"}
    }'
    ```
-
    A request that puts a password, token or key in `metadata` is refused with `PLAINTEXT_SECRET`.
-3. Register the account (the sandbox account id, as a string) and bind the connection:
-
+   **Important:** in this build the API and worker create their secret resolver with no cloud backend
+   (`SecretResolver({})`). An `aws-secretsmanager` reference is accepted but only resolves if your deployment injects
+   a backend for it. The only backend built in is `env`, which works only when `DPE_DEV_MODE=true`. See
+   [prerequisites.md](prerequisites.md) and the known issues in the release notes. Settle this with the build owner
+   before the sandbox run.
+3. Verify the connection **before** registering the account. The account call returns `409 connection_not_active`
+   until the connection status is `active`:
+   ```bash
+   api -X POST $DPE_URL/v1/connections/<CONNECTION_ID>/verify
+   ```
+   This check is local. It confirms the reference scope matches your tenant and that the secret backend is available.
+   It makes no call to AWS and does not compare the account id. Status `active` means those two checks passed, not
+   that the credentials work. A wrong account id shows up only at plan or apply.
+4. Register the account (the sandbox account id, as a string) and bind the connection:
    ```bash
    api -X POST $DPE_URL/v1/accounts -d '{"provider_id":"aws","external_id":"<AWS_ACCOUNT_ID>","connection_id":"<CONNECTION_ID>"}'
+   api -X POST $DPE_URL/v1/accounts/<ACCOUNT_ID>/verify
    ```
-
-4. Bind the account to the environment in the console (environment settings).
-
+5. Bind the account to the environment in the console (environment settings).
 ## 4. Bootstrap state
-
-Follow [state-bootstrap.md](state-bootstrap.md) if you have not yet. Then bind the backend:
-
-```bash
-api -X PUT $DPE_URL/v1/environments/<ENVIRONMENT_ID>/state-backend -d '{
-  "strategy": "tenant_account", "account_id": "<ACCOUNT_ID>",
-  "config": {"bucket": "<STATE_BUCKET_NAME>", "lock_table": "dpe-terraform-locks", "region": "us-east-1"}
-}'
-```
-
-`config` holds non-secret settings only.
-
+Follow [state-bootstrap.md](state-bootstrap.md) if you have not yet.
+**Gap in this build:** binding a state backend to an environment (`PUT /v1/environments/{id}/state-backend`) and
+verifying it (`POST /v1/state-backends/{id}/verify`) are defined in `docs/contracts/rest-api-v1.yaml` but are **not
+implemented** in `src/dpe_api`. Only the repository layer and the `dpe_state` library have state-backend records.
+Without an `active` backend a run fails preflight with `state_backend_unavailable`. Do not try the calls above. Ask the
+build owner to add the routes, or to bind the backend record through the repository, before step 7. This is a release
+blocker for the AWS apply checks in the validation checklist until resolved.
 ## 5. Verify
-
 ```bash
 api -X POST $DPE_URL/v1/connections/<CONNECTION_ID>/verify
 api -X POST $DPE_URL/v1/accounts/<ACCOUNT_ID>/verify
-api -X POST $DPE_URL/v1/state-backends/<STATE_BACKEND_ID>/verify
 ```
-
-Expected: `ok: true` for each. The connection check calls AWS STS and compares the account it resolves to with the
-account you bound. A mismatch fails the check. The state backend becomes `active` only after access, lock and
-encryption all pass. Fix any failure before continuing (see the troubleshooting tables in this kit).
-
+Expected: status `active` for each (scope and backend availability only, see step 3). State backend verification
+(access, lock and encryption) has no REST route in this build. Check the bucket and lock table with the AWS CLI
+instead, as listed in [state-bootstrap.md](state-bootstrap.md).
 ## 6. Create and validate the Blueprint
 
 1. Copy `examples/pilot/aws/blueprint.json` and replace `<PROJECT_ID>`, `<ENVIRONMENT_ID>` and

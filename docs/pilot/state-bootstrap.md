@@ -37,14 +37,15 @@ You run this step with your own administrator access in the sandbox account. DPE
    record of these two resources. Do not delete the bucket while any environment still has state in it.
 6. Fill the placeholders in the IAM permissions policy with the bucket name (see [prerequisites.md](prerequisites.md))
    and re-apply the policy.
-7. Bind the backend to the environment and verify it from DPE (guide step 5). Verification checks access, lock and
-   encryption separately. The backend becomes `active` only when all three pass.
+7. Binding the backend to the environment and verifying it from DPE has no REST route in this build (see guide
+   step 4). Until the owner provides a way, confirm by hand: `aws s3api get-bucket-encryption` and
+   `aws s3api get-public-access-block` on the bucket, and `aws dynamodb describe-table` on the lock table.
 
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
 | `BucketAlreadyExists` | The bucket name is taken globally. Choose another. |
-| Verify reports `access` failed | The role policy does not allow the bucket or the `tenants/<TENANT_ID>/*` prefix |
-| Verify reports `lock` failed | The DynamoDB table name or region in the config differs from the table created |
-| Run fails with `state_backend_unavailable` | The backend is not `active`, or the bucket is unreachable. Fix and re-verify |
+| Manual check of access failed | The role policy does not allow the bucket or the `tenants/<TENANT_ID>/*` prefix |
+| Manual check of the lock table failed | The DynamoDB table name or region in the config differs from the table created |
+| Run fails with `state_backend_unavailable` | The backend is not `active`, or the bucket is unreachable. Fix and re-bind |

@@ -43,9 +43,12 @@ The worker resolves the connection's `SecretRef` to a JSON object of environment
 Terraform process (`JsonEnvCredentialIssuer`). Role assumption inside the worker is not built in this release. For the
 pilot:
 
-- [ ] Create a secret in AWS Secrets Manager (in the DPE host's account) whose value is the JSON from
-      `aws sts assume-role` mapped to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` and
-      `AWS_DEFAULT_REGION`.
+- [ ] Prepare a JSON value from `aws sts assume-role` mapped to `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+      `AWS_SESSION_TOKEN` and `AWS_DEFAULT_REGION`.
+- [ ] Decide where it lives. The API and worker in this build build their `SecretResolver` with no cloud backend, so
+      an `aws-secretsmanager` reference resolves only if your deployment injects a backend for it. The built-in
+      `env` backend resolves only with `DPE_DEV_MODE=true`, which security rules restrict to local development.
+      Confirm the choice with the build owner before the sandbox run and record it in the validation checklist.
 - [ ] Session credentials last at most one hour. Refresh the secret before each plan, apply and destroy (see
       [guide.md](guide.md)). Plan to automate this after the pilot.
 - [ ] Never paste the JSON into the console, the API, a ticket or a file in the repository. Only the secret name goes
