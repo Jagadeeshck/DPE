@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from dpe.secrets import REDACTED, _SENSITIVE_KEY_MARKERS, Redactor
 from dpe.tenancy import ActorType, TenantContext
 from dpe_api.blueprints import error_payloads, get_provider_registry, resolve_provider_id, validate_blueprint
-from dpe_api.dependencies import get_redactor, get_repository, get_runner, get_tenant_state
+from dpe_api.dependencies import get_job_queue, get_redactor, get_repository, get_runner, get_tenant_state
 from dpe_api.governance.deps import get_governance
 from dpe_api.governance.service import GovernanceService
 from dpe_api.guards import Permission, check_body_tenant, not_found, require, separation_of_duties_ok
@@ -19,7 +19,10 @@ from dpe_api.policy_engine import Subject, evaluate, first_blocking
 from dpe_api.quotas import check_quota, estimate_cost
 from dpe_api.tenant_state import TenantState
 from dpe_store import ImmutableRecordError, InvalidTransitionError, StoreError
-from dpe_store.models import ApprovalDecision, ApprovalType, ConnectionStatus, RunAction, RunStatus
+from dpe_store.models import (
+    ApprovalDecision, ApprovalType, ConnectionStatus, RunAction, RunStatus, StateBackendStatus,
+)
+from dpe_worker.service import cancel_run
 
 router = APIRouter(prefix="/v1")
 
@@ -159,6 +162,25 @@ def _active_account_check(tenant_repo: Any, environment: Any, requested_account_
         raise _conflict("account_mismatch", "The environment has no active account bound")
 
 
+def _state_backend_check(tenant_repo: Any, environment: Any) -> None:
+    """Queue mode only: the worker refuses a run without an active state backend, so refuse it at the door."""
+    record = tenant_repo.state_backends.get_for_environment(environment.id)
+    if record is None or record.status != StateBackendStatus.active:
+        raise _conflict("state_backend_not_active", "The environment has no active state backend")
+
+
+def _enqueue(queue: Any, tenant_repo: Any, run: Any, ctx: TenantContext) -> None:
+    """Hand the run to the worker. A failed enqueue fails the run so it is not left queued with no job."""
+    try:
+        queue.enqueue(run.id, ctx)
+    except Exception:
+        try:
+            tenant_repo.runs.transition(run.id, RunStatus.failed, error="enqueue_failed")
+        except StoreError:
+            pass
+        raise
+
+
 # Blueprints ------------------------------------------------------------------------------------------------
 
 @router.post("/blueprints", status_code=status.HTTP_201_CREATED)
@@ -198,7 +220,7 @@ def list_blueprint_versions(blueprint_id: str, ctx: TenantContext = Depends(requ
 def plan(payload: PlanRequest, background_tasks: BackgroundTasks,
          ctx: TenantContext = Depends(require(Permission.write)), repo=Depends(get_repository),
          state: TenantState = Depends(get_tenant_state), runner=Depends(get_runner),
-         redactor: Redactor = Depends(get_redactor)) -> dict[str, Any]:
+         redactor: Redactor = Depends(get_redactor), queue=Depends(get_job_queue)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     tenant_repo = repo.for_tenant(ctx)
     blueprint = tenant_repo.blueprints.get(payload.blueprint_id)
@@ -211,6 +233,8 @@ def plan(payload: PlanRequest, background_tasks: BackgroundTasks,
         raise not_found()
     check_quota(tenant_repo, "concurrent_runs")
     _active_account_check(tenant_repo, environment, payload.account_id)
+    if queue is not None:
+        _state_backend_check(tenant_repo, environment)
     run = tenant_repo.runs.create(blueprint.id, RunAction.plan, enforce_quota=True)
     if run is None:
         raise not_found()
@@ -218,13 +242,17 @@ def plan(payload: PlanRequest, background_tasks: BackgroundTasks,
     subject = Subject(blueprint.components, blueprint.constraints, environment.type.value, ctx.actor_type)
     state.set_evaluation(ctx.tenant_id, run.id, evaluate(subject, state.get_policies(ctx.tenant_id)))
     run = tenant_repo.runs.update(run.id, outputs={"cost_estimate": estimate_cost(blueprint.components)}) or run
-    background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint, RunAction.plan.value)
+    if queue is not None:
+        _enqueue(queue, tenant_repo, run, ctx)
+    else:
+        background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint,
+                                  RunAction.plan.value)
     return _run_body(run, state, redactor)
 
 
 def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: BackgroundTasks, ctx: TenantContext,
                   repo: Any, state: TenantState, runner: Any, redactor: Redactor,
-                  gov: GovernanceService) -> dict[str, Any]:
+                  gov: GovernanceService, queue: Any = None) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     tenant_repo = repo.for_tenant(ctx)
     plan_run = tenant_repo.runs.get(payload.plan_run_id)
@@ -247,12 +275,17 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
         raise not_found()
     check_quota(tenant_repo, "concurrent_runs")
     _active_account_check(tenant_repo, environment, None)
+    if queue is not None:
+        _state_backend_check(tenant_repo, environment)
     run = tenant_repo.runs.create(blueprint.id, action, plan_run_id=plan_run.id, incident_id=plan_run.incident_id,
                                   enforce_quota=True)
     if run is None:
         raise not_found()
     change_request_id = gov.after_apply_started(plan_run, run, action.value, payload.change_request_id)
-    background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint, action.value)
+    if queue is not None:
+        _enqueue(queue, tenant_repo, run, ctx)
+    else:
+        background_tasks.add_task(run_job, tenant_repo, state, redactor, runner, run, blueprint, action.value)
     if change_request_id is not None:  # close the change request and store its evidence once the run ends
         background_tasks.add_task(gov.finalize_quietly, change_request_id)
     return _run_body(run, state, redactor)
@@ -262,18 +295,19 @@ def _start_change(action: RunAction, payload: ApplyRequest, background_tasks: Ba
 def apply(payload: ApplyRequest, background_tasks: BackgroundTasks,
           ctx: TenantContext = Depends(require(Permission.write)), repo=Depends(get_repository),
           state: TenantState = Depends(get_tenant_state), runner=Depends(get_runner),
-          redactor: Redactor = Depends(get_redactor),
-          gov: GovernanceService = Depends(get_governance)) -> dict[str, Any]:
-    return _start_change(RunAction.apply, payload, background_tasks, ctx, repo, state, runner, redactor, gov)
+          redactor: Redactor = Depends(get_redactor), gov: GovernanceService = Depends(get_governance),
+          queue=Depends(get_job_queue)) -> dict[str, Any]:
+    return _start_change(RunAction.apply, payload, background_tasks, ctx, repo, state, runner, redactor, gov, queue)
 
 
 @router.post("/deployments/destroy", status_code=status.HTTP_202_ACCEPTED)
 def destroy(payload: ApplyRequest, background_tasks: BackgroundTasks,
             ctx: TenantContext = Depends(require(Permission.write)), repo=Depends(get_repository),
             state: TenantState = Depends(get_tenant_state), runner=Depends(get_runner),
-            redactor: Redactor = Depends(get_redactor),
-            gov: GovernanceService = Depends(get_governance)) -> dict[str, Any]:
-    return _start_change(RunAction.destroy, payload, background_tasks, ctx, repo, state, runner, redactor, gov)
+            redactor: Redactor = Depends(get_redactor), gov: GovernanceService = Depends(get_governance),
+            queue=Depends(get_job_queue)) -> dict[str, Any]:
+    return _start_change(RunAction.destroy, payload, background_tasks, ctx, repo, state, runner, redactor, gov,
+                         queue)
 
 
 @router.get("/deployments/{run_id}")
@@ -329,8 +363,16 @@ def reject(run_id: str, payload: Decision | None = None, ctx: TenantContext = De
 
 @router.post("/deployments/{run_id}/cancel")
 def cancel(run_id: str, ctx: TenantContext = Depends(require(Permission.write)), repo=Depends(get_repository),
-           state: TenantState = Depends(get_tenant_state), redactor: Redactor = Depends(get_redactor)):
+           state: TenantState = Depends(get_tenant_state), redactor: Redactor = Depends(get_redactor),
+           queue=Depends(get_job_queue)):
     tenant_repo = repo.for_tenant(ctx)
+    if queue is not None:
+        current = tenant_repo.runs.get(run_id)
+        if current is None:
+            raise not_found()
+        if not cancel_run(queue, repo, ctx, run_id):
+            raise _conflict("invalid_transition", f"{current.status.value} -> cancelled is not allowed")
+        return _run_body(tenant_repo.runs.get(run_id) or current, state, redactor)
     try:
         run = tenant_repo.runs.transition(run_id, RunStatus.cancelled)
     except (InvalidTransitionError, ImmutableRecordError) as exc:
@@ -342,7 +384,12 @@ def cancel(run_id: str, ctx: TenantContext = Depends(require(Permission.write)),
 
 @router.get("/deployments/{run_id}/logs")
 def get_logs(run_id: str, after_seq: int = 0, ctx: TenantContext = Depends(require(Permission.read)),
-             repo=Depends(get_repository), state: TenantState = Depends(get_tenant_state)):
-    if repo.for_tenant(ctx).runs.get(run_id) is None:
+             repo=Depends(get_repository), state: TenantState = Depends(get_tenant_state),
+             queue=Depends(get_job_queue)):
+    tenant_repo = repo.for_tenant(ctx)
+    if tenant_repo.runs.get(run_id) is None:
         raise not_found()
+    if queue is not None:  # the worker writes redacted lines to run_logs
+        return [{"seq": line.seq, "ts": line.created_at.isoformat(), "level": line.level, "message": line.message}
+                for line in tenant_repo.run_logs.list(run_id, after_seq=after_seq)]
     return state.logs(ctx.tenant_id, run_id, after_seq)

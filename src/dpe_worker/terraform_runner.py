@@ -118,7 +118,7 @@ class TerraformJobRunner:
             logger.log("error", "could not prepare the run", error=type(exc).__name__, detail=str(exc))
             return JobResult(False, VALIDATION_FAILED, False, message=redactor.scrub_text(str(exc)))
         try:
-            return self._execute(job, exec_dir, outcome.credentials.env, logger, redactor)
+            return self._execute(job, exec_dir, outcome.credentials.env, logger, redactor, run.outputs)
         except OSError as exc:
             logger.log("error", "could not start terraform", error=type(exc).__name__)
             return JobResult(False, INTERNAL_ERROR, False, message=f"could not start terraform ({type(exc).__name__})")
@@ -143,8 +143,8 @@ class TerraformJobRunner:
         (exec_dir / "backend.tf.json").write_text(json.dumps(backend_file(backend_block), indent=2), encoding="utf-8")
         return str(exec_dir)
 
-    def _execute(self, job: Job, exec_dir: str, credentials: Any, logger: RunLogger,
-                 redactor: Redactor) -> JobResult:
+    def _execute(self, job: Job, exec_dir: str, credentials: Any, logger: RunLogger, redactor: Redactor,
+                 existing_outputs: dict[str, Any] | None = None) -> JobResult:
         env_base = {"TF_IN_AUTOMATION": "1", "TF_INPUT": "0", **credentials}
         cancel: Callable[[], bool] = lambda: self._cancel_requested(job)  # noqa: E731
         for name, args in build_commands(job.action):
@@ -169,7 +169,8 @@ class TerraformJobRunner:
                                  change_started=name in _CHANGING_STEPS)
         outputs = self._outputs(exec_dir, env_base, redactor, cancel) if job.action == "apply" else {}
         logger.log("info", f"{job.action} completed")
-        return JobResult(True, outputs=outputs, message="ok")
+        # The API stored values on the run (a plan's cost_estimate): the terminal transition replaces outputs.
+        return JobResult(True, outputs={**(existing_outputs or {}), **outputs}, message="ok")
 
     def _outputs(self, exec_dir: str, env: dict[str, str], redactor: Redactor,
                  cancel: Callable[[], bool]) -> dict[str, Any]:

@@ -26,7 +26,7 @@ def _default_client_factory(service: str, env: Mapping[str, str], region: str | 
     import boto3  # imported on first use only
     return boto3.client(
         service, aws_access_key_id=env["AWS_ACCESS_KEY_ID"], aws_secret_access_key=env["AWS_SECRET_ACCESS_KEY"],
-        aws_session_token=env.get("AWS_SESSION_TOKEN"), region_name=region)
+        aws_session_token=env.get("AWS_SESSION_TOKEN"), region_name=region or env.get("AWS_REGION"))
 
 
 def _error_code(exc: BaseException) -> str:

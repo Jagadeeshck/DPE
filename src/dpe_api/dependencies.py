@@ -25,7 +25,8 @@ from dpe_state import ModePolicy, tenant_is_poc
 from dpe_store import InMemoryRepository
 
 store = FileStore()
-_repository: InMemoryRepository | None = None
+_repository: Any = None
+_job_queue: Any = None
 _authenticator: Authenticator | None = None
 
 
@@ -37,12 +38,20 @@ def get_runner():
     return dpe_runner.deploy
 
 
-def get_repository() -> InMemoryRepository:
-    """Process-wide repository for /v1 routes. The default tenant exists from the start."""
+def get_repository() -> Any:
+    """Process-wide repository for /v1 routes. The default tenant exists from the start.
+    With ``DPE_DATABASE_URL`` set (queue mode) it is the PostgreSQL repository shared with the worker."""
     global _repository
     if _repository is None:
-        repo = InMemoryRepository()
-        repo.platform.tenants.create("default", tenant_id=DEFAULT_TENANT_ID)
+        url = os.environ.get("DPE_DATABASE_URL")
+        if url:
+            from dpe_store.postgres import PostgresRepository
+            repo: Any = PostgresRepository(url)
+            if repo.platform.tenants.get(DEFAULT_TENANT_ID) is None:
+                repo.platform.tenants.create("default", tenant_id=DEFAULT_TENANT_ID)
+        else:
+            repo = InMemoryRepository()
+            repo.platform.tenants.create("default", tenant_id=DEFAULT_TENANT_ID)
         _repository = repo
     return _repository
 
@@ -67,7 +76,7 @@ def get_authenticator() -> Authenticator:
 _tenant_states: "weakref.WeakKeyDictionary[Any, TenantState]" = weakref.WeakKeyDictionary()
 
 
-def get_tenant_state(repo: InMemoryRepository = Depends(get_repository)) -> TenantState:
+def get_tenant_state(repo: Any = Depends(get_repository)) -> TenantState:
     """One TenantState per repository, until WS2 provides repository tables for it."""
     if repo not in _tenant_states:
         _tenant_states[repo] = TenantState()
@@ -91,11 +100,17 @@ def get_secret_resolver() -> SecretResolver:
 
 
 def get_job_queue():
-    """The job queue when the control plane runs in queue mode. None until queue mode is wired in."""
-    return None
+    """The job queue when the control plane runs in queue mode (``DPE_DATABASE_URL`` set), else None."""
+    global _job_queue
+    if not os.environ.get("DPE_DATABASE_URL"):
+        return None
+    if _job_queue is None:
+        from dpe_worker import PostgresJobQueue
+        _job_queue = PostgresJobQueue(get_repository())
+    return _job_queue
 
 
-def get_mode_policy(repo: InMemoryRepository = Depends(get_repository)) -> ModePolicy:
+def get_mode_policy(repo: Any = Depends(get_repository)) -> ModePolicy:
     """``platform_managed`` state is allowed in development mode and for proof-of-concept tenants only."""
     def poc_lookup(tenant_id: str) -> bool:
         tenant = repo.platform.tenants.get(tenant_id)
@@ -113,9 +128,9 @@ def get_state_backend_verifier():
     return DeferredStateBackendVerifier()
 
 
-def get_connection_verifier():
+def get_connection_verifier(queue: Any = Depends(get_job_queue)):
     from dpe_api.routes_connections import DefaultConnectionVerifier, DeferredConnectionVerifier
 
-    if get_job_queue() is not None:
+    if queue is not None:
         return DeferredConnectionVerifier()
     return DefaultConnectionVerifier(get_secret_resolver())
