@@ -39,45 +39,53 @@ Note the project and environment ids.
    }'
    ```
    A request that puts a password, token or key in `metadata` is refused with `PLAINTEXT_SECRET`.
-   **Important:** in this build the API and worker create their secret resolver with no cloud backend
-   (`SecretResolver({})`). An `aws-secretsmanager` reference is accepted but only resolves if your deployment injects
-   a backend for it. The only backend built in is `env`, which works only when `DPE_DEV_MODE=true`. See
-   [prerequisites.md](prerequisites.md) and the known issues in the release notes. Settle this with the build owner
-   before the sandbox run.
+   Secret names for `aws-secretsmanager` must live under `dpe/tenants/<TENANT_ID>/`, as `dpe/tenants/<TENANT_ID>/<name>`
+   (no ARN, no `..`). Any other name is refused with `422 secret_name_not_in_tenant_namespace`. The worker reads the
+   secret through the AWS Secrets Manager backend (`DPE_AWS_SECRETS_REGION`, optionally
+   `DPE_AWS_SECRETS_READER_ROLE_ARN`). For role assumption, set `"auth_mode": "aws_assume_role"` and
+   `"role_arn": "arn:aws:iam::<AWS_ACCOUNT_ID>:role/<ROLE_NAME>"` in `metadata`. The secret then holds the ExternalId
+   only, and the worker assumes the role with its own identity for each job. The default `auth_mode` is `json_env`
+   (the secret holds a JSON object of environment variables). `env` references work only with `DPE_DEV_MODE=true`.
 3. Verify the connection **before** registering the account. The account call returns `409 connection_not_active`
    until the connection status is `active`:
    ```bash
    api -X POST $DPE_URL/v1/connections/<CONNECTION_ID>/verify
    ```
-   This check is local. It confirms the reference scope matches your tenant and that the secret backend is available.
-   It makes no call to AWS and does not compare the account id. Status `active` means those two checks passed, not
-   that the credentials work. DPE never compares the registered account id with the account the credentials resolve to,
-   at verify, plan or apply. Terraform runs in whichever account the credentials belong to.
+   With the job queue on (`DPE_DATABASE_URL` set), the call returns `202` and the record stays `pending` until the
+   worker verifies it. Poll `GET /v1/connections/<CONNECTION_ID>` until the status is `active`. Verification checks the
+   reference scope and the secret backend. With `aws_assume_role` it also assumes the role and reads the caller
+   identity through STS. It fails with `account_mismatch` when the account in `role_arn` differs from the registered
+   account, before any STS call. Status `active` means the credentials worked for that role.
 4. Register the account (the sandbox account id, as a string) and bind the connection:
    ```bash
    api -X POST $DPE_URL/v1/accounts -d '{"provider_id":"aws","external_id":"<AWS_ACCOUNT_ID>","connection_id":"<CONNECTION_ID>"}'
    api -X POST $DPE_URL/v1/accounts/<ACCOUNT_ID>/verify
    ```
 5. Bind the account to the environment in the console (environment settings).
-6. **Mandatory manual check before the first plan.** Assume the DPE role yourself with the same credentials DPE will use
-   and run `aws sts get-caller-identity`. Confirm the `Account` value equals `<AWS_ACCOUNT_ID>` and is the sandbox
-   account. Do not plan if it differs.
+6. **Manual check before the first plan (belt and braces).** Assume the DPE role yourself with the same credentials DPE
+   will use and run `aws sts get-caller-identity`. Confirm the `Account` value equals `<AWS_ACCOUNT_ID>` and is the
+   sandbox account. Do not plan if it differs. DPE also compares the credential account with the registered account in
+   preflight and fails the run with `account_mismatch`, but keep this check.
 ## 4. Bootstrap state
 Follow [state-bootstrap.md](state-bootstrap.md) if you have not yet.
-**Gap in this build:** binding a state backend to an environment (`PUT /v1/environments/{id}/state-backend`) and
-verifying it (`POST /v1/state-backends/{id}/verify`) are defined in `docs/contracts/rest-api-v1.yaml` but are **not
-implemented** in `src/dpe_api`. Only the repository layer and the `dpe_state` library have state-backend records.
-Without an `active` backend a run fails preflight with `state_backend_unavailable`. Do not try the calls above. Ask the
-build owner to add the routes, or to bind the backend record through the repository, before step 7. This is a release
-blocker for the AWS apply checks in the validation checklist until resolved.
+Bind the state backend to the environment and verify it:
+```bash
+api -X PUT $DPE_URL/v1/environments/<ENVIRONMENT_ID>/state-backend -d '{
+  "strategy": "tenant_account", "account_id": "<ACCOUNT_ID>",
+  "config": {"bucket": "<STATE_BUCKET>", "lock_table": "dpe-terraform-locks", "region": "us-east-1"}}'
+api -X POST $DPE_URL/v1/state-backends/<STATE_BACKEND_ID>/verify
+api $DPE_URL/v1/environments/<ENVIRONMENT_ID>/state-backend
+```
+With the job queue on, verify returns `202` and the worker sets the status. Wait for `active`. Until then, plan, apply
+and destroy return `409 state_backend_not_active`.
 ## 5. Verify
 ```bash
 api -X POST $DPE_URL/v1/connections/<CONNECTION_ID>/verify
 api -X POST $DPE_URL/v1/accounts/<ACCOUNT_ID>/verify
 ```
-Expected: status `active` for each (scope and backend availability only, see step 3). State backend verification
-(access, lock and encryption) has no REST route in this build. Check the bucket and lock table with the AWS CLI
-instead, as listed in [state-bootstrap.md](state-bootstrap.md).
+Expected: status `active` for each. With the job queue on, each call returns `202` and the worker sets the status, so
+re-read the record. Account verification and state backend verification (access, lock and encryption) are done by the
+worker. The state backend check is described in [state-bootstrap.md](state-bootstrap.md).
 ## 6. Create and validate the Blueprint
 
 1. Copy `examples/pilot/aws/blueprint.json` and replace `<PROJECT_ID>`, `<ENVIRONMENT_ID>` and
@@ -96,8 +104,9 @@ The example uses managed object storage and PostgreSQL, with private access by d
 password appears in the Blueprint.
 
 ## 7. Plan
+Runs and verifications are executed by the worker: start it with `python -m dpe_worker` (settings come from the environment, see `.env.example`; `DPE_DATABASE_URL` is required).
 
-Refresh the credentials secret first if its session is older than about 45 minutes.
+With `aws_assume_role` the worker issues fresh credentials for each job. With `json_env`, refresh the credentials secret first if its session is older than about 45 minutes.
 
 ```bash
 api -X POST $DPE_URL/v1/deployments/plan -d '{"blueprint_id":"<BLUEPRINT_ID>","blueprint_version":1,"account_id":"<ACCOUNT_ID>"}'
@@ -130,7 +139,7 @@ api -X POST $DPE_URL/v1/deployments/<PLAN_RUN_ID>/approve -d '{"type":"apply","c
 
 ## 10. Apply
 
-Refresh credentials again if needed. The apply is accepted only if an approved `apply` approval references that plan
+With `json_env`, refresh credentials again if needed. The apply is accepted only if an approved `apply` approval references that plan
 run and the Blueprint version equals the planned version.
 
 ```bash

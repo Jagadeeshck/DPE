@@ -46,8 +46,9 @@ Date: ____  Tester: ____  DPE build: `0.1.0-pilot` / commit ____  AWS account (l
 
 | # | Check | Pass | Fail | Evidence |
 |---|---|---|---|---|
-| 4.1 | Connection and account verify `active`. State backend is bound and `active` (no REST route in this build, see guide step 4) | [ ] | [ ] | |
-| 4.2 | DPE does not compare the registered account id with the credentials' account. Confirm `aws sts get-caller-identity` with the DPE role returns an `Account` equal to the registered account id, before the first plan | [ ] | [ ] | |
+| 4.1 | Connection and account verify `active`. State backend is bound with `PUT /v1/environments/<ID>/state-backend` and `active` after `POST /v1/state-backends/<ID>/verify` (guide step 4) | [ ] | [ ] | |
+| 4.2 | A role ARN in another account than the registered account fails verification with `account_mismatch`. Also confirm manually that `aws sts get-caller-identity` with the DPE role returns an `Account` equal to the registered account id, before the first plan | [ ] | [ ] | |
+| 4.2a | The worker runs as `python -m dpe_worker`, and plan, apply and destroy return `409 state_backend_not_active` while the backend is not active | [ ] | [ ] | |
 | 4.3 | Plan shows only the expected resources | [ ] | [ ] | |
 | 4.4 | Apply succeeds and state appears under `tenants/<TENANT_ID>/projects/<PROJECT_ID>/envs/<ENVIRONMENT_ID>` | [ ] | [ ] | |
 | 4.5 | Every taggable resource has `dpe_tenant`, `dpe_project`, `dpe_environment` | [ ] | [ ] | |
