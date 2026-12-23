@@ -161,7 +161,7 @@ After each rotation, run the check named in the last column.
 
 | Secret | How to rotate | Check |
 |---|---|---|
-| Cloud connection credentials (JSON of session variables in the secret store) | Write a new secret version from a fresh `sts assume-role`. The `SecretRef` name stays the same. For the pilot, repeat before every plan, apply and destroy | `POST /v1/connections/<ID>/verify` |
+| Cloud connection credentials (JSON of session variables in the secret store) | Write a new secret version from a fresh `sts assume-role`. The `SecretRef` name stays the same. For the pilot, repeat before every plan, apply and destroy | `POST /v1/connections/<ID>/verify` (scope and backend check only) |
 | External id of the deployer role | Change it in the secret store and in the role's trust policy at the same time | Connection verify |
 | DPE database password | Change the role's password in PostgreSQL, update the secret that supplies `DPE_DATABASE_URL`, restart API and workers | `GET /readyz` |
 | Static API tokens (`DPE_API_USERS`) | Issue new tokens (stored hashed), update the setting, restart the API, remove old tokens | Old token returns 401 |

@@ -13,7 +13,7 @@ You run every command that changes the AWS account. Agents never apply or destro
 
 No cloud change was made. Read `GET /v1/deployments/<ID>/logs`, fix the cause (Blueprint, policy, permissions,
 credentials expired, backend unreachable) and plan again. Typical codes: `state_backend_unavailable`,
-`account_mismatch`, `secret_unavailable`.
+`secret_unavailable`.
 
 ## B. Apply failed or ended `needs_review`
 
