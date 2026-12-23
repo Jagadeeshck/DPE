@@ -1,6 +1,6 @@
 # State Backend Contract
 
-- **Version:** 1.2.0
+- **Version:** 1.3.0
 - **Producer:** WS3 (`src/dpe_state/`, `src/dpe_worker/`)
 - **Consumers:** WS1 (verify routes), WS4, WS5, WS6 (`ProviderAdapter.backend_config`)
 - **Requirements:** 8, 17, 16.7
@@ -37,6 +37,15 @@ class JobRunner(Protocol):
     def run(self, job: Job, ctx: TenantContext, secrets: SecretResolver) -> JobResult: ...
 ```
 
+### Additive in 1.3.0
+```python
+class CredentialIssuer(Protocol):
+    def issue(self, tenant_repo, account, resolver, ctx, run_id: str | None = None) -> JobCredentials: ...
+
+class IdentityVerifier(Protocol):   # preflight account identity check
+    def caller_account(self, provider_id: str, env: Mapping[str, str]) -> str: ...
+```
+Preflight fails with `account_mismatch` when the credential account differs from `TenantAccount.external_id`. `AwsAssumeRoleCredentialIssuer` is selected by connection `auth_mode` (`aws_assume_role`, default `json_env`). `AwsStorageClient` probes with its own item and only reads the Terraform lock item. `VerificationTasks` in the worker verifies pending connections, accounts and state backends. `python -m dpe_worker` reads its settings from the environment.
 ### Additive in 1.1.0
 ```python
 class JobQueue(Protocol):   # the five methods above plus
@@ -82,3 +91,4 @@ See `README.md` common rules. Additionally:
 - 1.0.0: initial version.
 - 1.1.0: additive. Extra `JobQueue` methods and `enqueue(..., account_id, max_attempts)`; `max_attempts` means retries; pre-run failure codes with retry classes (adds `secret_unavailable`); UUID requirement for key derivation; proof-of-concept tenant definition; `BackendCheck`, `release_lock` and bootstrap references.
 - 1.2.0: additive clarification of invariant 10. Apply and destroy jobs retry only before Terraform could change anything (pre-run checks, `terraform init`). A retryable error after apply or destroy started sends the job and run to `needs_review`. `JobResult.change_started` carries the phase. The runner resolves `terraform_bin` to an absolute path.
+- 1.3.0: additive. CredentialIssuer.issue takes run_id; IdentityVerifier and the preflight account identity check (account_mismatch when the credential account differs from TenantAccount.external_id); AwsAssumeRoleCredentialIssuer and connection auth_mode; AwsStorageClient lock semantics (probe item, Terraform lock item only read); worker VerificationTasks verifies pending connections, accounts and state backends; python -m dpe_worker settings.

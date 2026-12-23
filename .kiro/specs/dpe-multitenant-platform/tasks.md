@@ -387,6 +387,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 16.9_
   - [x] 22.5 Release preparation
     - Deployment guide per install mode, security model, operator runbooks, release notes, version 0.1.0-pilot
+  - [x] 22.6 AWS pilot enablement code
+    - AWS Secrets Manager backend, role-assumption credential issuer, account identity verification in preflight and worker-side verification, state-backend routes, queue-backed plan to apply path and `python -m dpe_worker`
+    - _Requirements: 4, 8, 17_
 
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account
