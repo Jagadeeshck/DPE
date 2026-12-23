@@ -31,7 +31,8 @@ def test_another_tenants_resolved_secret_does_not_mask_my_audit_event(world, mon
     for _ in range(2):
         verified = world.client.post(f"/v1/connections/{conn_a['id']}/verify", headers=world.headers("a"))
         assert verified.json()["status"] == "active"
-    ref_b = {"backend": "aws-secretsmanager", "name": "dpe/conn", "scope": world.tenant_ids["b"]}
+    ref_b = {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids['b']}/conn",
+             "scope": world.tenant_ids["b"]}
     _create(world, "b", SECRET, ref_b)
     _create(world, "b", "an ordinary name", ref_b)
     events = {e["metadata"].get("name"): e for e in _created_events(world, "b")}

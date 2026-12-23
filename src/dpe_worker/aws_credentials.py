@@ -1,8 +1,10 @@
 """AWS credentials for one job: STS AssumeRole into the tenant's own account.
 
 The connection holds the role ARN in its metadata and a reference to the ExternalId. The worker's own identity (its
-default credential chain) is the base identity. ``assume_role`` is called once per job, and the temporary credentials
-live only in the job's environment. No message here carries a value, a role ARN or provider text.
+default credential chain) is the base identity. ``assume_role`` is called once per ``issue`` call: once per job, plus
+the storage client's own calls (state-backend checks and the pre-run lock), which reuse one set of credentials per
+account for a short time. The temporary credentials live only in the job's environment or that short cache. No
+message here carries a value, a role ARN or provider text.
 """
 from __future__ import annotations
 
@@ -11,13 +13,13 @@ from typing import Any, Callable, Mapping
 
 from dpe.secrets import SecretResolver
 from dpe.tenancy import TenantContext
+from dpe_providers.aws.role_arn import role_arn_account, role_in_account
 from dpe_store.models import TenantAccount
 from dpe_store.protocol import TenantRepository
 from dpe_worker.credentials import (
     CredentialAccountMismatch, CredentialIssuer, JobCredentials, SecretUnavailableError,
 )
 
-_ROLE_ARN = re.compile(r"arn:aws(?:-cn|-us-gov)?:iam::(?P<account>\d{12}):role/[A-Za-z0-9+=,.@_/-]{1,512}\Z")
 _SESSION_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_+=,.@-]")
 _REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d{1,2}\Z")
 _MIN_SECONDS = 900
@@ -51,10 +53,10 @@ class AwsAssumeRoleCredentialIssuer:
             raise SecretUnavailableError(f"connection:{account.connection_id}", "has no connection")
         ref = connection.secret_ref
         metadata = connection.metadata
-        role = _ROLE_ARN.fullmatch(metadata.get("role_arn", ""))
-        if role is None:
+        account_of_role = role_arn_account(metadata.get("role_arn"))
+        if account_of_role is None:
             raise SecretUnavailableError(ref.name, "has no valid role_arn in its connection metadata")
-        if role.group("account") != account.external_id:
+        if not role_in_account(metadata.get("role_arn"), account.external_id):
             raise CredentialAccountMismatch()
         region = metadata.get("region") or None
         if region is not None and not _REGION.fullmatch(region):

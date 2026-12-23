@@ -17,7 +17,7 @@ from dpe_api.governance.service import GovernanceService, profile_from_record
 from dpe_api.governance.servicenow.hosts import host_allowed
 from dpe_api.governance.servicenow.mapping import SERVICENOW, TERMINAL_KEYS, MappingError, ServiceNowMapping
 from dpe_api.governance.servicenow.package import ImplementationPackage
-from dpe_api.guards import Permission, check_body_tenant, not_found, require
+from dpe_api.guards import Permission, check_body_tenant, check_secret_ref, not_found, require
 from dpe_store.models import SecretRef
 
 router = APIRouter(prefix="/v1")
@@ -271,6 +271,7 @@ def put_servicenow(
     check_body_tenant(ctx, payload.tenant_id)
     if payload.client_ref.scope != ctx.tenant_id:
         raise _unprocessable("secret_scope_mismatch", "client_ref must be scoped to your tenant")
+    check_secret_ref(ctx, payload.client_ref)
     url = _instance_url(payload.instance_url)
     for key, canonical in TERMINAL_KEYS.items():
         if payload.state_mapping.get(key, canonical) != canonical:

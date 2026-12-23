@@ -1,11 +1,12 @@
 from __future__ import annotations
+import pytest
 
 SCOPE_ENV = "DPE_TEST_CONN_SECRET"
 PLACEHOLDER = "unit-test-placeholder-value"
 
 
 def _ref(world, tenant: str, backend: str = "aws-secretsmanager") -> dict:
-    return {"backend": backend, "name": "dpe/conn", "scope": world.tenant_ids[tenant]}
+    return {"backend": backend, "name": f"dpe/tenants/{world.tenant_ids[tenant]}/conn", "scope": world.tenant_ids[tenant]}
 
 
 def _connection(world, tenant: str = "a", **overrides) -> dict:
@@ -145,3 +146,20 @@ def test_bind_cross_tenant_environment_or_account_is_404(world, monkeypatch) -> 
                             headers=hb).status_code == 404
     assert world.client.put(f"/v1/environments/{env_b['id']}/account", json={"account_id": account["id"]},
                             headers=hb).status_code == 404
+
+
+# Feature: dpe-multitenant-platform, Property 12: Secret resolution is bound to tenant and mode
+@pytest.mark.parametrize("route, method, body", [
+    ("/v1/connections", "post", {"provider_id": "aws", "name": "conn"}),
+    ("/v1/notification-channels", "post", {"kind": "slack", "name": "ops", "config": {}, "events": []}),
+    ("/v1/integrations/dataobs", "put", {}),
+])
+def test_secret_name_outside_the_tenant_namespace_is_a_422(world, route, method, body) -> None:
+    own, other = world.tenant_ids["a"], world.tenant_ids["b"]
+    names = ["conn", f"dpe/tenants/{other}/conn", f"dpe/{own}/conn", f"dpe/tenants/{own}/../{other}/conn",
+             f"dpe/tenants/{own}/", f"arn:aws:secretsmanager:eu-west-1:111111111111:secret:dpe/tenants/{own}/conn"]
+    for name in names:
+        ref = {"backend": "aws-secretsmanager", "name": name, "scope": own}
+        resp = getattr(world.client, method)(route, json={**body, "secret_ref": ref}, headers=world.headers("a"))
+        assert resp.status_code == 422, (route, name, resp.text)
+        assert resp.json()["detail"]["rule_id"] == "secret_name_not_in_tenant_namespace"

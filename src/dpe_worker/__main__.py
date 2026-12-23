@@ -11,11 +11,12 @@ import os
 import signal
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Callable, Mapping, Sequence
 
-from dpe.secrets import AwsSecretsManagerBackend, SecretResolver
+from dpe.secrets import TENANT_NAME_PREFIXES, AwsSecretsManagerBackend, SecretResolver
 from dpe.tenancy import ActorType, Role, TenantContext
 from dpe_providers import default_registry
 from dpe_providers.registry import ProviderRegistry
@@ -34,6 +35,7 @@ from dpe_worker.worker import Worker
 logger = logging.getLogger("dpe_worker")
 STORAGE_USER = "dpe-storage"
 EXIT_USAGE = 2
+CREDENTIAL_REUSE_SECONDS = 120.0
 
 
 @dataclass
@@ -51,7 +53,8 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
                  sts_factory: Callable[[str | None], Any] | None = None,
                  identity_client_factory: Callable[[Mapping[str, str]], Any] | None = None,
                  storage_client_factory: Callable[[str, Mapping[str, str], "str | None"], Any] | None = None,
-                 secrets_client_factory: Callable[[], Any] | None = None,
+                 secrets_client_factory: Callable[[Mapping[str, str] | None], Any] | None = None,
+                 secrets_sts_factory: Callable[[str | None], Any] | None = None,
                  registry: ProviderRegistry | None = None, executor: ProcessExecutor | None = None) -> WorkerParts:
     """Wire the worker. Without ``repository`` and ``queue`` it connects to PostgreSQL with ``database_url``.
     The factories default to boto3 clients (imported on first use) and exist so tests inject fakes."""
@@ -62,9 +65,11 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
         from dpe_worker.queue_pg import PostgresJobQueue
         queue = PostgresJobQueue(repository)
     resolver = SecretResolver(
-        {"aws-secretsmanager": AwsSecretsManagerBackend(region=settings.aws_secrets_region,
-                                                        client_factory=secrets_client_factory)},
-        dev_mode=settings.dev_mode)
+        {"aws-secretsmanager": AwsSecretsManagerBackend(
+            region=settings.aws_secrets_region, client_factory=secrets_client_factory,
+            reader_role_arn=settings.aws_secrets_reader_role_arn, sts_factory=secrets_sts_factory,
+            allow_ambient=settings.dev_mode)},
+        dev_mode=settings.dev_mode, name_prefixes=TENANT_NAME_PREFIXES)
     issuer = ConnectionModeIssuer({
         "aws_assume_role": AwsAssumeRoleCredentialIssuer(
             sts_factory, default_seconds=settings.aws_session_seconds, max_seconds=settings.aws_session_seconds),
@@ -72,13 +77,22 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
     })
     identity = AwsStsIdentityVerifier(identity_client_factory)
 
+    credential_cache: dict[tuple[str, str], tuple[float, Mapping[str, str]]] = {}
+
     def credentials_for(account: TenantAccount) -> Mapping[str, str]:
-        """Credentials for the storage client, issued like a job's: the account's tenant, no run."""
+        """Credentials for the storage client, issued like a job's: the account's tenant, no run. Reused for a short
+        time, so one preflight makes one AssumeRole call and not one per storage operation."""
         tenant = repository.platform.tenants.get(account.tenant_id)
         if tenant is None:
             raise LookupError("unknown tenant")
         ctx = TenantContext(account.tenant_id, STORAGE_USER, Role.admin, tenant.status, ActorType.system)
-        return issuer.issue(repository.for_tenant(ctx), account, resolver, ctx, None).env
+        key = (account.tenant_id, account.id)
+        cached = credential_cache.get(key)
+        if cached is not None and cached[0] > time.monotonic():
+            return cached[1]
+        env = issuer.issue(repository.for_tenant(ctx), account, resolver, ctx, None).env
+        credential_cache[key] = (time.monotonic() + CREDENTIAL_REUSE_SECONDS, env)
+        return env
 
     def poc_lookup(tenant_id: str) -> bool:
         tenant = repository.platform.tenants.get(tenant_id)

@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.5.0
+  version: 1.6.0
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.5.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.6.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -16,6 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
+    - 1.6.0 (tightening, no new fields): a `SecretRef` with backend `aws-secretsmanager` must name a secret under `dpe/tenants/<tenant_id>/` (no ARN, no `..`). `POST /v1/connections`, `PUT /v1/integrations/connectors/{platform}`, `PUT /v1/integrations/servicenow`, `PUT /v1/integrations/dataobs` and `POST /v1/notification-channels` return 422 `secret_name_not_in_tenant_namespace` for any other name. The scope check (403 `tenant_mismatch`) still runs first. Connection verification fails with `account_mismatch` when the role ARN account differs from the registered account, before any STS call.
     - 1.5.0 (additive): AWS pilot enablement. New `GET /v1/environments/{id}/state-backend` (builder and above). When the server runs with the job queue (`DPE_DATABASE_URL`), `POST /v1/connections/{id}/verify`, `/v1/accounts/{id}/verify` and `/v1/state-backends/{id}/verify` return 202 and leave the record `pending` for the worker to verify; `PUT /v1/environments/{id}/state-backend` documents 409 (account mismatch, existing backend); `POST /v1/deployments/plan`, `apply` and `destroy` return 409 `state_backend_not_active` until the state backend is active.
     - 1.4.0 (additive): `Me.memberships` lists the tenants of the caller (`tenant_id`, `name`, `role`, `tenant_status`, `oidc_issuer`, `oidc_client_id`) for tenant selection; it never selects scope. The OIDC bearer must be an access token whose `aud` equals the tenant `oidc_audience`; an ID token (a `nonce` claim, or `token_use`/`typ` of `id`/`id_token`) returns 401.
     - 1.3.0 (hardening wave 2): `PUT /v1/integrations/connectors/{platform}` now requires `config.production` as an explicit boolean (422 `invalid_production_flag` otherwise), and a stored integration without a boolean flag is treated as production. `POST /v1/access-requests/{id}/approve` and `reject` only record the decision (the worker grants an `approved` request on its next tick and retries it after `connector_unavailable`), return 403 `agents_cannot_approve` for an agent actor, and a rejection creates an `AccessNotice` for the requester. `POST .../revoke` only marks the grant (`revoke_requested_at`) and returns the request, still `active`; the worker revokes on the platform and the 503 `connector_unavailable` response is no longer returned. New `GET /v1/access-notices` and `POST /v1/access-notices/{id}/read` (own notices only, other ids are 404). `POST /v1/incidents/{id}/remediations/{remediation_id}/select` claims the remediation first: the loser of a concurrent select gets 409 `remediation_already_selected` and no extra Blueprint version is created. The DataObs incident webhook returns the existing incident for a repeated `incident_id`. Optional `revoke_requested_at` on `AccessGrant`.
@@ -1763,7 +1764,7 @@ components:
       required: [backend, name, scope]
       properties:
         backend: {type: string, enum: [aws_secrets_manager, gcp_secret_manager, azure_key_vault, env]}
-        name: {type: string}
+        name: {type: string, description: "For aws-secretsmanager: dpe/tenants/<tenant id>/<name>"}
         scope: {type: string, description: Tenant id}
     Me:
       type: object

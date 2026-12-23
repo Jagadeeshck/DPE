@@ -102,7 +102,7 @@ def setup_env(world: Any, tenant: str = "a", components: list[dict] | None = Non
 
 def register(world: Any, backend: FakeBackend, tenant: str = "a") -> tuple[str, str]:
     """Create the DataObs registration through the API. Returns (registration_id, hmac_key)."""
-    name = f"dpe/{tenant}/dataobs-hook"
+    name = f"dpe/tenants/{world.tenant_ids[tenant]}/dataobs-hook"
     key = backend.add(name)
     resp = world.client.put("/v1/integrations/dataobs", headers=world.headers(tenant), json={
         "secret_ref": {"backend": BACKEND, "name": name, "scope": world.tenant_ids[tenant]}})

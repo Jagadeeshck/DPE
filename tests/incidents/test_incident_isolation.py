@@ -33,7 +33,7 @@ def test_cross_tenant_access_looks_exactly_like_a_missing_id(world) -> None:
 def test_cross_tenant_channel_delete_is_404(world) -> None:
     created = world.client.post("/v1/notification-channels", headers=world.headers("a"), json={
         "kind": "slack", "name": "ops",
-        "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["a"]}})
+        "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]}})
     other = world.client.delete(f"/v1/notification-channels/{created.json()['id']}", headers=world.headers("b"))
     missing = world.client.delete(f"/v1/notification-channels/{MISSING}", headers=world.headers("b"))
     assert other.status_code == 404 and other.json() == missing.json()
@@ -67,9 +67,9 @@ def test_suspended_tenant_cannot_write_but_can_read(world) -> None:
                              json={"operation": "destroy"})
     channel = world.client.post("/v1/notification-channels", headers=world.headers("a"), json={
         "kind": "slack", "name": "ops",
-        "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["a"]}})
+        "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]}})
     put = world.client.put("/v1/integrations/dataobs", headers=world.headers("a"), json={
-        "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["a"]}})
+        "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]}})
     assert day2.status_code == channel.status_code == put.status_code == 403
     assert world.client.get("/v1/incidents", headers=world.headers("a")).status_code == 200
     assert world.runner.calls == []

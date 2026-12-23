@@ -12,12 +12,14 @@ from types import SimpleNamespace
 import pytest
 
 from aws_world import EXTERNAL_ID, FakeSts, make_assume_role_world
-from dpe_store.models import RunStatus
+from dpe.secrets import SecretBackendUnavailable, SecretScopeError
+from dpe_store.models import RunStatus, SecretRef, StateBackendStatus
 from dpe_worker import InMemoryJobQueue, JobStatus
 from dpe_worker.__main__ import WorkerParts, _stop_on_signals, build_worker, main
 from dpe_worker.settings import MissingSettingError, SettingsError, WorkerSettings
 
 SRC = str(Path(__file__).resolve().parents[2] / "src")
+READER_ROLE = "arn:aws:iam::333333333333:role/dpe-secrets-reader"
 URL = "postgresql://dpe:placeholder-password@db.example.invalid/dpe"
 
 
@@ -39,6 +41,22 @@ class Storage:
         return None
 
 
+class StateStorage(Storage):
+    """S3 and DynamoDB fake that passes every state-backend check."""
+    def head_bucket(self, **kwargs):
+        return {}
+    def put_object(self, **kwargs):
+        return {}
+    def get_object(self, **kwargs):
+        return {"Body": SimpleNamespace(read=lambda: b"dpe-verify")}
+    def delete_object(self, **kwargs):
+        return {}
+    def get_bucket_encryption(self, **kwargs):
+        return {"ServerSideEncryptionConfiguration": {"Rules": [{}]}}
+    def describe_table(self, **kwargs):
+        return {"Table": {"TableStatus": "ACTIVE"}}
+
+
 def _terraform(tmp_path) -> str:
     path = tmp_path / "terraform"
     path.write_text(f"#!{sys.executable}\nimport sys\nprint('ran', sys.argv[1])\n", encoding="utf-8")
@@ -46,13 +64,15 @@ def _terraform(tmp_path) -> str:
     return str(path)
 
 
-def _parts(world, tmp_path) -> WorkerParts:
-    settings = WorkerSettings(database_url=URL, work_root=str(tmp_path / "work"), terraform_bin=_terraform(tmp_path))
-    sts = FakeSts()
+def _parts(world, tmp_path, sts=None, storage=Storage, reader_sts=None, reader_role=READER_ROLE) -> WorkerParts:
+    settings = WorkerSettings(database_url=URL, work_root=str(tmp_path / "work"), terraform_bin=_terraform(tmp_path),
+                              aws_secrets_reader_role_arn=reader_role)
+    sts = sts or FakeSts()
+    reader_sts = reader_sts or FakeSts()
     return build_worker(
         settings, world.repo, InMemoryJobQueue(world.repo), sts_factory=lambda region: sts,
-        identity_client_factory=lambda env: sts, storage_client_factory=lambda service, env, region: Storage(),
-        secrets_client_factory=SecretsClient)
+        identity_client_factory=lambda env: sts, storage_client_factory=lambda service, env, region: storage(),
+        secrets_client_factory=lambda credentials: SecretsClient(), secrets_sts_factory=lambda region: reader_sts)
 
 
 # ---- settings ---------------------------------------------------------------------------------------------
@@ -111,6 +131,56 @@ def test_build_worker_runs_one_job_to_success_with_fakes(tmp_path) -> None:
     assert parts.queue.get(job.id).status == JobStatus.succeeded
     messages = [line.message for line in world.t.run_logs.list(run.id)]
     assert "ran plan" in messages
+
+
+def test_state_backend_verification_assumes_the_role_once_for_all_storage_checks(tmp_path) -> None:
+    world = make_assume_role_world()
+    world.t.state_backends.set_status(world.backend.id, StateBackendStatus.pending)
+    sts = FakeSts()
+    parts = _parts(world, tmp_path, sts, StateStorage)
+    parts.verification.tick()
+    assert world.t.state_backends.get(world.backend.id).status == StateBackendStatus.active
+    assert len(sts.assume_calls) == 1
+
+
+def test_resolver_refuses_a_secret_name_outside_the_tenant_namespace(tmp_path) -> None:
+    world = make_assume_role_world()
+    parts = _parts(world, tmp_path)
+    tenant = world.ctx.tenant_id
+    own = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{tenant}/ext-id", scope=tenant)
+    foreign = SecretRef(backend="aws-secretsmanager", name="dpe/tenants/other-tenant/ext-id", scope=tenant)
+    assert parts.resolver.resolve(own, tenant).reveal() == EXTERNAL_ID
+    with pytest.raises(SecretScopeError):
+        parts.resolver.resolve(foreign, tenant)
+
+
+def test_secrets_are_read_through_the_reader_role_with_the_context_tenant_as_session_tag(tmp_path) -> None:
+    world = make_assume_role_world()
+    reader_sts = FakeSts()
+    parts = _parts(world, tmp_path, reader_sts=reader_sts)
+    tenant = world.ctx.tenant_id
+    own = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{tenant}/ext-id", scope=tenant)
+    parts.resolver.resolve(own, tenant)
+    assert [(c["RoleArn"], c["Tags"]) for c in reader_sts.assume_calls] == [
+        (READER_ROLE, [{"Key": "dpe_tenant", "Value": tenant}])]
+
+
+def test_cloud_secrets_are_refused_without_a_reader_role_outside_dev_mode(tmp_path) -> None:
+    world = make_assume_role_world()
+    parts = _parts(world, tmp_path, reader_role=None)
+    tenant = world.ctx.tenant_id
+    own = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{tenant}/ext-id", scope=tenant)
+    with pytest.raises(SecretBackendUnavailable):
+        parts.resolver.resolve(own, tenant)
+
+
+def test_reader_role_setting_is_read_and_validated() -> None:
+    assert WorkerSettings.from_env({"DPE_DATABASE_URL": URL}).aws_secrets_reader_role_arn is None
+    assert WorkerSettings.from_env({"DPE_DATABASE_URL": URL, "DPE_AWS_SECRETS_READER_ROLE_ARN": READER_ROLE}
+                                   ).aws_secrets_reader_role_arn == READER_ROLE
+    with pytest.raises(SettingsError) as raised:
+        WorkerSettings.from_env({"DPE_DATABASE_URL": URL, "DPE_AWS_SECRETS_READER_ROLE_ARN": "not-an-arn"})
+    assert raised.value.variable == "DPE_AWS_SECRETS_READER_ROLE_ARN"
 
 
 def test_once_runs_a_verification_tick_and_drains_the_queue(tmp_path) -> None:

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from dpe.secrets import Redactor, SecretResolver
 from dpe.tenancy import ActorType, Role, TenantContext
 from dpe_api.dependencies import get_redactor, get_repository, get_secret_resolver
-from dpe_api.guards import Permission, check_body_tenant, require, unauthorized
+from dpe_api.guards import Permission, check_body_tenant, check_secret_ref, require, unauthorized
 from dpe_api.incidents.bodies import incident_body
 from dpe_api.incidents.dependencies import get_clock
 from dpe_api.incidents.notify import NotificationService, get_notification_service
@@ -54,6 +54,7 @@ def put_registration(payload: DataObsRegistrationInput, ctx: TenantContext = Dep
     check_body_tenant(ctx, payload.tenant_id)
     if payload.secret_ref.scope != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
+    check_secret_ref(ctx, payload.secret_ref)
     registration = repo.for_tenant(ctx).dataobs_registrations.set(payload.secret_ref)
     return {"registration_id": registration.id, "secret_ref": payload.secret_ref.model_dump(),
             "updated_at": registration.updated_at.isoformat()}

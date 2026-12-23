@@ -14,7 +14,7 @@ from dpe_api.access.schemas import (
 )
 from dpe_api.access.service import AccessError, AccessNotFound, AccessService, data_owner_of
 from dpe_api.dependencies import get_repository
-from dpe_api.guards import Permission, check_body_tenant, not_found, require
+from dpe_api.guards import Permission, check_body_tenant, check_secret_ref, not_found, require
 from dpe_api.routes_deployments import _plaintext_secret_paths
 from dpe_store.models_ext import ACCESS_GRANT_STATES, ACCESS_REQUEST_STATES
 
@@ -63,6 +63,7 @@ def put_integration(platform: str, payload: IntegrationIn, ctx: TenantContext = 
         raise not_found()
     if payload.admin_ref.scope != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
+    check_secret_ref(ctx, payload.admin_ref)
     config = payload.config
     if _plaintext_secret_paths(config):
         raise _unprocessable("PLAINTEXT_SECRET", "Use the admin_ref instead of a plaintext secret value in config")

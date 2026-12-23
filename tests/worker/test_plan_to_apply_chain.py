@@ -99,6 +99,9 @@ class FakeDynamo:
         return {"Item": Key} if Key["LockID"]["S"] in self.items else {}
 
 
+SECRETS_READER_ROLE = "arn:aws:iam::333333333333:role/dpe-secrets-reader"
+
+
 class FakeSecretsManager:
     def get_secret_value(self, SecretId):
         return {"SecretString": EXTERNAL_ID}
@@ -130,12 +133,13 @@ class Chain:
         registry = ProviderRegistry()
         registry.register(AwsAdapter(probe=self._probe))
         settings = WorkerSettings(database_url="unused", work_root=self.work_root, terraform_bin=str(terraform),
-                                  poll_seconds=0.01)
+                                  poll_seconds=0.01, aws_secrets_reader_role_arn=SECRETS_READER_ROLE)
         self.parts = build_worker(
             settings, repo, self.queue, sts_factory=lambda region: self.assume_sts,
             identity_client_factory=lambda env: self.identity_sts,
             storage_client_factory=lambda service, env, region: self.s3 if service == "s3" else self.dynamo,
-            secrets_client_factory=FakeSecretsManager, registry=registry)
+            secrets_client_factory=lambda credentials: FakeSecretsManager(),
+            secrets_sts_factory=lambda region: FakeSts(), registry=registry)
         self.worker = self.parts.worker
 
     @staticmethod
@@ -167,7 +171,8 @@ class Chain:
         env = self.call("POST", "/v1/environments",
                         json={"name": "dev", "project_id": project["id"], "region": "eu-west-1"}).json()
         step(f"project {project['id']} and environment {env['id']} created")
-        secret_ref = {"backend": "aws-secretsmanager", "name": "tenant-ext-id", "scope": self.tenant_id}
+        secret_ref = {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{self.tenant_id}/ext-id",
+                      "scope": self.tenant_id}
         connection = self.call("POST", "/v1/connections", json={
             "provider_id": "aws", "name": "main", "secret_ref": secret_ref,
             "metadata": {"auth_mode": "aws_assume_role", "role_arn": ROLE_ARN, "region": "eu-west-1"}})

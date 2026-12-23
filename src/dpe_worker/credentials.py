@@ -20,7 +20,8 @@ class CredentialAccountMismatch(Exception):
     """The role or credential points at a cloud account other than the registered one. Fixed message."""
 
     def __init__(self) -> None:
-        super().__init__("the credential configuration points at a different account than the registered account")
+        super().__init__("account_mismatch: the credential configuration points at a different account than the "
+                         "registered account")
 
 
 class SecretUnavailableError(Exception):

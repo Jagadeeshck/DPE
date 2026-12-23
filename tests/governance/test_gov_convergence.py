@@ -107,7 +107,7 @@ def test_implicit_change_request_still_meets_the_ticket_gate_and_a_blocked_apply
         "/v1/integrations/servicenow",
         json={
             "instance_url": "https://acme.service-now.com",
-            "client_ref": {"backend": "aws-secretsmanager", "name": "n", "scope": world.tenant_ids["a"]},
+            "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]},
         },
         headers=world.headers("a"),
     )
@@ -238,7 +238,7 @@ def test_reconcile_closes_ended_runs_and_retries_ticket_updates_until_they_succe
         "/v1/integrations/servicenow",
         json={
             "instance_url": "https://acme.service-now.com",
-            "client_ref": {"backend": "aws-secretsmanager", "name": "n", "scope": world.tenant_ids["a"]},
+            "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]},
         },
         headers=world.headers("a"),
     )

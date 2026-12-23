@@ -181,7 +181,7 @@ def test_unresolvable_credentials_are_unavailable_without_detail() -> None:
 def _integration(world, tenant: str = "a", **extra):
     body = {
         "instance_url": "https://acme.service-now.com",
-        "client_ref": {"backend": "aws-secretsmanager", "name": "dpe/servicenow", "scope": world.tenant_ids[tenant]},
+        "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids[tenant]}/servicenow", "scope": world.tenant_ids[tenant]},
         **extra,
     }
     resp = world.client.put("/v1/integrations/servicenow", json=body, headers=world.headers(tenant))
@@ -321,7 +321,7 @@ def test_default_factory_resolves_the_token_from_the_secret_ref_inside_the_call(
     transport.handler = handler
     resp = apply(world, run, change_request_id=cr["id"])
     assert resp.status_code == 202, resp.text
-    assert set(seen) == {"dpe/servicenow"}
+    assert set(seen) == {f"dpe/tenants/{world.tenant_ids['a']}/servicenow"}
     assert transport.requests[0][2]["Authorization"] == f"Bearer {secret}"
     assert secret not in resp.text
     repo = world.repo.for_tenant(ctx_for(world))
@@ -353,7 +353,7 @@ def test_integration_route_validates_and_never_returns_a_secret(world) -> None:
     )
     base = {
         "instance_url": "https://acme.service-now.com",
-        "client_ref": {"backend": "aws-secretsmanager", "name": "n", "scope": world.tenant_ids["a"]},
+        "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]},
     }
 
     def put(**over):
@@ -406,3 +406,12 @@ def test_ticket_route_without_integration_conflicts(world, clock, runner) -> Non
         f"/v1/change-requests/{cr['id']}/ticket", json={"ticket_ref": "CHG7"}, headers=world.headers("a")
     )
     assert attached.status_code == 200 and attached.json()["ticket_ref"] == "CHG7"
+
+
+def test_client_ref_outside_the_tenant_namespace_is_a_422(world) -> None:
+    own, other = world.tenant_ids["a"], world.tenant_ids["b"]
+    for name in ("n", f"dpe/tenants/{other}/n", f"dpe/tenants/{own}/../{other}/n"):
+        ref = {"backend": "aws-secretsmanager", "name": name, "scope": own}
+        resp = world.client.put("/v1/integrations/servicenow", headers=world.headers("a"),
+                                json={"instance_url": "https://acme.service-now.com", "client_ref": ref})
+        assert resp.status_code == 422 and resp.json()["detail"]["rule_id"] == "secret_name_not_in_tenant_namespace"

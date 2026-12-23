@@ -106,17 +106,17 @@ def test_suspended_tenant_webhook_is_refused(world) -> None:
 def test_registration_route_checks_scope_and_keeps_the_id(world) -> None:
     reg, _ = register(world, world.backend)
     again = world.client.put("/v1/integrations/dataobs", headers=world.headers("a"), json={
-        "secret_ref": {"backend": BACKEND, "name": "dpe/a/other", "scope": world.tenant_ids["a"]}})
+        "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/other", "scope": world.tenant_ids["a"]}})
     assert again.json()["registration_id"] == reg
     foreign = world.client.put("/v1/integrations/dataobs", headers=world.headers("a"), json={
         "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["b"]}})
     assert foreign.status_code == 403
     mismatch = world.client.put("/v1/integrations/dataobs", headers=world.headers("a"), json={
         "tenant_id": world.tenant_ids["b"],
-        "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["a"]}})
+        "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]}})
     assert mismatch.status_code == 403
     viewer = world.client.put("/v1/integrations/dataobs", headers=world.headers("a", "viewer"), json={
-        "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["a"]}})
+        "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]}})
     assert viewer.status_code == 403
 
 

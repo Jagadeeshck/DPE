@@ -167,7 +167,7 @@ def test_no_response_or_audit_event_contains_a_secret_value(world: World) -> Non
     seen.append(_post(world, f"/v1/access-requests/{request_id}/revoke", "a", "builder").text)
     audit = world.repo.for_tenant(TenantContext(world.tenant_ids["a"], "x", Role.admin)).audit.list()
     seen.append(json.dumps([e.model_dump(mode="json") for e in audit]))
-    notify_secret = world.backend.values[world.secret_ref("a", "dpe/a/notify")["name"]]
+    notify_secret = world.backend.values[world.secret_ref("a", "notify")["name"]]
     for text in seen:
         assert secret not in text
     assert all(notify_secret not in text for text in seen[:-1])
@@ -185,3 +185,12 @@ def test_plugin_records_are_per_tenant(world: World, tmp_path: Path) -> None:
     ctx_b = TenantContext(world.tenant_ids["b"], "x", Role.admin)
     assert len(world.repo.for_tenant(ctx_a).connector_plugins.list()) == 1
     assert world.repo.for_tenant(ctx_b).connector_plugins.list() == []
+
+
+def test_admin_ref_outside_the_tenant_namespace_is_a_422(world) -> None:
+    own, other = world.tenant_ids["a"], world.tenant_ids["b"]
+    for name in ("snowflake-admin", f"dpe/tenants/{other}/snowflake-admin", f"dpe/tenants/{own}/../x"):
+        ref = {"backend": "aws-secretsmanager", "name": name, "scope": own}
+        resp = world.client.put("/v1/integrations/connectors/snowflake", headers=world.headers("a"),
+                                json={"admin_ref": ref, "config": {}})
+        assert resp.status_code == 422 and resp.json()["detail"]["rule_id"] == "secret_name_not_in_tenant_namespace"

@@ -5,7 +5,8 @@ import json
 from incident_helpers import BACKEND, open_incident, register
 
 
-def _channel(world, tenant: str = "a", name: str = "dpe/a/slack", **extra):
+def _channel(world, tenant: str = "a", name: str | None = None, **extra):
+    name = name or f"dpe/tenants/{world.tenant_ids[tenant]}/slack"
     body = {"kind": "slack", "name": "ops", "secret_ref": {"backend": BACKEND, "name": name,
                                                            "scope": world.tenant_ids[tenant]},
             "config": {"channel": "#ops"}, "events": ["incident.opened"], **extra}
@@ -13,7 +14,7 @@ def _channel(world, tenant: str = "a", name: str = "dpe/a/slack", **extra):
 
 
 def test_channel_create_list_delete_never_returns_a_secret(world) -> None:
-    value = world.backend.add("dpe/a/slack")
+    value = world.backend.add(f"dpe/tenants/{world.tenant_ids['a']}/slack")
     created = _channel(world)
     assert created.status_code == 201
     listed = world.client.get("/v1/notification-channels", headers=world.headers("a"))
@@ -34,7 +35,7 @@ def _ctx(world, tenant: str = "a"):
 def test_channel_is_admin_only_and_scope_checked(world) -> None:
     assert _channel(world).status_code == 201
     builder = world.client.post("/v1/notification-channels", headers=world.headers("a", "builder"), json={
-        "kind": "slack", "name": "x", "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["a"]}})
+        "kind": "slack", "name": "x", "secret_ref": {"backend": BACKEND, "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]}})
     assert builder.status_code == 403
     foreign = world.client.post("/v1/notification-channels", headers=world.headers("a"), json={
         "kind": "slack", "name": "x", "secret_ref": {"backend": BACKEND, "name": "n", "scope": world.tenant_ids["b"]}})
@@ -55,9 +56,9 @@ def test_unknown_event_and_unknown_field_are_rejected(world) -> None:
 
 
 def test_sender_receives_scrubbed_message_for_subscribed_channel(world) -> None:
-    target = world.backend.add("dpe/a/slack")
+    target = world.backend.add(f"dpe/tenants/{world.tenant_ids['a']}/slack")
     assert _channel(world).status_code == 201
-    other = _channel(world, name="dpe/a/pager", events=["access_review.due"])
+    other = _channel(world, name=f"dpe/tenants/{world.tenant_ids['a']}/pager", events=["access_review.due"])
     assert other.status_code == 201
     reg, key = register(world, world.backend)
     open_incident(world, reg, key, title=f"Saturated, key={target}")
@@ -68,7 +69,7 @@ def test_sender_receives_scrubbed_message_for_subscribed_channel(world) -> None:
 
 
 def test_failed_send_is_audited_and_does_not_fail_the_request(world) -> None:
-    target = world.backend.add("dpe/a/slack")
+    target = world.backend.add(f"dpe/tenants/{world.tenant_ids['a']}/slack")
     assert _channel(world).status_code == 201
     world.sender.fail = True
     reg, key = register(world, world.backend)
@@ -80,7 +81,7 @@ def test_failed_send_is_audited_and_does_not_fail_the_request(world) -> None:
 
 
 def test_unresolvable_channel_secret_is_audited_not_raised(world) -> None:
-    assert _channel(world, name="dpe/a/missing").status_code == 201
+    assert _channel(world, name=f"dpe/tenants/{world.tenant_ids['a']}/missing").status_code == 201
     reg, key = register(world, world.backend)
     open_incident(world, reg, key)
     events = world.repo.for_tenant(_ctx(world)).audit.list()

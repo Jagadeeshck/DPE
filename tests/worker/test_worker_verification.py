@@ -82,6 +82,21 @@ def test_wrong_account_fails_the_account_and_then_the_backend() -> None:
                                                StateBackendStatus.failed)
 
 
+def test_role_arn_in_another_account_fails_without_any_sts_call() -> None:
+    world = make_assume_role_world({"role_arn": f"arn:aws:iam::{OTHER_ACCOUNT}:role/dpe-deployer"})
+    t = world.t
+    t.accounts.set_status(world.account.id, ConnectionStatus.pending)
+    probed = []
+
+    def probe(conn, external_id):
+        probed.append(conn)
+        return ACCOUNT
+
+    _tasks(world, _registry(probe)).tick()
+    assert t.accounts.get(world.account.id).status == ConnectionStatus.failed
+    assert probed == []  # the probe is the only place that calls STS
+
+
 def test_probe_error_fails_the_account_without_logging_its_text(caplog) -> None:
     world, connection = _pending_assume_role_world()
 

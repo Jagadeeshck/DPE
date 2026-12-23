@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, ClassVar, Mapping
 
+from dpe_providers.aws.role_arn import ACCOUNT_MISMATCH, role_in_account
 from dpe_providers.base import TerraformAdapter
 from dpe_providers.contract import (
     ComponentType as C,
@@ -68,6 +69,8 @@ class AwsAdapter(TerraformAdapter):
         return block
 
     def check_connection(self, conn: ConnectionRef, resolver: SecretResolver) -> ConnectionCheck:
+        if conn.role and not role_in_account(conn.role, conn.account_id):
+            return ConnectionCheck(False, ACCOUNT_MISMATCH)  # no secret is resolved and no STS call is made
         try:
             external_id = resolver.resolve(conn.external_id_ref, conn.tenant_id) if conn.external_id_ref else None
             account = self._probe(conn, external_id)
@@ -76,5 +79,5 @@ class AwsAdapter(TerraformAdapter):
         except Exception as exc:  # message only: never echo resolver output or credentials
             return ConnectionCheck(False, f"AWS connection check failed ({type(exc).__name__})")
         if account != conn.account_id:
-            return ConnectionCheck(False, "connection resolves to a different AWS account than the one bound")
+            return ConnectionCheck(False, ACCOUNT_MISMATCH)
         return ConnectionCheck(True, "AWS connection verified", account)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from typing import Any, Callable, Iterable, Mapping, Protocol, runtime_checkable
 
 SUPPORTED_SECRET_REF_SCHEMES = (
@@ -177,39 +178,82 @@ class EnvSecretBackend:
         return value
 
 
-# Secrets Manager names: letters, digits and /_+=.@- ; ARNs add ':'. No whitespace or control characters.
-_AWS_SECRET_NAME = re.compile(r"^[A-Za-z0-9/_+=.@:-]{1,512}\Z")
-
-
+# Secrets Manager names: letters, digits and /_+=.@- . Full ARNs (they hold ':') are refused on purpose.
+_AWS_SECRET_NAME = re.compile(r"[A-Za-z0-9/_+=.@-]{1,512}\Z")
+AWS_TENANT_PREFIX = "dpe/tenants/{tenant_id}/"
+TENANT_TAG_KEY = "dpe_tenant"
+_ROLE_ARN = re.compile(r"arn:aws[a-z-]*:iam::\d{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}\Z")
+_SESSION_UNSAFE = re.compile(r"[^A-Za-z0-9_+=,.@-]")
+_CLIENT_REUSE_SECONDS = 600.0
+def name_in_tenant_namespace(name: object, template: str, tenant_id: str) -> bool:
+    """True when ``name`` is a plain name under the tenant's prefix: no ARN, no ``..``, something after the prefix."""
+    if not isinstance(name, str) or not _AWS_SECRET_NAME.match(name) or ".." in name:
+        return False
+    prefix = template.format(tenant_id=tenant_id)
+    return name.startswith(prefix) and len(name) > len(prefix)
 class AwsSecretsManagerBackend:
-    """Reads a string secret from AWS Secrets Manager. boto3 is imported on first fetch only."""
-
-    def __init__(self, region: str | None = None, client_factory: Callable[[], Any] | None = None) -> None:
+    """Reads a string secret from AWS Secrets Manager for one tenant. boto3 is imported on first fetch only.
+    The name must lie under ``dpe/tenants/<tenant_id>/``. With ``reader_role_arn`` set, each tenant reads through
+    STS AssumeRole into the platform secrets-reader role with the session tag ``dpe_tenant=<tenant_id>``, so the IAM
+    policy limits the session to that tenant's prefix even if a name check is bypassed. Without it, reads are refused
+    unless ``allow_ambient`` is true (local development: the process's own credentials)."""
+    def __init__(self, region: str | None = None,
+                 client_factory: Callable[[Mapping[str, str] | None], Any] | None = None,
+                 reader_role_arn: str | None = None, sts_factory: Callable[[str | None], Any] | None = None,
+                 allow_ambient: bool = False, clock: Callable[[], float] = time.monotonic) -> None:
         self._region = region
         self._client_factory = client_factory
-        self._client: Any = None
-
-    def _get_client(self) -> Any:
-        if self._client is None:
-            if self._client_factory is not None:
-                self._client = self._client_factory()
-            else:
-                try:
-                    import boto3
-                except ImportError:
-                    raise SecretBackendDependencyMissing(
-                        "boto3 is not installed; the aws-secretsmanager backend is unavailable") from None
-                self._client = boto3.client("secretsmanager", region_name=self._region)
-        return self._client
-
+        self._reader_role_arn = reader_role_arn
+        self._sts_factory = sts_factory
+        self._allow_ambient = allow_ambient
+        self._clock = clock
+        self._clients: dict[str | None, tuple[float, Any]] = {}
+    def _make_client(self, credentials: Mapping[str, str] | None) -> Any:
+        if self._client_factory is not None:
+            return self._client_factory(credentials)
+        import boto3
+        if credentials is None:
+            return boto3.client("secretsmanager", region_name=self._region)
+        return boto3.client("secretsmanager", region_name=self._region,
+                            aws_access_key_id=credentials["AccessKeyId"],
+                            aws_secret_access_key=credentials["SecretAccessKey"],
+                            aws_session_token=credentials["SessionToken"])
+    def _make_sts(self) -> Any:
+        if self._sts_factory is not None:
+            return self._sts_factory(self._region)
+        import boto3
+        return boto3.client("sts", region_name=self._region)
+    def _client_for(self, tenant_id: str) -> Any:
+        key = tenant_id if self._reader_role_arn else None
+        cached = self._clients.get(key)
+        if cached is not None and cached[0] > self._clock():
+            return cached[1]
+        if self._reader_role_arn:
+            if not _ROLE_ARN.match(self._reader_role_arn):
+                raise SecretBackendUnavailable("aws-secretsmanager reader role is invalid")
+            granted = self._make_sts().assume_role(
+                RoleArn=self._reader_role_arn,
+                RoleSessionName=_SESSION_UNSAFE.sub("-", f"dpe-secrets-{tenant_id}")[:64],
+                Tags=[{"Key": TENANT_TAG_KEY, "Value": tenant_id}], DurationSeconds=900)["Credentials"]
+            client = self._make_client({"AccessKeyId": str(granted["AccessKeyId"]),
+                                        "SecretAccessKey": str(granted["SecretAccessKey"]),
+                                        "SessionToken": str(granted["SessionToken"])})
+        elif self._allow_ambient:
+            client = self._make_client(None)
+        else:
+            raise SecretBackendUnavailable("aws-secretsmanager reader role is not configured")
+        self._clients[key] = (self._clock() + _CLIENT_REUSE_SECONDS, client)
+        return client
     def fetch(self, name: str) -> str:
-        if not isinstance(name, str) or not _AWS_SECRET_NAME.match(name):
-            raise SecretBackendUnavailable("aws-secretsmanager secret name is invalid")
+        raise SecretBackendUnavailable("aws-secretsmanager reads need a tenant binding")
+    def fetch_for_tenant(self, name: str, tenant_id: str) -> str:
+        if not name_in_tenant_namespace(name, AWS_TENANT_PREFIX, tenant_id):
+            raise SecretScopeError("secret reference name is outside the tenant namespace")
         try:
-            client = self._get_client()
+            client = self._client_for(tenant_id)
             response = client.get_secret_value(SecretId=name)
             value = response.get("SecretString") if isinstance(response, Mapping) else None
-        except SecretBackendDependencyMissing:
+        except SecretBackendUnavailable:
             raise
         except ImportError:
             raise SecretBackendDependencyMissing(
@@ -219,20 +263,32 @@ class AwsSecretsManagerBackend:
         if not isinstance(value, str) or not value:
             raise SecretBackendUnavailable("aws-secretsmanager secret has no string value")
         return value
+# Name namespace per tenant for backends that read with a platform identity. See docs/install/aws-secrets-reader.md.
+TENANT_NAME_PREFIXES: Mapping[str, str] = {"aws-secretsmanager": AWS_TENANT_PREFIX}
 
 
 class SecretResolver:
-    """Resolves a reference inside the job that needs it, only for the owning tenant."""
+    """Resolves a reference inside the job that needs it, only for the owning tenant.
 
-    def __init__(self, backends: Mapping[str, SecretBackend] | None = None, dev_mode: bool = False) -> None:
+    ``name_prefixes`` maps a backend to a name template (for example ``dpe/{tenant_id}/``). A reference to such a
+    backend must carry a name under that tenant's prefix, so a tenant cannot name another tenant's secret.
+    """
+
+    def __init__(self, backends: Mapping[str, SecretBackend] | None = None, dev_mode: bool = False,
+                 name_prefixes: Mapping[str, str] | None = None) -> None:
         self._backends = dict(backends or {})
         self._dev_mode = dev_mode
+        self._name_prefixes = dict(name_prefixes or {})
         if dev_mode:
             self._backends.setdefault("env", EnvSecretBackend())
 
     def check(self, ref: SecretRefLike, tenant_id: str) -> SecretBackend:
         if ref.scope != tenant_id:
             raise SecretScopeError("secret reference scope does not match the tenant")
+        template = self._name_prefixes.get(ref.backend)
+        if template is not None:
+            if not name_in_tenant_namespace(ref.name, template, tenant_id):
+                raise SecretScopeError("secret reference name is outside the tenant namespace")
         if ref.backend == "env" and not self._dev_mode:
             raise SecretBackendUnavailable("env secret backend is allowed only in local development mode")
         backend = self._backends.get(ref.backend)
@@ -243,7 +299,8 @@ class SecretResolver:
     def resolve(self, ref: SecretRefLike, tenant_id: str) -> SecretValue:
         backend = self.check(ref, tenant_id)
         try:
-            return SecretValue(backend.fetch(ref.name))
+            bound = getattr(backend, "fetch_for_tenant", None)
+            return SecretValue(bound(ref.name, tenant_id) if bound is not None else backend.fetch(ref.name))
         except SecretBackendDependencyMissing:
             raise
         except Exception:

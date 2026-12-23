@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from dpe.secrets import Redactor, SecretResolver, SecretValue
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_redactor, get_repository, get_secret_resolver
-from dpe_api.guards import Permission, check_body_tenant, not_found, require
+from dpe_api.guards import Permission, check_body_tenant, check_secret_ref, not_found, require
 from dpe_api.routes_deployments import _plaintext_secret_paths
 from dpe_store import StoreError
 from dpe_store.models import SecretRef
@@ -109,6 +109,7 @@ def create_channel(payload: ChannelCreate, ctx: TenantContext = Depends(require(
     check_body_tenant(ctx, payload.tenant_id)
     if payload.secret_ref.scope != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
+    check_secret_ref(ctx, payload.secret_ref)
     if _plaintext_secret_paths(payload.config):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"rule_id": "PLAINTEXT_SECRET",

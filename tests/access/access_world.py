@@ -75,8 +75,9 @@ class World:
         return {"Authorization": f"Bearer {tenant}-{role}"}
 
     # -- setup helpers -----------------------------------------------------------------------------------------------
-    def secret_ref(self, tenant: str, name: str | None = None) -> dict[str, str]:
-        return {"backend": BACKEND, "name": name or f"dpe/{tenant}/snowflake-admin", "scope": self.tenant_ids[tenant]}
+    def secret_ref(self, tenant: str, leaf: str = "snowflake-admin") -> dict[str, str]:
+        tenant_id = self.tenant_ids[tenant]
+        return {"backend": BACKEND, "name": f"dpe/tenants/{tenant_id}/{leaf}", "scope": tenant_id}
 
     def configure(self, tenant: str = "a", production: bool = False, data_owner: str | None = None,
                   with_secret: bool = True) -> str | None:
@@ -90,7 +91,7 @@ class World:
         return value
 
     def add_channel(self, tenant: str = "a") -> str:
-        ref = self.secret_ref(tenant, f"dpe/{tenant}/notify")
+        ref = self.secret_ref(tenant, "notify")
         self.backend.add(ref["name"])
         resp = self.client.post("/v1/notification-channels", headers=self.headers(tenant), json={
             "kind": "webhook", "name": "ops", "secret_ref": ref, "events": []})

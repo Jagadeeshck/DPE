@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from dpe.secrets import Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
 from dpe.tenancy import TenantContext
 from dpe_api.dependencies import get_connection_verifier, get_repository
-from dpe_api.guards import Permission, check_body_tenant, not_found, require
+from dpe_api.guards import Permission, check_body_tenant, check_secret_ref, not_found, require
 from dpe_store.models import Connection, ConnectionStatus, SecretRef, TenantAccount
 
 router = APIRouter(prefix="/v1")
@@ -100,6 +100,7 @@ def _dump(record: Any) -> dict[str, Any]:
 def _check_scope(ctx: TenantContext, ref: SecretRef) -> None:
     if ref.scope != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
+    check_secret_ref(ctx, ref)
 
 
 @router.post("/connections", status_code=status.HTTP_201_CREATED)

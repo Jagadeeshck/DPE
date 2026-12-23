@@ -76,7 +76,7 @@ def test_integration_route_returns_422_for_a_host_that_is_not_allowed(world) -> 
     def put(url: str):
         body = {
             "instance_url": url,
-            "client_ref": {"backend": "aws-secretsmanager", "name": "n", "scope": world.tenant_ids["a"]},
+            "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]},
         }
         return world.client.put("/v1/integrations/servicenow", json=body, headers=world.headers("a"))
 
@@ -90,7 +90,7 @@ def test_route_accepts_a_platform_allowlisted_host(world, monkeypatch) -> None:
     monkeypatch.setenv(ALLOWLIST_ENV, "sn.example.org")
     body = {
         "instance_url": "https://sn.example.org",
-        "client_ref": {"backend": "aws-secretsmanager", "name": "n", "scope": world.tenant_ids["a"]},
+        "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids['a']}/n", "scope": world.tenant_ids["a"]},
     }
     assert world.client.put("/v1/integrations/servicenow", json=body, headers=world.headers("a")).status_code == 200
 

@@ -7,6 +7,7 @@ import math
 import re
 from dataclasses import dataclass
 from typing import Mapping
+from dpe_providers.aws.role_arn import role_arn_account
 
 DEFAULT_WORK_ROOT = "/work"
 MIN_SESSION_SECONDS = 900
@@ -71,6 +72,7 @@ class WorkerSettings:
     terraform_root: str | None = None
     aws_secrets_region: str | None = None
     aws_session_seconds: int = 3600
+    aws_secrets_reader_role_arn: str | None = None
     worker_id: str | None = None
     poll_seconds: float = 1.0
     verify_interval_seconds: float = 10.0
@@ -93,6 +95,9 @@ class WorkerSettings:
         session = _number(env, "DPE_AWS_SESSION_SECONDS", 3600, MIN_SESSION_SECONDS, MAX_SESSION_SECONDS)
         if session != int(session):
             raise SettingsError("DPE_AWS_SESSION_SECONDS")
+        reader_role = _text(env, "DPE_AWS_SECRETS_READER_ROLE_ARN")
+        if reader_role is not None and role_arn_account(reader_role) is None:
+            raise SettingsError("DPE_AWS_SECRETS_READER_ROLE_ARN")
         worker_id = _text(env, "DPE_WORKER_ID")
         if worker_id is not None and not _WORKER_ID.fullmatch(worker_id):
             raise SettingsError("DPE_WORKER_ID")
@@ -104,6 +109,7 @@ class WorkerSettings:
             terraform_root=_text(env, "DPE_TERRAFORM_ROOT"),
             aws_secrets_region=region,
             aws_session_seconds=int(session),
+            aws_secrets_reader_role_arn=reader_role,
             worker_id=worker_id,
             poll_seconds=_number(env, "DPE_WORKER_POLL_SECONDS", 1.0, 0.01, 3600),
             verify_interval_seconds=_number(env, "DPE_VERIFY_INTERVAL_SECONDS", 10.0, 0.01, 86400),

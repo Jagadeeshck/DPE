@@ -1,6 +1,6 @@
 # State Backend Contract
 
-- **Version:** 1.3.0
+- **Version:** 1.4.0
 - **Producer:** WS3 (`src/dpe_state/`, `src/dpe_worker/`)
 - **Consumers:** WS1 (verify routes), WS4, WS5, WS6 (`ProviderAdapter.backend_config`)
 - **Requirements:** 8, 17, 16.7
@@ -92,3 +92,4 @@ See `README.md` common rules. Additionally:
 - 1.1.0: additive. Extra `JobQueue` methods and `enqueue(..., account_id, max_attempts)`; `max_attempts` means retries; pre-run failure codes with retry classes (adds `secret_unavailable`); UUID requirement for key derivation; proof-of-concept tenant definition; `BackendCheck`, `release_lock` and bootstrap references.
 - 1.2.0: additive clarification of invariant 10. Apply and destroy jobs retry only before Terraform could change anything (pre-run checks, `terraform init`). A retryable error after apply or destroy started sends the job and run to `needs_review`. `JobResult.change_started` carries the phase. The runner resolves `terraform_bin` to an absolute path.
 - 1.3.0: additive. CredentialIssuer.issue takes run_id; IdentityVerifier and the preflight account identity check (account_mismatch when the credential account differs from TenantAccount.external_id); AwsAssumeRoleCredentialIssuer and connection auth_mode; AwsStorageClient lock semantics (probe item, Terraform lock item only read); worker VerificationTasks verifies pending connections, accounts and state backends; python -m dpe_worker settings.
+- 1.4.0: additive. Secret names for `aws-secretsmanager` live under `dpe/tenants/<tenant_id>/`; the resolver and the backend refuse other names. `AwsSecretsManagerBackend.fetch_for_tenant` reads through the secrets-reader role with the session tag `dpe_tenant` (`DPE_AWS_SECRETS_READER_ROLE_ARN`). The role ARN account is checked against `TenantAccount.external_id` before any AssumeRole, in the probe (`AwsAdapter.check_connection`) and in the run path (`AwsAssumeRoleCredentialIssuer`), through one function (`dpe_providers.aws.role_arn.role_in_account`). No schema or migration change.

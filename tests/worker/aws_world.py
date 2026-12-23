@@ -48,8 +48,9 @@ def make_assume_role_world(metadata: dict[str, str] | None = None, **kwargs: Any
     t = world.t
     meta = {"auth_mode": "aws_assume_role", "role_arn": ROLE_ARN, "region": "eu-west-1"}
     meta.update(metadata or {})
-    connection = t.connections.create("aws", "assume", SecretRef(backend="aws-secretsmanager", name="tenant-ext-id",
-                                                                 scope=world.ctx.tenant_id), meta)
+    secret = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{world.ctx.tenant_id}/ext-id",
+                       scope=world.ctx.tenant_id)
+    connection = t.connections.create("aws", "assume", secret, meta)
     account = t.accounts.set_status(t.accounts.create("aws", ACCOUNT, connection.id).id, ConnectionStatus.active)
     project_id = world.project_id
     environment = t.environments.create(project_id, "prod", region="eu-west-1", account_id=account.id)

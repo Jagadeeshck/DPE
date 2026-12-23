@@ -97,7 +97,8 @@ def _requests(ids: dict, **overrides) -> dict:
             "/v1/integrations/servicenow",
             {
                 "instance_url": "https://acme.service-now.com",
-                "client_ref": {"backend": "aws-secretsmanager", "name": "dpe/servicenow", "scope": i["tenant"]},
+                "client_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{i['tenant']}/servicenow",
+                           "scope": i["tenant"]},
             },
         ),
     }

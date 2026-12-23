@@ -45,7 +45,7 @@ def _setup(world, tenant: str = "a") -> dict:
     world.client.app.dependency_overrides[get_connection_verifier] = lambda: Always()
     conn = world.client.post("/v1/connections", headers=h, json={
         "provider_id": "aws", "name": "c",
-        "secret_ref": {"backend": "aws-secretsmanager", "name": "dpe/conn", "scope": world.tenant_ids[tenant]},
+        "secret_ref": {"backend": "aws-secretsmanager", "name": f"dpe/tenants/{world.tenant_ids[tenant]}/conn", "scope": world.tenant_ids[tenant]},
     }).json()
     assert world.client.post(f"/v1/connections/{conn['id']}/verify", headers=h).json()["status"] == "active"
     account = world.client.post("/v1/accounts", headers=h, json={

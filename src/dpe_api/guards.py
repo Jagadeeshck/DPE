@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import Depends, Header, HTTPException, Request, status
 
+from dpe.secrets import AWS_TENANT_PREFIX, name_in_tenant_namespace
 from dpe.tenancy import Role, TenantContext
 from dpe_api.authn import AuthenticationError, Authenticator
 from dpe_api.dependencies import get_authenticator, get_repository
@@ -71,6 +72,15 @@ def require(permission: Permission):
 def check_body_tenant(ctx: TenantContext, payload_tenant_id: str | None) -> None:
     if payload_tenant_id is not None and payload_tenant_id != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
+
+
+def check_secret_ref(ctx: TenantContext, ref: Any) -> None:
+    """422 when an ``aws-secretsmanager`` reference does not name a secret under ``dpe/tenants/<tenant>/``."""
+    if ref.backend == "aws-secretsmanager" and not name_in_tenant_namespace(ref.name, AWS_TENANT_PREFIX, ctx.tenant_id):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail={"rule_id": "secret_name_not_in_tenant_namespace",
+                                    "code": "secret_name_not_in_tenant_namespace",
+                                    "message": "The secret name must start with dpe/tenants/<your tenant id>/"})
 
 
 def separation_of_duties_ok(repo: Any, ctx: TenantContext, requested_by: str) -> bool:

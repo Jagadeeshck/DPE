@@ -69,6 +69,7 @@ def test_verification_session_name_when_there_is_no_run():
     assert sts.assume_calls[0]["RoleSessionName"] == f"dpe-verify-{world.ctx.tenant_id[:12]}"
 
 
+# Feature: dpe-multitenant-platform, Property 30: Account and backend binding
 # Property test: session names stay inside the AWS charset and length limits and differ per run
 @settings(max_examples=100, deadline=None)
 @given(tenant_id=st.text(min_size=1, max_size=80),
@@ -129,7 +130,7 @@ def test_sts_error_text_never_reaches_the_error_or_its_chain():
     error = caught.value
     assert SENTINEL not in str(error) and SENTINEL not in repr(error) and ROLE_ARN not in str(error)
     assert error.__cause__ is None and error.__suppress_context__ is True
-    assert "tenant-ext-id" in str(error)
+    assert "/ext-id" in str(error)
 
 
 def test_missing_boto3_is_secret_unavailable_with_a_clear_reason(monkeypatch):
