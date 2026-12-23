@@ -22,7 +22,7 @@ PLACEHOLDER_SECRET_VALUES = {
     "chang3me!",
 }
 
-_ENV_VAR_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+_ENV_VAR_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*\Z")
 _SENSITIVE_KEY_MARKERS = ("password", "secret", "token", "key")
 
 

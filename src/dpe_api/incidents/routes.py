@@ -123,7 +123,7 @@ def propose_remediations(incident_id: str, payload: ProposeRequest | None = None
     incident = _incident_or_404(tenant_repo, incident_id)
     environment_id = incident.environment_id or payload.environment_id
     if not environment_id:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"code": "environment_required",
                                     "message": "The incident has no environment; send environment_id"})
     if tenant_repo.environments.get(environment_id) is None:
@@ -185,7 +185,7 @@ def select_remediation(incident_id: str, remediation_id: str, background_tasks: 
     except StaleDiffError:
         raise stale from None
     except DiffError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"code": "invalid_remediation_diff", "message": str(exc)}) from None
     precheck(tenant_repo, environment)
     blueprint = tenant_repo.blueprints.create_version(latest.project_id, environment.id, components,

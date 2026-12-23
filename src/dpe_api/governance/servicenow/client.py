@@ -16,7 +16,7 @@ from dpe_api.governance.servicenow.package import ImplementationPackage
 from dpe_store.models import ChangeRequestKind
 
 TABLE_PATH = "/api/now/table/change_request"
-_NUMBER = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_NUMBER = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 TIMEOUT_SECONDS = 10
 
 
@@ -171,7 +171,7 @@ class ServiceNowTableClient:
     def update_change(self, ref: TicketRef, outcome: ChangeOutcome) -> None:
         row = self._lookup(ref)
         sys_id = row.get("sys_id") if row else None
-        if not isinstance(sys_id, str) or not re.match(r"^[A-Za-z0-9]{1,64}$", sys_id):
+        if not isinstance(sys_id, str) or not re.match(r"^[A-Za-z0-9]{1,64}\Z", sys_id):
             raise TicketSystemUnavailable("ticket was not found")
         fields = self.mapping.field_mapping
         notes = outcome.summary + (f"\nEvidence: {outcome.evidence_link}" if outcome.evidence_link else "")

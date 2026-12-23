@@ -24,8 +24,8 @@ _SECRET_VALUE_PATTERNS = (
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"(?i)\bbearer\s+[a-z0-9._-]{20,}"),
 )
-_SETTING_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-_ID_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_SETTING_NAME = re.compile(r"^[a-z][a-z0-9_]*\Z")
+_ID_PART = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _SECRET_REF_FIELDS = ("backend", "name", "scope")
 PUBLIC_CAPABLE = frozenset(
     {

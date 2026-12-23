@@ -30,7 +30,7 @@ def _run(call: Callable[[], Any]) -> Any:
 
 
 def _unprocessable(code: str, message: str) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"code": code, "message": message})
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"code": code, "message": message})
 
 
 def _state_filter(state: str | None, allowed: frozenset[str]) -> str | None:

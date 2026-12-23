@@ -1,6 +1,6 @@
 # Connector Contract
 
-- **Version:** 1.0.1
+- **Version:** 1.1.0
 - **Producer:** WS11 (`src/dpe_connectors/`)
 - **Consumers:** WS1 (access request routes and lifecycle), WS3 (grant jobs), WS7 (telemetry), WS9
 - **Requirements:** 22, 16.7
@@ -39,7 +39,7 @@ Access request states: `Submitted, PolicyChecked, PendingApproval, Approved, Rej
 }
 ```
 
-A detached signature accompanies the package. Allowed permission set: `network:<declared endpoint>` only. No filesystem access outside the plugin's work directory.
+A detached signature accompanies the package. Allowed permission set: `network:<declared endpoint>` only. A declared port (`network:<host>:<port>`) must be 1 to 65535 without leading zeros. No filesystem access outside the plugin's work directory.
 
 ## Invariants
 
@@ -81,5 +81,6 @@ See `README.md` common rules. Additionally:
 
 ## Change log
 
+- 1.1.0: plugin `network:<host>:<port>` permissions must use a port in 1 to 65535. Ports 0, above 65535 and leading-zero ports are rejected.
 - 1.0.1: clarifications for the access request lifecycle (data owner and production flag source, write policy, plan bounds, plugin upload format). No interface change.
 - 1.0.0: initial version.

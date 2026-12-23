@@ -166,3 +166,20 @@ def test_registry_rejects_duplicates_and_unknown() -> None:
         registry.get("nope")
     with pytest.raises(TypeError):
         registry.register(object())  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "perm", ["network:api.demo.example:0", "network:api.demo.example:65536", "network:api.demo.example:99999",
+             "network:api.demo.example:080", "network:api.demo.example:443\n"]
+)
+def test_permission_ports_outside_range_are_rejected(tmp_path: Path, key: Ed25519PrivateKey, perm: str) -> None:
+    pkg = make_package(tmp_path, key, permissions=[perm])
+    with pytest.raises(PluginRejected) as exc:
+        _loader(key).install(pkg)
+    assert exc.value.check == "permissions"
+
+
+@pytest.mark.parametrize("perm", ["network:api.demo.example:1", "network:api.demo.example:65535"])
+def test_permission_port_boundaries_are_accepted(tmp_path: Path, key: Ed25519PrivateKey, perm: str) -> None:
+    pkg = make_package(tmp_path, key, permissions=[perm])
+    _loader(key).install(pkg)

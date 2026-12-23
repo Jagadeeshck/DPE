@@ -42,7 +42,7 @@ def day2_change(environment_id: str, payload: Day2Change, background_tasks: Back
     if latest is None:
         raise _conflict("no_blueprint", "The environment has no blueprint")
     if _plaintext_secret_paths(payload.settings or {}):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"rule_id": "PLAINTEXT_SECRET",
                                     "message": "Use a SecretRef mapping instead of a plaintext secret value"})
     blueprint = latest
@@ -51,7 +51,7 @@ def day2_change(environment_id: str, payload: Day2Change, background_tasks: Back
             components = build_day2_components(latest.components, payload.operation, payload.component,
                                                payload.settings, payload.version)
         except DiffError as exc:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                                 detail={"code": "invalid_day2_change", "message": str(exc)}) from None
         precheck(tenant_repo, environment)
         blueprint = tenant_repo.blueprints.create_version(latest.project_id, environment.id, components,

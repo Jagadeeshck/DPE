@@ -110,7 +110,7 @@ def create_channel(payload: ChannelCreate, ctx: TenantContext = Depends(require(
     if payload.secret_ref.scope != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
     if _plaintext_secret_paths(payload.config):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"rule_id": "PLAINTEXT_SECRET",
                                     "message": "Use the secret_ref instead of a plaintext secret value in config"})
     channel = repo.for_tenant(ctx).notification_channels.create(

@@ -167,13 +167,13 @@ def create_blueprint(payload: BlueprintCreate, ctx: TenantContext = Depends(requ
                      registry=Depends(get_provider_registry)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id)
     if _plaintext_secret_paths({"components": payload.components, "constraints": payload.constraints}):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"rule_id": "PLAINTEXT_SECRET",
                                     "message": "Use a SecretRef mapping instead of a plaintext secret value"})
     provider_id = resolve_provider_id(repo.for_tenant(ctx), payload.project_id, payload.provider_id)
     errors = validate_blueprint(payload.components, payload.constraints, provider_id, registry)
     if errors:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"code": "blueprint_invalid", "errors": error_payloads(errors, redactor)})
     blueprint = repo.for_tenant(ctx).blueprints.create_version(payload.project_id, payload.environment_id,
                                                                payload.components, payload.constraints)

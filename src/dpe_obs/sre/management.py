@@ -20,7 +20,7 @@ from dpe_obs.version import VersionStatus
 
 logger = logging.getLogger(__name__)
 _REDACTOR = Redactor()
-_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 _WRITE_ROLES = (Role.builder, Role.approver, Role.admin)
 
 
@@ -47,7 +47,7 @@ class AlertRuleSpec(BaseModel):
     aggregation: Literal["max", "min", "avg", "sum"] = "max"
     operator: Literal[">", ">=", "<", "<="] = ">"
     threshold: float
-    window: str = Field(default="5m", pattern=r"^\d{1,3}[mhd]$")
+    window: str = Field(default="5m", pattern=r"^\d{1,3}[mhd]\z")
     severity: Literal["low", "medium", "high", "critical"] = "medium"
     resource_id: str | None = None
 
@@ -56,7 +56,7 @@ class AnomalyJobSpec(BaseModel):
     id: str
     metric: str = Field(min_length=1, max_length=128)
     function: Literal["mean", "max", "min", "sum", "high_mean"] = "mean"
-    bucket_span: str = Field(default="15m", pattern=r"^\d{1,3}[mhd]$")
+    bucket_span: str = Field(default="15m", pattern=r"^\d{1,3}[mhd]\z")
     resource_id: str | None = None
 
 

@@ -34,6 +34,19 @@ _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?\Z")
 _PLATFORM_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}\Z")
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _PERMISSION_RE = re.compile(r"^network:[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?\Z")
+
+
+def _permission_allowed(permission: str) -> bool:
+    """Shape check plus a port in 1..65535 (no leading zero) when a port is declared."""
+    match = _PERMISSION_RE.match(permission)
+    if match is None:
+        return False
+    head, _, tail = permission.rpartition(":")
+    if head != "network" and tail.isdigit():
+        return not tail.startswith("0") and 1 <= int(tail) <= 65535
+    return True
+
+
 _ENTRY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*\Z")
 _HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 
@@ -130,7 +143,7 @@ class PluginLoader:
         manifest = self._parse_manifest(manifest_bytes)
         if manifest.contract_version.split(".", 1)[0] != CONTRACT_VERSION.split(".", 1)[0]:
             raise PluginRejected("contract_version", f"need {CONTRACT_VERSION}, got {manifest.contract_version}")
-        bad = [p for p in manifest.permissions if not _PERMISSION_RE.match(p)]
+        bad = [p for p in manifest.permissions if not _permission_allowed(p)]
         if bad:
             raise PluginRejected("permissions", f"not allowed: {', '.join(sorted(bad))}")
         self._verify_signature(manifest_bytes, sig_path)

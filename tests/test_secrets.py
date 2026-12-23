@@ -89,3 +89,10 @@ def test_fork_leaves_the_parent_unchanged() -> None:
     assert child.redact_text("parent-value child-value ab") == "[REDACTED] [REDACTED] ab"
     assert parent.redact_text("parent-value child-value") == "[REDACTED] child-value"
     assert parent._values == {"parent-value"}
+
+
+def test_env_var_pattern_rejects_trailing_newline() -> None:
+    from dpe.secrets import _ENV_VAR_PATTERN
+
+    assert _ENV_VAR_PATTERN.fullmatch("DPE_TOKEN")
+    assert _ENV_VAR_PATTERN.fullmatch("DPE_TOKEN\n") is None

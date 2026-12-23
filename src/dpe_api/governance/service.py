@@ -301,7 +301,7 @@ class GovernanceService:
             raise not_found()
         if plan_run.environment_id != environment_id or plan_run.action != RunAction.plan:
             raise _error(
-                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "plan_run_mismatch",
                 "The plan run is not a plan of this environment",
             )
@@ -332,7 +332,7 @@ class GovernanceService:
         if self.ctx.role != Role.admin:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role")
         if not validate_break_glass(reason, self.ctx.role):
-            raise _error(status.HTTP_422_UNPROCESSABLE_ENTITY, "reason_required", "A break-glass reason is required")
+            raise _error(status.HTTP_422_UNPROCESSABLE_CONTENT, "reason_required", "A break-glass reason is required")
         record = self.tenant_repo.change_requests.get(change_request_id)
         if record is None:
             raise not_found()

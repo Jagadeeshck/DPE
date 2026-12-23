@@ -22,7 +22,7 @@ from dpe_store.models import SecretRef
 
 router = APIRouter(prefix="/v1")
 DEFAULT_PROFILE_ID = "default"
-_TICKET_NUMBER = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_TICKET_NUMBER = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 
 
 class ProfileInput(GovernanceProfile):
@@ -74,7 +74,7 @@ class TicketInput(BaseModel):
 
 
 def _unprocessable(code: str, message: str) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail={"code": code, "message": message})
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"code": code, "message": message})
 
 
 def _change_request_body(record: Any, gov: GovernanceService) -> dict[str, Any]:

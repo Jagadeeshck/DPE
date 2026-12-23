@@ -95,7 +95,7 @@ def install_plugin(payload: PluginUpload, ctx: TenantContext = Depends(require(P
             manifest = PluginLoader(trusted_keys).install(target)
     except PluginRejected as exc:
         tenant_repo.audit.append("connector_plugin.rejected", "connector_plugin", "-", {"check": exc.check})
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"code": exc.code, "check": exc.check, "message": exc.detail}) from None
     record = tenant_repo.connector_plugins.record(manifest.id, manifest.platform_id, manifest.version,
                                                   manifest.model_dump(mode="json"), True)

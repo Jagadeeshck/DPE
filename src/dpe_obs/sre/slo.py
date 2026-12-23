@@ -9,7 +9,7 @@ from dpe.tenancy import TenantContext
 from dpe_obs.models import TimeRange
 from dpe_obs.sre.models import Alert, Slo, SloStatus
 
-_WINDOW_RE = re.compile(r"^(\d{1,4})([mhdw])$")
+_WINDOW_RE = re.compile(r"^(\d{1,4})([mhdw])\Z")
 _UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
 
 

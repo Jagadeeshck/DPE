@@ -59,13 +59,13 @@ def put_registration(payload: DataObsRegistrationInput, ctx: TenantContext = Dep
 async def _read_body(request: Request) -> bytes:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
-        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="payload_too_large")
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="payload_too_large")
     chunks: list[bytes] = []
     size = 0
     async for chunk in request.stream():
         size += len(chunk)
         if size > MAX_BODY_BYTES:
-            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="payload_too_large")
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="payload_too_large")
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -97,7 +97,7 @@ async def dataobs_incident_webhook(request: Request, repo=Depends(get_repository
         event = WebhookIncident.model_validate_json(body)
     except ValidationError as exc:
         errors = [{"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()]
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=errors) from None
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors) from None
     check_body_tenant(ctx, event.tenant_id)
     existing = next((i for i in tenant_repo.incidents.list() if i.source_ref == event.incident_id), None)
     if existing is not None:
