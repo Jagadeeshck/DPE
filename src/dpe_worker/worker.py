@@ -1,6 +1,7 @@
 """Worker loop: claim, run, heartbeat, retry with backoff, cancel and recover (state-backend.md invariants 9 to 11)."""
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from datetime import timedelta
@@ -14,6 +15,9 @@ from dpe_store.protocol import Repository, StoreError, TenantRepository
 from dpe_worker.logs import RunLogger
 from dpe_worker.models import INTERNAL_ERROR, Job, JobResult, JobStatus, RetryPolicy, job_context
 from dpe_worker.queue import Clock, JobQueue, utcnow
+
+
+logger = logging.getLogger(__name__)
 
 
 class ScheduledTick(Protocol):
@@ -46,6 +50,7 @@ class Worker:
         self._idle_sleep = idle_sleep
         self._redactor = redactor or Redactor()
         self._scheduled = scheduled
+        self.scheduled_failures = 0
 
     # ---- loop -------------------------------------------------------------------------------------------
     def run_once(self) -> bool:
@@ -78,8 +83,9 @@ class Worker:
             return
         try:
             self._scheduled.maybe_tick()
-        except Exception:  # noqa: BLE001 - scheduled tasks must never stop the job loop
-            pass
+        except Exception as exc:  # noqa: BLE001 - scheduled tasks must never stop the job loop
+            self.scheduled_failures += 1
+            logger.error("scheduled tick failed: %s", self._redactor.scrub_text(type(exc).__name__))
 
     # ---- one job ----------------------------------------------------------------------------------------
     def _process(self, job: Job) -> None:

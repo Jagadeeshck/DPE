@@ -1,0 +1,66 @@
+"""Process entry point for the scheduled worker tasks: access grants, revokes, sweeps and incident clearance.
+
+Run it next to the API (``python -m dpe_worker.scheduled_main``) with ``DPE_DATABASE_URL`` set. This is the only
+process that builds ``AccessService`` with the connector provider and the secret resolver (connector contract
+invariant 4). Secret backends and the Snowflake client are injected by deployment through ``build_scheduled_tasks``.
+"""
+from __future__ import annotations
+import logging
+import os
+import signal
+import threading
+from datetime import timedelta
+from typing import Any, Callable
+
+from dpe.secrets import Redactor, SecretResolver
+from dpe_api.access.connectors import ConnectorProvider, default_provider
+from dpe_api.access.policy import DenyExternalWrite, ExternalWritePolicy
+from dpe_api.access.service import AccessService
+from dpe_api.incidents.notify import NoopSender, NotificationSender, NotificationService
+from dpe_worker.queue import Clock, utcnow
+from dpe_worker.scheduled import DEFAULT_INTERVAL, ScheduledTasks
+
+logger = logging.getLogger(__name__)
+
+
+def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = None,
+                          provider: ConnectorProvider | None = None, write_policy: ExternalWritePolicy | None = None,
+                          sender: NotificationSender | None = None, observation: Any = None, clock: Clock = utcnow,
+                          interval: timedelta = DEFAULT_INTERVAL) -> ScheduledTasks:
+    """Wire ``AccessService`` (provider, resolver, redactor, write policy, notifier) into ``ScheduledTasks``."""
+    resolver = resolver or SecretResolver({}, dev_mode=os.getenv("DPE_DEV_MODE", "false").lower() == "true")
+    redactor = Redactor()
+    notifier = NotificationService(repository, resolver, redactor, sender or NoopSender())
+    service = AccessService(repository, provider or default_provider(), resolver, redactor,
+                            write_policy or DenyExternalWrite(), notifier, clock)
+    return ScheduledTasks(repository, service, observation, clock=clock, interval=interval)
+
+
+def run_forever(tasks: ScheduledTasks, stop: threading.Event, poll_seconds: float = 1.0,
+                on_error: Callable[[Exception], None] | None = None) -> None:
+    """Tick until ``stop`` is set. A failed tick is logged by exception type only and the loop continues."""
+    while not stop.is_set():
+        try:
+            tasks.maybe_tick()
+        except Exception as exc:  # noqa: BLE001 - a broken tick must not end the process
+            logger.error("scheduled tick failed: %s", type(exc).__name__)
+            if on_error is not None:
+                on_error(exc)
+        stop.wait(poll_seconds)
+
+
+def main() -> None:
+    from dpe_store.postgres import PostgresRepository
+
+    url = os.environ.get("DPE_DATABASE_URL")
+    if not url:
+        raise SystemExit("DPE_DATABASE_URL is required")
+    logging.basicConfig(level=logging.INFO)
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: stop.set())
+    run_forever(build_scheduled_tasks(PostgresRepository(url)), stop)
+
+
+if __name__ == "__main__":
+    main()

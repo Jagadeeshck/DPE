@@ -409,7 +409,7 @@ Decided follow-ups are closed. Done on branch `hardening/wave2`:
 - Tenant selection: `GET /v1/me` returns `memberships` (REST API 1.4.0, tenancy 1.3.0, repository 1.7.1 for `UserRepo.get_by_subject`). `TenantSwitcher` is wired in `AppShell`; a selection starts the OIDC flow against that membership's issuer and client id. A membership without an issuer is shown disabled. No route accepts a tenant id to choose scope.
 - SSO bearer: the API accepts the access token only (`aud == oidc_audience`) and rejects ID tokens. The frontend default is `VITE_DPE_OIDC_BEARER=access_token`, and the `VITE_DPE_OIDC_*` variables are in the root `.env.example`.
 Not finished:
-- Nothing builds the worker process with `AccessService` and `ScheduledTasks` yet. Deployment wiring (Helm, entrypoint) is still outstanding.
+- The scheduled worker entry point is `python -m dpe_worker.scheduled_main` (needs `DPE_DATABASE_URL`; connector client and secret backends are injected by deployment through `build_scheduled_tasks`). A Helm template that runs it is still outstanding (`helm/` does not exist yet).
 - Memberships appear only for users that exist in the platform `users` table (matched by id or `idp_subject`). Nothing provisions users from the first OIDC sign-in yet, so an unprovisioned OIDC user sees the active tenant only.
 
 ## Task Dependency Graph
