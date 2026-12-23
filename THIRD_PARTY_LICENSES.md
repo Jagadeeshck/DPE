@@ -19,6 +19,9 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | pg8000 | >=1.31,<2.0 | BSD-3-Clause (PostgreSQL driver for SQLAlchemy, pure Python) |
 | PyJWT[crypto] | >=2.8,<3 | MIT |
 | boto3 | >=1.34,<2.0 | Apache-2.0 (AWS Secrets Manager backend, STS role assumption, S3/DynamoDB state checks; imported lazily; botocore is a transitive Apache-2.0 dependency) |
+| opentelemetry-api | >=1.46,<2.0 | Apache-2.0 (traces, metrics and logs API for control plane telemetry, task 16.2) |
+| opentelemetry-sdk | >=1.46,<2.0 | Apache-2.0 (providers, processors and in-memory exporters; also used in tests) |
+| opentelemetry-exporter-otlp-proto-http | >=1.46,<2.0 | Apache-2.0 (OTLP/HTTP export to the endpoint in `OTEL_EXPORTER_OTLP_*`; pulls in `protobuf`, BSD-3-Clause, and `requests`, Apache-2.0) |
 
 ## Python development and test
 

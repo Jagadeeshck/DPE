@@ -39,6 +39,7 @@ from dpe_api.routes_deployments import router as deployments_router
 from dpe_api.routes_state_backends import router as state_backends_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
+from dpe_api.telemetry import install_telemetry
 from dpe_store import ConflictError, StoreError, TenantSuspendedError
 
 
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(governance_router)
     app.include_router(blueprints_router)
     app.include_router(health_router)
+    install_telemetry(app)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:

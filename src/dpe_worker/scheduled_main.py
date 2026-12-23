@@ -13,6 +13,7 @@ from datetime import timedelta
 from typing import Any, Callable
 
 from dpe.secrets import Redactor, SecretResolver
+from dpe.telemetry import init_telemetry
 from dpe_api.access.connectors import ConnectorProvider, default_provider
 from dpe_api.access.policy import DenyExternalWrite, ExternalWritePolicy
 from dpe_api.access.service import AccessService
@@ -55,7 +56,7 @@ def main() -> None:
     url = os.environ.get("DPE_DATABASE_URL")
     if not url:
         raise SystemExit("DPE_DATABASE_URL is required")
-    logging.basicConfig(level=logging.INFO)
+    init_telemetry("dpe-scheduled-worker")
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())

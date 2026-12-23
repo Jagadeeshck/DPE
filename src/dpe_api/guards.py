@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import Depends, Header, HTTPException, Request, status
 
 from dpe.secrets import AWS_TENANT_PREFIX, name_in_tenant_namespace
+from dpe.telemetry import set_tenant as set_telemetry_tenant
 from dpe.tenancy import Role, TenantContext
 from dpe_api.authn import AuthenticationError, Authenticator
 from dpe_api.dependencies import get_authenticator, get_repository
@@ -52,6 +53,7 @@ def tenant_ctx(request: Request, authorization: str | None = Header(default=None
         ctx = authenticator.authenticate(authorization)
     except AuthenticationError:
         raise unauthorized() from None
+    set_telemetry_tenant(ctx.tenant_id)
     query_tenant = request.query_params.get("tenant_id")
     if query_tenant is not None and query_tenant != ctx.tenant_id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")

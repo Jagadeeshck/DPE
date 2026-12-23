@@ -9,7 +9,9 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from dpe.secrets import Redactor, SecretResolver
+from dpe.telemetry import Telemetry, bind_context, get_telemetry, init_telemetry
 from dpe.tenancy import TenantContext
+from dpe_obs.telemetry import RunTelemetry
 from dpe_store.models import TERMINAL_RUN_STATUSES, DeploymentRun, RunAction, RunStatus
 from dpe_store.protocol import Repository, StoreError, TenantRepository
 from dpe_worker.logs import RunLogger
@@ -36,7 +38,8 @@ class Worker:
                  retry_policy: RetryPolicy | None = None, worker_id: str | None = None, clock: Clock = utcnow,
                  sleep: Callable[[float], None] = time.sleep, heartbeat_interval: float = 10.0,
                  stale_after: float = 60.0, secrets: SecretResolver | None = None, idle_sleep: float = 1.0,
-                 redactor: Redactor | None = None, scheduled: ScheduledTick | None = None) -> None:
+                 redactor: Redactor | None = None, scheduled: ScheduledTick | None = None,
+                 telemetry: Telemetry | None = None, run_telemetry: RunTelemetry | None = None) -> None:
         self.queue = queue
         self.repository = repository
         self.runner = runner
@@ -51,6 +54,9 @@ class Worker:
         self._redactor = redactor or Redactor()
         self._scheduled = scheduled
         self.scheduled_failures = 0
+        self._telemetry = telemetry
+        self._run_telemetry = run_telemetry or RunTelemetry()
+        self._outcome = "failed"
 
     # ---- loop -------------------------------------------------------------------------------------------
     def run_once(self) -> bool:
@@ -68,6 +74,8 @@ class Worker:
         return done
 
     def run_forever(self, stop: threading.Event) -> None:
+        if self._telemetry is None:
+            init_telemetry("dpe-worker")  # JSON logs always; OTLP export only when OTEL_EXPORTER_OTLP_* is set
         self.recover(own_jobs=True)
         next_recovery = self._clock() + timedelta(seconds=self._stale_after / 2)
         while not stop.is_set():
@@ -89,11 +97,36 @@ class Worker:
 
     # ---- one job ----------------------------------------------------------------------------------------
     def _process(self, job: Job) -> None:
+        """Run one claimed job inside a span, with job metrics and log context (tenant_id, run_id)."""
+        telemetry = self._telemetry or get_telemetry()
         ctx = job_context(job)
+        run = self.repository.for_tenant(ctx).runs.get(job.run_id)
+        attributes = {"dpe.tenant": job.tenant_id, "dpe.run_id": job.run_id, "dpe.action": job.action,
+                      "dpe.project": run.project_id if run else "",
+                      "dpe.environment": run.environment_id if run else ""}
+        metric_attributes = {k: v for k, v in attributes.items() if k != "dpe.run_id"}  # run ids are unbounded
+        self._outcome = "failed"
+        started = time.perf_counter()
+        telemetry.jobs["claimed"].add(1, metric_attributes)
+        with bind_context(tenant_id=job.tenant_id, run_id=job.run_id):
+            try:
+                with telemetry.span("dpe.worker.job", {**attributes, "dpe.job_id": job.id,
+                                                       "dpe.attempt": job.attempts}) as span:
+                    try:
+                        self._process_job(job, ctx)
+                    finally:
+                        span.set_attribute("dpe.job.outcome", self._outcome)
+            finally:
+                telemetry.jobs[self._outcome].add(1, metric_attributes)
+                telemetry.job_duration.record(time.perf_counter() - started, {**metric_attributes,
+                                                                              "dpe.job.outcome": self._outcome})
+
+    def _process_job(self, job: Job, ctx: TenantContext) -> None:
         tenant_repo = self.repository.for_tenant(ctx)
         logger = RunLogger(tenant_repo, job.run_id, self._redactor)
         run = tenant_repo.runs.get(job.run_id)
         if run is None or run.status in TERMINAL_RUN_STATUSES:
+            self._outcome = "cancelled"
             self.queue.complete(job.id, JobStatus.cancelled, error="run_not_active")
             return
         if job.cancel_requested:
@@ -102,6 +135,7 @@ class Worker:
         try:
             if run.status == RunStatus.queued:
                 tenant_repo.runs.transition(run.id, RunStatus.running)
+                self._emit(job, run, RunStatus.queued, RunStatus.running)
             elif run.status != RunStatus.running:
                 self.queue.complete(job.id, JobStatus.failed, error="run_not_runnable")
                 return
@@ -121,6 +155,11 @@ class Worker:
             self._finish(job, tenant_repo, run, logger, result)
         except StoreError as exc:  # the run was changed or the tenant suspended while the job ran
             self.queue.complete(job.id, JobStatus.failed, error=type(exc).__name__)
+
+    def _emit(self, job: Job, run: DeploymentRun, from_state: RunStatus, to_state: RunStatus) -> None:
+        """One run-state transition event through the existing ``RunTelemetry`` (it never raises)."""
+        self._run_telemetry.record_transition(job_context(job), run.id, run.project_id, run.environment_id,
+                                              from_state.value, to_state.value)
 
     def _run(self, job: Job, ctx: TenantContext) -> JobResult:
         try:
@@ -144,6 +183,8 @@ class Worker:
         if result.ok:
             outputs = self._redactor.scrub(result.outputs)
             tenant_repo.runs.transition(run.id, RunStatus.succeeded, outputs=outputs)
+            self._outcome = "succeeded"
+            self._emit(job, run, RunStatus.running, RunStatus.succeeded)
             self.queue.complete(job.id, JobStatus.succeeded)
             return
         code = result.error_code or INTERNAL_ERROR
@@ -154,11 +195,14 @@ class Worker:
             delay = self.policy.delay(job.attempts)
             logger.log("warning", f"attempt {job.attempts} failed with {code}; retrying", code=code,
                        attempt=job.attempts, delay_seconds=delay)
+            self._outcome = "retried"
             self.queue.requeue(job.id, delay, error=code)
             return
         logger.log("error", f"run failed with {code}", code=code, attempts=job.attempts,
                    detail=self._redactor.scrub_text(result.message))
         tenant_repo.runs.transition(run.id, RunStatus.failed, error=code)
+        self._outcome = "failed"
+        self._emit(job, run, RunStatus.running, RunStatus.failed)
         self.queue.complete(job.id, JobStatus.failed, error=code)
 
     def _finish_needs_review(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun, logger: RunLogger,
@@ -168,12 +212,16 @@ class Worker:
                    attempts=job.attempts)
         tenant_repo.runs.transition(run.id, RunStatus.interrupted)
         tenant_repo.runs.transition(run.id, RunStatus.needs_review)
+        self._outcome = "needs_review"
+        self._emit(job, run, RunStatus.interrupted, RunStatus.needs_review)
         self.queue.complete(job.id, JobStatus.needs_review, error=code)
 
     def _finish_cancelled(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun,
                           logger: RunLogger) -> None:
         logger.log("warning", "run cancelled")
         tenant_repo.runs.transition(run.id, RunStatus.cancelled)
+        self._outcome = "cancelled"
+        self._emit(job, run, run.status, RunStatus.cancelled)
         self.queue.complete(job.id, JobStatus.cancelled)
 
     # ---- recovery ---------------------------------------------------------------------------------------
