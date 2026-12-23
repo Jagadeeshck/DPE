@@ -51,13 +51,17 @@ Note the project and environment ids.
    ```
    This check is local. It confirms the reference scope matches your tenant and that the secret backend is available.
    It makes no call to AWS and does not compare the account id. Status `active` means those two checks passed, not
-   that the credentials work. A wrong account id shows up only at plan or apply.
+   that the credentials work. DPE never compares the registered account id with the account the credentials resolve to,
+   at verify, plan or apply. Terraform runs in whichever account the credentials belong to.
 4. Register the account (the sandbox account id, as a string) and bind the connection:
    ```bash
    api -X POST $DPE_URL/v1/accounts -d '{"provider_id":"aws","external_id":"<AWS_ACCOUNT_ID>","connection_id":"<CONNECTION_ID>"}'
    api -X POST $DPE_URL/v1/accounts/<ACCOUNT_ID>/verify
    ```
 5. Bind the account to the environment in the console (environment settings).
+6. **Mandatory manual check before the first plan.** Assume the DPE role yourself with the same credentials DPE will use
+   and run `aws sts get-caller-identity`. Confirm the `Account` value equals `<AWS_ACCOUNT_ID>` and is the sandbox
+   account. Do not plan if it differs.
 ## 4. Bootstrap state
 Follow [state-bootstrap.md](state-bootstrap.md) if you have not yet.
 **Gap in this build:** binding a state backend to an environment (`PUT /v1/environments/{id}/state-backend`) and
