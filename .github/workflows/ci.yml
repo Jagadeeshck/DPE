@@ -109,7 +109,7 @@ jobs:
           python -m pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run tests with coverage
-        run: pytest --cov=src --cov-report=xml --cov-report=term tests/ scripts/
+        run: pytest -n auto --dist worksteal --cov=src --cov-report=xml --cov-report=term tests/ scripts/
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v4

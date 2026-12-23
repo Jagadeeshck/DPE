@@ -45,7 +45,7 @@ def test_state_key_equals_the_terraform_adapter_key() -> None:
     assert state_key(t, p, e) == TerraformAdapter.state_key(RenderContext(t, p, e))
 
 
-_UUID = str(uuid.uuid4())
+_UUID = "a1ed0c30-7a51-421f-bf7c-ba1bb49bd877"  # fixed: parametrize ids must match across xdist workers
 BAD_IDS = ["", "..", "a/b", "env-1", "ABCDEF01-0000-0000-0000-000000000000", _UUID.upper(), _UUID + "\n", _UUID + "/",
            _UUID.replace("-", ""), None, 7]
 

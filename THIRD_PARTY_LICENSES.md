@@ -29,6 +29,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 |---|---|---|
 | pytest | >=8.0,<9.0 | MIT |
 | pytest-cov | >=5.0,<6.0 | MIT |
+| pytest-xdist | >=3.5,<4.0 | MIT |
 | hypothesis | >=6.100,<7.0 | MPL-2.0 |
 | httpx | >=0.27,<0.29 | BSD-3-Clause |
 | ansible-lint | >=24.0,<25.0 | GPL-3.0-only (development tool only, not distributed) |

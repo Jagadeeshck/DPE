@@ -5,6 +5,7 @@ so the sibling property files need no ``conftest.py``.
 """
 from __future__ import annotations
 
+import atexit
 import base64
 import hashlib
 import hmac
@@ -38,6 +39,7 @@ PROPERTY_SETTINGS = settings(max_examples=100, deadline=None,
                              suppress_health_check=[HealthCheck.too_slow, HealthCheck.function_scoped_fixture])
 
 _migrated: set[str] = set()
+_repositories: dict[str, Any] = {}
 _migrate_lock = threading.Lock()
 _counter = itertools.count(1)
 
@@ -55,11 +57,14 @@ def open_repo(kind: str) -> Iterator[Any]:
             upgrade(url)
             _migrated.add(url)
     from dpe_store.postgres import PostgresRepository
-    repository = PostgresRepository(url)
-    try:
-        yield repository
-    finally:
-        repository.dispose()
+    with _migrate_lock:
+        # One repository (one connection pool) per process: examples use fresh tenants, so they share no rows,
+        # and a new engine plus SCRAM login for every example cost more than the example itself.
+        if url not in _repositories:
+            _repositories[url] = PostgresRepository(url)
+            atexit.register(_repositories[url].dispose)
+        repository = _repositories[url]
+    yield repository
 
 
 def new_ctx(repo: Any, role: Role = Role.admin, actor_type: ActorType = ActorType.user) -> TenantContext:

@@ -22,7 +22,8 @@ inclusion: always
 Run from the repo root.
 
 - Install: `make install`
-- Python tests: `PYTHONPATH=src pytest tests/` (or `make test`)
+- Python tests: `make test` (parallel with pytest-xdist, `-n auto --dist worksteal`; set `PYTEST_WORKERS=4` to change the count). Serial run: `PYTHONPATH=src pytest tests/ scripts/`
+- Python tests against PostgreSQL: `make test-pg` starts a throwaway `postgres:16` container on a free local port, runs the parallel suite, and removes the container. Manually: set `DPE_TEST_DATABASE_URL` and run `pytest -n auto --dist worksteal tests/ scripts/`. Under xdist, `tests/conftest.py` gives each worker its own database (`<name>_gw0`, `<name>_gw1`, ...), created on demand and migrated once per worker, so workers never share state. The base database named in the URL must exist and the user must be allowed to create databases.
 - Lint: `make lint` (flake8 max line 120, black)
 - Frontend (in `frontend/`): `npm test` (vitest run), `npm run lint` (tsc --noEmit), `npm run build`
 - Terraform check: `terraform fmt -check` and `terraform validate` in each `terraform/<provider>` directory. Do not run `terraform apply` from an agent session.
