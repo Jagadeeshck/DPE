@@ -5,6 +5,10 @@ data owner, the data owner approved and nobody rejected. The requester can never
 plans through the connector, checks the plan against the approved mode and scope, and only then applies it. A
 connector that cannot use the admin credential returns the request to ``approved``. Every state change is audited
 by the repository.
+
+Process split: the API only changes state (``submit``, ``decide``, ``request_revoke``). Everything that builds a
+connector or resolves a secret (``grant_approved``, ``run_grant``, ``process_revoke_requests``, ``sweep``,
+``sweep_suspended``) runs on the worker through ``dpe_worker.scheduled.ScheduledTasks``.
 """
 from __future__ import annotations
 
@@ -44,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 GRANT_JOB_USER = "access-grant-job"
 SCHEDULER_USER = "access-review-scheduler"
+WORKER_USER = "access-worker"
 EXTERNAL_PLATFORM = "external_platform"
 DEFAULT_GRACE_DAYS = 7
 
@@ -81,7 +86,8 @@ def data_owner_of(integration: ConnectorIntegration | None) -> str | None:
 
 
 def is_production(integration: ConnectorIntegration | None) -> bool:
-    return bool(integration and integration.config.get("production") is True)
+    """Production unless the integration explicitly says ``production: false``."""
+    return integration is not None and integration.config.get("production") is not False
 
 
 def _days_setting(settings: dict[str, Any], key: str) -> int | None:
@@ -106,6 +112,11 @@ class AccessService:
         self.write_policy = write_policy
         self.notifier = notifier
         self.clock = clock
+
+    def for_job(self) -> AccessService:
+        """A copy with its own redactor fork, so one worker job never shares scrubbing state with another."""
+        return AccessService(self.repository, self.provider, self.resolver, self.redactor.fork(), self.write_policy,
+                             self.notifier, self.clock)
 
     # -- helpers -----------------------------------------------------------------------------------------------------
     def _settings(self, ctx: TenantContext) -> dict[str, Any]:
@@ -168,7 +179,7 @@ class AccessService:
         if integration is None:
             return None
         try:
-            connector = self.provider.build(record.platform_id, integration.config)
+            connector = self.provider.preview(record.platform_id, integration.config)
             request = self._model(ctx.tenant_id, record, self.clock() + delta)
             plan = connector.plan_grant(request)
             if check_plan_bounds(request, plan):
@@ -183,6 +194,8 @@ class AccessService:
     # -- decisions ---------------------------------------------------------------------------------------------------
     def decide(self, ctx: TenantContext, request_id: str, decision: Literal["approved", "rejected"],
                comment: str = "") -> AccessRequestRecord:
+        if ctx.actor_type == ActorType.agent:
+            raise AccessError(403, "agents_cannot_approve", "Agents cannot approve or reject access requests")
         tenant_repo = self.repository.for_tenant(ctx)
         record = tenant_repo.access_requests.get(request_id)
         if record is None:
@@ -213,6 +226,7 @@ class AccessService:
         if status == "rejected":
             reason = comment or f"Rejected by the {kind.replace('_', ' ')}"
             rejected = tenant_repo.access_requests.set_state(request_id, "rejected", reason=reason, decided_at=now)
+            tenant_repo.access_notices.create(record.requested_by, request_id, "rejected", reason)
             self.notifier.notify(ctx, "access_request.rejected", {
                 "request_id": request_id, "platform_id": record.platform_id, "requested_by": record.requested_by,
                 "decided_by": ctx.user_id, "reason": reason})
@@ -339,6 +353,89 @@ class AccessService:
         except ConnectorError as exc:
             raise AccessError(502, self._code(exc), "The platform did not accept the revocation") from None
         return tenant_repo.access_requests.get(request_id)
+
+    def request_revoke(self, ctx: TenantContext, request_id: str) -> AccessRequestRecord:
+        """API path of revoke: authorize and mark the grant. The worker removes the permissions on the platform."""
+        tenant_repo = self.repository.for_tenant(ctx)
+        record = tenant_repo.access_requests.get(request_id)
+        if record is None:
+            raise AccessNotFound()
+        if ctx.user_id != record.requested_by and ctx.role not in (Role.approver, Role.admin):
+            raise AccessError(403, "insufficient_role", "Only the requester, an approver or an admin can revoke")
+        grant = tenant_repo.access_grants.get_by_request(request_id)
+        if record.state not in ("active", "review_due") or grant is None:
+            raise AccessError(409, "invalid_state", f"The request is {record.state}, only active grants can be revoked")
+        try:
+            tenant_repo.access_grants.request_revoke(grant.id)
+        except InvalidTransitionError:
+            raise AccessError(409, "invalid_state", "The grant can no longer be revoked") from None
+        return tenant_repo.access_requests.get(request_id) or record
+
+    # -- worker tasks (connector code and secret resolution run only here) -------------------------------------------
+    def grant_approved(self, ctx: TenantContext) -> int:
+        """Grant every ``approved`` request. This is also the retry after ``ConnectorUnavailable``, which puts the
+        request back to ``approved``. Returns how many requests reached ``active``."""
+        tenant_repo = self.repository.for_tenant(ctx)
+        done = 0
+        for record in tenant_repo.access_requests.list("approved"):
+            result = self.run_grant(ctx, record.id)
+            if result is not None and result.state == "active":
+                done += 1
+        return done
+
+    def process_revoke_requests(self, ctx: TenantContext) -> int:
+        """End the grants whose revoke was requested through the API. A connector failure is audited and retried on
+        the next tick. Returns how many grants were revoked."""
+        tenant_repo = self.repository.for_tenant(ctx)
+        now = self.clock()
+        done = 0
+        for state in ("active", "review_due"):
+            for grant in tenant_repo.access_grants.list(state):
+                if grant.revoke_requested_at is None:
+                    continue
+                try:
+                    self._end_grant(ctx, tenant_repo, grant, "revoked", now)
+                except ConnectorError as exc:
+                    tenant_repo.audit.append("access_grant.revoke_failed", "access_grant", grant.id,
+                                             {"reason": self._code(exc)})
+                    continue
+                done += 1
+        return done
+
+    def sweep_suspended(self, ctx: TenantContext, now: datetime | None = None) -> SweepResult:
+        """Suspended tenants: only remove permissions that are expired, unreviewed past the deadline or requested
+        for revocation. The platform revoke is the effect; the store cannot be written while suspended, so the
+        decision is recorded as one audit event per grant (``access_grant.suspended_revoked``) by the system job.
+        The grant rows catch up on the first sweep after reinstatement."""
+        now = now or self.clock()
+        tenant_repo = self.repository.for_tenant(ctx)
+        result = SweepResult()
+        for grant in [*tenant_repo.access_grants.list("active"), *tenant_repo.access_grants.list("review_due")]:
+            if grant.expires_at <= now:
+                decision = "expired"
+            elif grant.state == "review_due" and grant.review_deadline is not None and grant.review_deadline <= now:
+                decision = "unreviewed"
+            elif grant.revoke_requested_at is not None:
+                decision = "revoke_requested"
+            else:
+                continue
+            if any(e.action == "access_grant.suspended_revoked"
+                   for e in tenant_repo.audit.list("access_grant", grant.id)):
+                continue
+            try:
+                self._revoke_on_platform(ctx, tenant_repo, grant)
+            except ConnectorError as exc:
+                tenant_repo.audit.append("access_grant.revoke_failed", "access_grant", grant.id,
+                                         {"reason": self._code(exc), "tenant_suspended": True})
+                result.failed += 1
+                continue
+            tenant_repo.audit.append("access_grant.suspended_revoked", "access_grant", grant.id,
+                                     {"decision": decision, "platform_id": grant.platform_id})
+            if decision == "expired":
+                result.expired += 1
+            else:
+                result.revoked += 1
+        return result
 
     def complete_review(self, ctx: TenantContext, grant_id: str) -> AccessGrantRecord:
         tenant_repo = self.repository.for_tenant(ctx)

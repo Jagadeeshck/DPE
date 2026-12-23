@@ -35,7 +35,10 @@ def test_full_flow_grant_registers_resource_and_revoke_restores_platform(world: 
     assert [r.id for r in resources] == [grant["resource_id"]]
     assert world.platform.snapshot() != before
     resp = world.client.post(f"/v1/access-requests/{request_id}/revoke", headers=world.headers("a", "builder"))
-    assert resp.status_code == 200 and resp.json()["state"] == "revoked"
+    assert resp.status_code == 200 and resp.json()["state"] == "active"  # marked only, the worker acts next
+    assert world.platform.snapshot() != before
+    world.tick()
+    assert world.get_request(request_id)["state"] == "revoked"
     assert world.platform.snapshot() == before
     assert world.client.get("/v1/access-grants?state=revoked", headers=world.headers("a")).json()[0]["id"] == grant_id
 
@@ -205,12 +208,15 @@ def test_revoke_by_requester_and_by_approver_but_not_by_others(world: World) -> 
                              headers=world.headers("a", "viewer")).status_code == 403
     assert world.client.post(f"/v1/access-requests/{request_id}/revoke",
                              headers=world.headers("a", "builder")).status_code == 200
+    assert world.platform.snapshot() != before
+    world.tick()
     assert world.platform.snapshot() == before
     again = world.client.post(f"/v1/access-requests/{request_id}/revoke", headers=world.headers("a", "builder"))
     assert again.status_code == 409
     other_id, _ = world.active_grant()
     assert world.client.post(f"/v1/access-requests/{other_id}/revoke",
                              headers=world.headers("a", "approver")).status_code == 200
+    world.tick()
     assert world.platform.snapshot() == before
 
 
@@ -219,8 +225,11 @@ def test_revoke_when_connector_unavailable_keeps_the_grant(world: World) -> None
     request_id, _ = world.active_grant()
     world.backend.values.clear()
     resp = world.client.post(f"/v1/access-requests/{request_id}/revoke", headers=world.headers("a", "builder"))
-    assert resp.status_code == 503 and resp.json()["detail"]["code"] == "connector_unavailable"
+    assert resp.status_code == 200 and resp.json()["state"] == "active"
+    world.tick()  # the worker cannot use the credential: the grant stays active and the failure is audited
     assert world.get_request(request_id)["state"] == "active"
+    tenant_repo = world.repo.for_tenant(_ctx(world, "a"))
+    assert "access_grant.revoke_failed" in [e.action for e in tenant_repo.audit.list()]
 
 
 def test_review_needs_a_due_grant_and_an_approver(world: World) -> None:

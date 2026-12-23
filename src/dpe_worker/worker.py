@@ -16,6 +16,11 @@ from dpe_worker.models import INTERNAL_ERROR, Job, JobResult, JobStatus, RetryPo
 from dpe_worker.queue import Clock, JobQueue, utcnow
 
 
+class ScheduledTick(Protocol):
+    """Interval tasks that are not run-based jobs (``dpe_worker.scheduled.ScheduledTasks``)."""
+    def maybe_tick(self) -> object: ...
+
+
 class JobRunner(Protocol):
     def run(self, job: Job, ctx: TenantContext, secrets: SecretResolver) -> JobResult: ...
 
@@ -27,7 +32,7 @@ class Worker:
                  retry_policy: RetryPolicy | None = None, worker_id: str | None = None, clock: Clock = utcnow,
                  sleep: Callable[[float], None] = time.sleep, heartbeat_interval: float = 10.0,
                  stale_after: float = 60.0, secrets: SecretResolver | None = None, idle_sleep: float = 1.0,
-                 redactor: Redactor | None = None) -> None:
+                 redactor: Redactor | None = None, scheduled: ScheduledTick | None = None) -> None:
         self.queue = queue
         self.repository = repository
         self.runner = runner
@@ -40,6 +45,7 @@ class Worker:
         self._secrets = secrets or SecretResolver()
         self._idle_sleep = idle_sleep
         self._redactor = redactor or Redactor()
+        self._scheduled = scheduled
 
     # ---- loop -------------------------------------------------------------------------------------------
     def run_once(self) -> bool:
@@ -60,11 +66,20 @@ class Worker:
         self.recover(own_jobs=True)
         next_recovery = self._clock() + timedelta(seconds=self._stale_after / 2)
         while not stop.is_set():
+            self._tick_scheduled()
             if not self.run_once():
                 self._sleep(self._idle_sleep)
             if self._clock() >= next_recovery:
                 self.recover()
                 next_recovery = self._clock() + timedelta(seconds=self._stale_after / 2)
+
+    def _tick_scheduled(self) -> None:
+        if self._scheduled is None:
+            return
+        try:
+            self._scheduled.maybe_tick()
+        except Exception:  # noqa: BLE001 - scheduled tasks must never stop the job loop
+            pass
 
     # ---- one job ----------------------------------------------------------------------------------------
     def _process(self, job: Job) -> None:

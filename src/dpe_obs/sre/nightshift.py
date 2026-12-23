@@ -73,6 +73,7 @@ class NightShiftScheduler:
     notifier: Notifier
     audit: AuditSink
     repo: Any
+    triage: Any = None  # ``StoreTriage`` for persistent reservations; defaults to ``repo.triage`` (in memory)
 
     def tick(self, now: datetime) -> TickResult:
         result = TickResult()
@@ -82,19 +83,38 @@ class NightShiftScheduler:
             if self.repo.get_shift_start() is None:
                 self.repo.set_shift_start(now)
             for incident in self.incidents.list():
-                if _state(incident) == "open" and self.repo.triage.get(incident.id) is None:
-                    self._triage(incident, now)
-                    result.triaged.append(incident.id)
+                if _state(incident) == "open" and self._triage_store().get(incident.id) is None:
+                    if self._triage(incident, now):
+                        result.triaged.append(incident.id)
             return result
         start = self.repo.get_shift_start()
         if start is not None:
-            report = build_handover(start, now, self.repo.triage.list(), self.incidents.list())
+            report = build_handover(start, now, self._triage_store().list(), self.incidents.list())
             result.handover = self.repo.handover_reports.create(report)
             self.repo.set_shift_start(None)
         return result
 
     # -- one incident -----------------------------------------------------------------------------------------
-    def _triage(self, incident: Any, now: datetime) -> None:
+    def _triage_store(self) -> Any:
+        return self.triage if self.triage is not None else self.repo.triage
+
+    def _reserve(self, incident: Any, now: datetime) -> bool:
+        """Claim the incident before anything is enqueued. False when it is already triaged or reserved."""
+        store = self._triage_store()
+        reserve = getattr(store, "reserve", None)
+        if reserve is not None:
+            return bool(reserve(incident.id, now))
+        if store.get(incident.id) is not None:
+            return False
+        store.create(TriageRecord(id=incident.id, triaged_at=now, summary="reserved"))
+        return True
+
+    def _triage(self, incident: Any, now: datetime) -> bool:
+        """Returns False when another tick already holds the reservation. The reservation is written before the
+        runbook is enqueued; an audit or notification failure afterwards leaves it in place, so the next tick
+        cannot enqueue the same incident again."""
+        if not self._reserve(incident, now):
+            return False
         ctx = self.ctx
         suspended = ctx.is_suspended
         causes = [] if suspended else self._analyze(incident, now)
@@ -194,7 +214,7 @@ class NightShiftScheduler:
             except Exception as exc:  # noqa: BLE001 - a notification failure becomes a pending decision
                 logger.warning("notification failed (%s): %s", type(exc).__name__, _REDACTOR.scrub_text(str(exc)))
                 pending.append(f"incident {incident.id}: notification to {recipient} failed, contact them directly")
-        self.repo.triage.create(
+        self._triage_store().create(
             TriageRecord(
                 id=incident.id,
                 triaged_at=now,
@@ -204,6 +224,7 @@ class NightShiftScheduler:
                 pending_decisions=pending,
             )
         )
+        return True
 
     def _analyze(self, incident: Any, now: datetime) -> list[dict[str, Any]]:
         evidence = self._evidence(incident, now)

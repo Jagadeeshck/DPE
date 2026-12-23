@@ -33,7 +33,8 @@ def test_bad_signature_is_401_with_one_security_event_and_no_incident(world) -> 
     assert bad.json() == missing.json() == unknown.json()
     assert _incidents(world, "a") == []
     events = _audit(world, "a", "security.webhook_signature_invalid")
-    assert len(events) == 2  # bad and missing signatures for a known registration; unknown registration has no tenant
+    # bad and missing signatures for a known registration share one throttle window: one event, not two
+    assert len(events) == 1
     assert all(e.metadata == {} for e in events)
 
 

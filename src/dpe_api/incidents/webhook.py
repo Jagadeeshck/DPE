@@ -6,7 +6,8 @@ bad signature give the same 401 body.
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -16,6 +17,7 @@ from dpe.tenancy import ActorType, Role, TenantContext
 from dpe_api.dependencies import get_redactor, get_repository, get_secret_resolver
 from dpe_api.guards import Permission, check_body_tenant, require, unauthorized
 from dpe_api.incidents.bodies import incident_body
+from dpe_api.incidents.dependencies import get_clock
 from dpe_api.incidents.notify import NotificationService, get_notification_service
 from dpe_api.incidents.signature import verify
 from dpe_store import StoreError
@@ -27,6 +29,7 @@ MAX_BODY_BYTES = 256 * 1024
 REGISTRATION_HEADER = "x-dpe-registration"
 SIGNATURE_HEADER = "x-dpe-signature"
 WEBHOOK_ACTOR = "dataobs-webhook"
+INVALID_SIGNATURE_WINDOW_SECONDS = 300
 
 
 class DataObsRegistrationInput(BaseModel):
@@ -70,11 +73,27 @@ async def _read_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+def _audit_invalid_signature(tenant_repo: Any, registration_id: str, now: datetime) -> None:
+    """At most one audit event per registration and window: the counter lives in the store, so it holds across
+    processes. A suspended tenant cannot be written to; the 401 still goes out."""
+    seconds = INVALID_SIGNATURE_WINDOW_SECONDS
+    stamp = int(now.astimezone(timezone.utc).timestamp()) // seconds * seconds
+    window_start = datetime.fromtimestamp(stamp, tz=timezone.utc)
+    try:
+        count = tenant_repo.webhook_throttle.hit(registration_id, window_start)
+        if count == 1:
+            tenant_repo.audit.append("security.webhook_signature_invalid", "dataobs_registration", registration_id, {})
+            tenant_repo.webhook_throttle.prune(window_start - timedelta(seconds=seconds * 12))
+    except StoreError:
+        pass
+
+
 @router.post("/hooks/dataobs/incidents", status_code=status.HTTP_202_ACCEPTED)
 async def dataobs_incident_webhook(request: Request, repo=Depends(get_repository),
                                    resolver: SecretResolver = Depends(get_secret_resolver),
                                    redactor: Redactor = Depends(get_redactor),
-                                   notifier: NotificationService = Depends(get_notification_service)) -> dict[str, Any]:
+                                   notifier: NotificationService = Depends(get_notification_service),
+                                   clock: Callable[[], datetime] = Depends(get_clock)) -> dict[str, Any]:
     body = await _read_body(request)
     registration_id = request.headers.get(REGISTRATION_HEADER, "")
     registration = repo.platform.dataobs_registrations.get(registration_id) if registration_id else None
@@ -88,10 +107,7 @@ async def dataobs_incident_webhook(request: Request, repo=Depends(get_repository
         raise unauthorized() from None
     tenant_repo = repo.for_tenant(ctx)
     if not verify(key, body, request.headers.get(SIGNATURE_HEADER)):
-        try:
-            tenant_repo.audit.append("security.webhook_signature_invalid", "dataobs_registration", registration.id, {})
-        except StoreError:
-            pass  # a suspended tenant cannot be written to; the 401 still goes out
+        _audit_invalid_signature(tenant_repo, registration.id, clock())
         raise unauthorized()
     try:
         event = WebhookIncident.model_validate_json(body)
@@ -99,14 +115,13 @@ async def dataobs_incident_webhook(request: Request, repo=Depends(get_repository
         errors = [{"loc": e.get("loc"), "type": e.get("type")} for e in exc.errors()]
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors) from None
     check_body_tenant(ctx, event.tenant_id)
-    existing = next((i for i in tenant_repo.incidents.list() if i.source_ref == event.incident_id), None)
-    if existing is not None:
-        return incident_body(existing, redactor)
     environment_id = None
     if event.environment_id and tenant_repo.environments.get(event.environment_id) is not None:
         environment_id = event.environment_id
-    incident = tenant_repo.incidents.create(event.severity, redactor.redact_text(event.title), event.resource_id,
-                                            event.incident_id, environment_id)
+    incident, created = tenant_repo.incidents.create_or_get(
+        event.severity, redactor.redact_text(event.title), event.resource_id, event.incident_id, environment_id)
+    if not created:
+        return incident_body(incident, redactor)
     notifier.notify(ctx, "incident.opened", {"incident_id": incident.id, "severity": incident.severity,
                                              "title": incident.title})
     return incident_body(incident, redactor)

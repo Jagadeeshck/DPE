@@ -646,3 +646,71 @@ def test_handover_report_has_the_notice_and_only_incidents_triaged_in_the_period
     assert content.notice == notice() and content.notice.startswith("Copyright (c)")
     assert rig.sre.for_tenant(rig.ctx).handover_reports.get(report.id) is not None
     assert scheduler.tick(DAY + timedelta(hours=1)).handover is None  # one report per shift
+
+
+# --- hardening wave 2: reservation before enqueue --------------------------------------------------------------------
+class _FailingAudit:
+    """Audit sink whose first ``nightshift.runbook.enqueued`` append fails after the job was queued."""
+
+    def __init__(self, inner):
+        self.inner, self.failed = inner, False
+
+    def append(self, action, resource_type, resource_id, metadata):
+        if action == "nightshift.runbook.enqueued" and not self.failed:
+            self.failed = True
+            raise RuntimeError("audit store unavailable")
+        return self.inner.append(action, resource_type, resource_id, metadata)
+
+
+def _failing_audit_scheduler(rig, **extra):
+    scheduler = rig.scheduler()
+    scheduler.audit = _FailingAudit(rig.view.audit)
+    for key, value in extra.items():
+        setattr(scheduler, key, value)
+    return scheduler
+
+
+def test_night_shift_audit_failure_after_reservation_never_enqueues_twice():
+    rig = Rig()
+    rig.grant(max_uses=5)
+    scheduler = _failing_audit_scheduler(rig)
+    with pytest.raises(RuntimeError):
+        scheduler.tick(NIGHT)
+    assert len(rig.queue.jobs) == 1
+    scheduler.tick(NIGHT + timedelta(minutes=5))
+    assert len(rig.queue.jobs) == 1
+    assert rig.sre_view.triage.get(rig.incident.id) is not None
+
+
+def test_night_shift_reserves_in_the_store_before_enqueue_and_never_enqueues_twice():
+    from dpe_obs.sre.triage_store import StoreTriage
+    rig = Rig()
+    rig.grant(max_uses=5)
+    seen = []
+    original = rig.queue.enqueue_runbook
+
+    def enqueue(ctx, job):
+        seen.append(rig.view.triage.get(job.incident_id))
+        return original(ctx, job)
+    rig.queue.enqueue_runbook = enqueue
+    scheduler = _failing_audit_scheduler(rig, triage=StoreTriage(rig.view.triage))
+    with pytest.raises(RuntimeError):
+        scheduler.tick(NIGHT)
+    assert [e.state if e else None for e in seen] == ["reserved"]  # reservation existed before the enqueue
+    scheduler.tick(NIGHT + timedelta(minutes=5))
+    assert len(rig.queue.jobs) == 1
+    assert rig.view.triage.get(rig.incident.id).state == "reserved"
+    healthy = rig.scheduler()
+    healthy.triage = StoreTriage(rig.view.triage)
+    assert healthy.tick(NIGHT + timedelta(minutes=10)).triaged == []
+
+
+def test_night_shift_second_scheduler_cannot_take_a_reserved_incident():
+    from dpe_obs.sre.triage_store import StoreTriage
+    rig = Rig()
+    rig.grant(max_uses=5)
+    store = StoreTriage(rig.view.triage)
+    assert store.reserve(rig.incident.id, NIGHT) is True
+    scheduler = rig.scheduler()
+    scheduler.triage = store
+    assert scheduler.tick(NIGHT).triaged == [] and rig.queue.jobs == []

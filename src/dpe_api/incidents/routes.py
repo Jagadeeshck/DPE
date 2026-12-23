@@ -29,6 +29,7 @@ from dpe_api.quotas import check_quota
 from dpe_api.routes_deployments import _blueprint_body, _conflict, _run_body, mask
 from dpe_api.tenant_state import TenantState
 from dpe_obs.models import TimeRange
+from dpe_store import StoreError
 from dpe_store.models import IncidentState
 
 router = APIRouter(prefix="/v1")
@@ -176,27 +177,42 @@ def select_remediation(incident_id: str, remediation_id: str, background_tasks: 
         raise not_found()
     if remediation.state != "proposed":
         raise _conflict("remediation_already_selected", "This remediation was already selected")
-    latest = tenant_repo.blueprints.latest(environment.id)
-    stale = _conflict("remediation_stale", "The blueprint changed since the proposal; request new proposals")
-    if latest is None or latest.version != remediation.base_blueprint_version:
-        raise stale
+    claimed = tenant_repo.remediations.claim_selected(remediation.id)
+    if claimed is None:
+        raise _conflict("remediation_already_selected", "This remediation was already selected")
     try:
-        components = apply_blueprint_diff(latest.components, remediation.blueprint_diff)
-    except StaleDiffError:
-        raise stale from None
-    except DiffError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                            detail={"code": "invalid_remediation_diff", "message": str(exc)}) from None
-    precheck(tenant_repo, environment)
-    blueprint = tenant_repo.blueprints.create_version(latest.project_id, environment.id, components,
-                                                      latest.constraints)
-    if blueprint is None:
-        raise not_found()
-    run = start_plan_run(tenant_repo, ctx, state, redactor, runner, background_tasks, blueprint, environment,
-                         incident_id=incident.id)
-    selected = tenant_repo.remediations.mark_selected(remediation.id, run.id, blueprint.id) or remediation
+        latest = tenant_repo.blueprints.latest(environment.id)
+        stale = _conflict("remediation_stale", "The blueprint changed since the proposal; request new proposals")
+        if latest is None or latest.version != remediation.base_blueprint_version:
+            raise stale
+        try:
+            components = apply_blueprint_diff(latest.components, remediation.blueprint_diff)
+        except StaleDiffError:
+            raise stale from None
+        except DiffError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail={"code": "invalid_remediation_diff", "message": str(exc)}) from None
+        precheck(tenant_repo, environment)
+        blueprint = tenant_repo.blueprints.create_version(latest.project_id, environment.id, components,
+                                                          latest.constraints)
+        if blueprint is None:
+            raise not_found()
+        run = start_plan_run(tenant_repo, ctx, state, redactor, runner, background_tasks, blueprint, environment,
+                             incident_id=incident.id)
+        selected = tenant_repo.remediations.finalize_selected(remediation.id, run.id, blueprint.id) or claimed
+    except BaseException:
+        _release_claim(tenant_repo, remediation.id)
+        raise
     return {"remediation": remediation_body(selected, redactor), "blueprint": _blueprint_body(blueprint, redactor),
             "run": _run_body(run, state, redactor)}
+
+
+def _release_claim(tenant_repo: Any, remediation_id: str) -> None:
+    """Give the claim back when no plan run was created, so the proposal can be selected again."""
+    try:
+        tenant_repo.remediations.release_claim(remediation_id)
+    except StoreError:
+        pass  # the claim already carries a run (or the tenant was suspended): nothing to compensate
 
 
 @router.post("/incidents/{incident_id}/evaluate-clearance")

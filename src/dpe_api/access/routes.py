@@ -3,13 +3,16 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from dpe.tenancy import TenantContext
 from dpe_api.access.connectors import ConnectorProvider, InvalidIntegrationConfig
 from dpe_api.access.dependencies import get_access_service, get_connector_provider
-from dpe_api.access.schemas import AccessRequestIn, DecisionIn, IntegrationIn, grant_view, request_view
-from dpe_api.access.service import AccessError, AccessNotFound, AccessService, data_owner_of, system_ctx
+from dpe_api.access.schemas import (
+    AccessRequestIn, DecisionIn, IntegrationIn, NoticeReadIn, grant_view, notice_view, production_flag_error,
+    request_view,
+)
+from dpe_api.access.service import AccessError, AccessNotFound, AccessService, data_owner_of
 from dpe_api.dependencies import get_repository
 from dpe_api.guards import Permission, check_body_tenant, not_found, require
 from dpe_api.routes_deployments import _plaintext_secret_paths
@@ -66,10 +69,11 @@ def put_integration(platform: str, payload: IntegrationIn, ctx: TenantContext = 
     owner = config.get("data_owner")
     if owner is not None and not (isinstance(owner, str) and 0 < len(owner) <= 255):
         raise _unprocessable("invalid_data_owner", "data_owner must be a user id string")
-    if "production" in config and not isinstance(config["production"], bool):
-        raise _unprocessable("invalid_production_flag", "production must be true or false")
+    flag_error = production_flag_error(config)
+    if flag_error is not None:
+        raise _unprocessable("invalid_production_flag", flag_error)
     try:
-        provider.build(platform, config)
+        provider.validate_config(platform, config)
     except InvalidIntegrationConfig as exc:
         raise _unprocessable("invalid_integration_config", str(exc)) from None
     repo.for_tenant(ctx).connector_integrations.put(platform, payload.admin_ref, config)
@@ -103,34 +107,34 @@ def get_access_request(request_id: str, ctx: TenantContext = Depends(require(Per
     return request_view(record)
 
 
-def _decide(request_id: str, decision: str, payload: DecisionIn | None, background_tasks: BackgroundTasks,
-            ctx: TenantContext, service: AccessService) -> dict[str, Any]:
+def _decide(request_id: str, decision: str, payload: DecisionIn | None, ctx: TenantContext,
+            service: AccessService) -> dict[str, Any]:
+    """Records the decision only. The worker grants an approved request on its next tick."""
     body = payload or DecisionIn()
     check_body_tenant(ctx, body.tenant_id)
     record = _run(lambda: service.decide(ctx, request_id, decision, body.comment))  # type: ignore[arg-type]
-    if record.state == "approved":
-        background_tasks.add_task(service.run_grant, system_ctx(ctx.tenant_id, ctx.tenant_status), request_id)
     return request_view(record)
 
 
 @router.post("/access-requests/{request_id}/approve")
-def approve_access_request(request_id: str, background_tasks: BackgroundTasks, payload: DecisionIn | None = None,
+def approve_access_request(request_id: str, payload: DecisionIn | None = None,
                            ctx: TenantContext = Depends(require(Permission.read)),
                            service: AccessService = Depends(get_access_service)) -> dict[str, Any]:
-    return _decide(request_id, "approved", payload, background_tasks, ctx, service)
+    return _decide(request_id, "approved", payload, ctx, service)
 
 
 @router.post("/access-requests/{request_id}/reject")
-def reject_access_request(request_id: str, background_tasks: BackgroundTasks, payload: DecisionIn | None = None,
+def reject_access_request(request_id: str, payload: DecisionIn | None = None,
                           ctx: TenantContext = Depends(require(Permission.read)),
                           service: AccessService = Depends(get_access_service)) -> dict[str, Any]:
-    return _decide(request_id, "rejected", payload, background_tasks, ctx, service)
+    return _decide(request_id, "rejected", payload, ctx, service)
 
 
 @router.post("/access-requests/{request_id}/revoke")
 def revoke_access_request(request_id: str, ctx: TenantContext = Depends(require(Permission.read)),
                           service: AccessService = Depends(get_access_service)) -> dict[str, Any]:
-    return request_view(_run(lambda: service.revoke(ctx, request_id)))
+    """Marks the grant for revocation. The worker removes the permissions and records the end state."""
+    return request_view(_run(lambda: service.request_revoke(ctx, request_id)))
 
 
 @router.get("/access-grants")
@@ -146,3 +150,24 @@ def review_access_grant(grant_id: str, payload: DecisionIn | None = None,
                         service: AccessService = Depends(get_access_service)) -> dict[str, Any]:
     check_body_tenant(ctx, payload.tenant_id if payload else None)
     return grant_view(_run(lambda: service.complete_review(ctx, grant_id)))
+
+
+@router.get("/access-notices")
+def list_access_notices(unread_only: bool = Query(default=False),
+                        ctx: TenantContext = Depends(require(Permission.read)),
+                        repo=Depends(get_repository)) -> list[dict[str, Any]]:
+    """The caller's own notices only (for example a rejected access request)."""
+    return [notice_view(n) for n in repo.for_tenant(ctx).access_notices.list_for_user(ctx.user_id, unread_only)]
+
+
+@router.post("/access-notices/{notice_id}/read")
+def mark_access_notice_read(notice_id: str, payload: NoticeReadIn | None = None,
+                            ctx: TenantContext = Depends(require(Permission.read)),
+                            repo=Depends(get_repository)) -> dict[str, Any]:
+    check_body_tenant(ctx, payload.tenant_id if payload else None)
+    tenant_repo = repo.for_tenant(ctx)
+    own = next((n for n in tenant_repo.access_notices.list_for_user(ctx.user_id) if n.id == notice_id), None)
+    updated = tenant_repo.access_notices.mark_read(notice_id) if own is not None else None
+    if updated is None:
+        raise not_found()
+    return notice_view(updated)

@@ -96,6 +96,8 @@ class DeliveryWebhookIngestor:
         normalizer = NORMALIZERS.get(source)
         if normalizer is None:
             return WebhookOutcome(status_code=404, accepted=False, reason="unknown_source")
+        if len(body) > MAX_WEBHOOK_BYTES:  # before any secret is resolved or HMAC computed
+            return WebhookOutcome(status_code=422, accepted=False, reason="payload_too_large")
         lowered = {str(k).lower(): v for k, v in headers.items()}
         signature = next((lowered[h] for h in SIGNATURE_HEADERS if h in lowered), None)
         if signature is None:
@@ -107,8 +109,6 @@ class DeliveryWebhookIngestor:
             return self._reject(ctx, source, "invalid_signature")
         if ctx.is_suspended:
             return WebhookOutcome(status_code=403, accepted=False, reason="tenant_suspended")
-        if len(body) > MAX_WEBHOOK_BYTES:
-            return WebhookOutcome(status_code=422, accepted=False, reason="payload_too_large")
         try:
             payload = json.loads(body)
             if not isinstance(payload, dict):

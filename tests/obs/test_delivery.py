@@ -466,3 +466,15 @@ def test_import_findings_ignores_tenant_in_body():
     ingestor, indexer, _ = build()
     ingestor.import_findings(ctx(), {**SARIF, "tenant_id": TENANT_B}, "orders")
     assert {doc["dpe.tenant"] for _, doc, _ in indexer.items} == {TENANT_A}
+
+
+def test_oversized_body_is_rejected_before_any_hmac_is_computed(monkeypatch):
+    import dpe_obs.delivery.webhook as webhook_module
+    ingestor, indexer, audit = build()
+    computed = []
+    monkeypatch.setattr(webhook_module, "verify_signature", lambda *a, **k: computed.append(a) or True)
+    monkeypatch.setattr(webhook_module, "sign_body", lambda *a, **k: computed.append(a) or "")
+    body = b"x" * (webhook_module.MAX_WEBHOOK_BYTES + 1)
+    outcome = ingestor.handle(ctx(), "github", body, {"X-DPE-Signature": "sha256=" + "0" * 64})
+    assert (outcome.status_code, outcome.accepted, outcome.reason) == (422, False, "payload_too_large")
+    assert computed == [] and indexer.items == [] and audit.events == []

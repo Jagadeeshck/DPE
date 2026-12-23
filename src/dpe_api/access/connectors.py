@@ -75,12 +75,25 @@ class ConnectorProvider:
         except KeyError:
             raise UnknownPlatform(platform_id) from None
 
-    def build(self, platform_id: str, config: Mapping[str, Any]) -> Connector:
-        """A connector for one tenant. Raises ``UnknownPlatform`` or ``InvalidIntegrationConfig``."""
+    def _factory(self, platform_id: str) -> ConnectorFactory:
         factory = self._factories.get(platform_id)
         if factory is None:
             raise UnknownPlatform(platform_id)
-        return factory(dict(config))
+        return factory
+
+    def build(self, platform_id: str, config: Mapping[str, Any]) -> Connector:
+        """A connector for one tenant, used to execute grants, revokes and sweeps. Only the worker calls this.
+        Raises ``UnknownPlatform`` or ``InvalidIntegrationConfig``."""
+        return self._factory(platform_id)(dict(config))
+
+    def preview(self, platform_id: str, config: Mapping[str, Any]) -> Connector:
+        """A connector for the pure ``plan_grant`` preview shown at submission. The API process uses this and
+        ``validate_config``; it never executes anything on the platform and never resolves a secret."""
+        return self._factory(platform_id)(dict(config))
+
+    def validate_config(self, platform_id: str, config: Mapping[str, Any]) -> None:
+        """Check an integration config without handing a connector to the caller."""
+        self._factory(platform_id)(dict(config))
 
 
 def default_provider() -> ConnectorProvider:

@@ -6,7 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from dpe_store.models import SecretRef
-from dpe_store.models_ext import AccessGrantRecord, AccessRequestRecord
+from dpe_store.models_ext import AccessGrantRecord, AccessNotice, AccessRequestRecord
 
 
 class IntegrationIn(BaseModel):
@@ -14,6 +14,11 @@ class IntegrationIn(BaseModel):
     admin_ref: SecretRef
     config: dict[str, Any] = Field(default_factory=dict)
     tenant_id: str | None = None
+
+
+def production_flag_error(config: dict[str, Any]) -> str | None:
+    """The integration must say explicitly whether it is production. A missing or non-boolean flag is refused."""
+    return None if isinstance(config.get("production"), bool) else "production must be true or false"
 
 
 class AccessRequestIn(BaseModel):
@@ -32,6 +37,15 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
     comment: str = Field(default="", max_length=2000)
     tenant_id: str | None = None
+
+
+class NoticeReadIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str | None = None
+
+
+def notice_view(record: AccessNotice) -> dict[str, Any]:
+    return record.model_dump(mode="json")
 
 
 def request_view(record: AccessRequestRecord) -> dict[str, Any]:

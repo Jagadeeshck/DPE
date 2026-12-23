@@ -20,14 +20,18 @@ __all__ = [
     "ACCOUNT_MISMATCH", "CredentialIssuer", "InMemoryJobQueue", "Job", "JobCredentials", "JobNotFoundError",
     "JobQueue", "JobResult", "JobRunner", "JobStatus", "JsonEnvCredentialIssuer", "PostgresJobQueue",
     "PreflightFailure", "PreflightOutcome", "ProcessExecutor", "ProcessResult", "ProcessSpec", "RetryPolicy",
-    "RunLogger", "SECRET_UNAVAILABLE", "STATE_BACKEND_UNAVAILABLE", "SecretUnavailableError", "SubprocessExecutor",
+    "RunLogger", "SECRET_UNAVAILABLE", "STATE_BACKEND_UNAVAILABLE", "ScheduledTasks", "SecretUnavailableError",
+    "SubprocessExecutor",
     "TerraformJobRunner", "Worker", "build_commands", "cancel_run", "job_context", "read_logs", "run_preflight",
 ]
 
 
 def __getattr__(name: str):
-    # Loaded lazily so in-memory use does not require the PostgreSQL driver.
+    # Loaded lazily so in-memory use does not require the PostgreSQL driver or the control plane package.
     if name == "PostgresJobQueue":
         from dpe_worker.queue_pg import PostgresJobQueue
         return PostgresJobQueue
+    if name == "ScheduledTasks":
+        from dpe_worker.scheduled import ScheduledTasks
+        return ScheduledTasks
     raise AttributeError(name)

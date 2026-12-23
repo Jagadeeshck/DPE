@@ -15,19 +15,21 @@ from access_fakes import (
     make_provider,
     sales_scope,
 )
-from dpe.secrets import SecretResolver
+from dpe.secrets import Redactor, SecretResolver
 from dpe.tenancy import DEFAULT_TENANT_ID, Role
 from dpe_api.access.dependencies import (
     get_connector_provider,
     get_external_write_policy,
     get_plugin_trusted_keys,
 )
+from dpe_api.access.service import AccessService
 from dpe_api.app import create_app
 from dpe_api.authn import ChainAuthenticator, LegacyEnvAuthenticator, TokenAuthenticator, hash_token
 from dpe_api.dependencies import get_authenticator, get_repository, get_secret_resolver
 from dpe_api.incidents.dependencies import get_clock
-from dpe_api.incidents.notify import get_notification_sender
+from dpe_api.incidents.notify import NotificationService, get_notification_sender
 from dpe_store import InMemoryRepository
+from dpe_worker.scheduled import ScheduledTasks
 
 EXTRA_USERS = {"approver2": Role.approver, "owner": Role.viewer}
 
@@ -101,8 +103,25 @@ class World:
                 "justification": "quarterly reporting", "duration": duration, **extra}
         return self.client.post("/v1/access-requests", headers=self.headers(tenant, role), json=body)
 
-    def approve(self, request_id: str, tenant: str = "a", role: str = "approver"):
+    def worker_tasks(self) -> ScheduledTasks:
+        """The worker side: the only place that gets the connector provider and the secret resolver."""
+        resolver = SecretResolver({BACKEND: self.backend})
+        service = AccessService(self.repo, self.provider, resolver, Redactor(), self.write_policy,
+                                NotificationService(self.repo, resolver, Redactor(), self.sender), self.clock)
+        return ScheduledTasks(self.repo, service, clock=self.clock)
+
+    def tick(self):
+        return self.worker_tasks().tick()
+
+    def post_approve(self, request_id: str, tenant: str = "a", role: str = "approver"):
+        """Approve through the API only. Nothing is granted until the worker ticks."""
         return self.client.post(f"/v1/access-requests/{request_id}/approve", headers=self.headers(tenant, role))
+
+    def approve(self, request_id: str, tenant: str = "a", role: str = "approver"):
+        """Approve through the API, then let the worker run its tick, like a running deployment would."""
+        response = self.post_approve(request_id, tenant, role)
+        self.tick()
+        return response
 
     def get_request(self, request_id: str, tenant: str = "a", role: str = "admin") -> dict[str, Any]:
         resp = self.client.get(f"/v1/access-requests/{request_id}", headers=self.headers(tenant, role))

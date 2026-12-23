@@ -690,6 +690,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Verify and record a signed connector plugin (admin only)
+         * @description The package is a zip archive and the signature is the detached `manifest.json.sig` file, both base64 in a JSON body
+         *     (multipart is not accepted by this version). The install verifies the manifest, permissions, signature and payload hash
+         *     and never imports plugin code. A failed check returns 422 `plugin_rejected` with the check name.
+         */
         post: operations["installConnectorPlugin"];
         delete?: never;
         options?: never;
@@ -738,6 +744,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Records the decision. The worker grants the request on its next tick. An agent actor gets 403 `agents_cannot_approve`. */
         post: operations["approveAccessRequest"];
         delete?: never;
         options?: never;
@@ -754,6 +761,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** @description Records the decision and creates an AccessNotice for the requester. An agent actor gets 403 `agents_cannot_approve`. */
         post: operations["rejectAccessRequest"];
         delete?: never;
         options?: never;
@@ -770,7 +778,45 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /**
+         * Request revocation of an active grant (requester, approver or admin)
+         * @description Marks the grant (`revoke_requested_at`) and returns the request, which stays `active` until the worker has removed the permissions on the platform. When the credential cannot be used the worker audits `access_grant.revoke_failed` and retries on the next tick. Repeating the call is idempotent.
+         */
         post: operations["revokeAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-notices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Notices addressed to the caller (for example a rejected access request). Other users' notices are never returned. */
+        get: operations["listAccessNotices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-notices/{id}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark one of the caller's notices as read. Another user's or tenant's id is 404. */
+        post: operations["markAccessNoticeRead"];
         delete?: never;
         options?: never;
         head?: never;
@@ -787,6 +833,23 @@ export interface paths {
         get: operations["listAccessGrants"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/access-grants/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete the access review of a grant in `review_due` (approver or admin) */
+        post: operations["reviewAccessGrant"];
         delete?: never;
         options?: never;
         head?: never;
@@ -937,6 +1000,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/incidents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Incident with its stored remediation proposals. */
+        get: operations["getIncident"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/incidents/{id}/analyze": {
         parameters: {
             query?: never;
@@ -946,6 +1026,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
+        /** Analyze with evidence read through the gateway. A degraded gateway yields no causes, never invented ones. */
         post: operations["analyzeIncident"];
         delete?: never;
         options?: never;
@@ -960,10 +1041,111 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get: operations["listRemediations"];
+        put?: never;
+        /** Propose remediation actions as Blueprint diffs and store them. Nothing is applied. Idempotent per action and blueprint version. */
+        post: operations["proposeRemediations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/incidents/{id}/remediations/{remediation_id}/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
         get?: never;
         put?: never;
-        /** Propose remediation actions as Blueprint diffs. Nothing is applied. */
-        post: operations["proposeRemediations"];
+        /** Create Blueprint version N+1 from the stored diff and a plan run linked to the incident. Nothing is applied. Policy, approval and apply follow the deployment routes. Conflict codes `remediation_stale`, `remediation_already_selected`, `account_mismatch`. */
+        post: operations["selectRemediation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/incidents/{id}/evaluate-clearance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record clearance after the observation window (tenant setting `incident_observation_window_seconds`, default 900) when the observation source reports healthy. Unknown evidence never changes state. Conflict code `no_completed_remediation`. */
+        post: operations["evaluateIncidentClearance"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/environments/{id}/day2-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Day-2 operation as a normal change. `scale`, `config_change` and `upgrade` create Blueprint version N+1 and a plan run. `destroy` plans the latest Blueprint with `outputs.day2_operation = destroy` and creates no version. */
+        post: operations["createDay2Change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listNotificationChannels"];
+        put?: never;
+        /** Admin only. The channel holds a SecretRef scoped to the tenant; a plaintext secret-like config key is rejected. */
+        post: operations["createNotificationChannel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/notification-channels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteNotificationChannel"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/integrations/dataobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Admin only. Create or replace the webhook registration. The HMAC key is a SecretRef scoped to the tenant. */
+        put: operations["putDataObsRegistration"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1173,7 +1355,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Signed DataObs incident intake. Tenant is resolved from the registration. */
+        /** Signed DataObs incident intake. The tenant is resolved from the registration, never from the body. `X-DPE-Registration` is the registration id; `X-DPE-Signature` is `sha256=<hex>` (HMAC-SHA256 over the raw body with the key behind the registration's SecretRef). Unknown registration, unresolvable secret and bad signature give the same 401; a bad signature for a known registration also appends the tenant audit event `security.webhook_signature_invalid`. A body `tenant_id` that differs from the registration's tenant gives 403. A body over 256 KiB gives 413. A repeated `incident_id` returns the existing incident. */
         post: operations["dataobsIncidentWebhook"];
         delete?: never;
         options?: never;
@@ -1409,6 +1591,8 @@ export interface components {
             constraints?: {
                 [key: string]: unknown;
             };
+            /** @description Optional, on create and validate only. Provider whose Provider_Contract the components are validated against. Defaults to the project's provider; with neither, only the schema is checked. It is not stored on the Blueprint. */
+            provider_id?: string;
         };
         Blueprint: components["schemas"]["BlueprintInput"] & {
             id: string;
@@ -1419,8 +1603,11 @@ export interface components {
         ValidationResult: {
             valid: boolean;
             errors: {
+                /** @description Position of the component in the request */
+                index?: number;
                 component?: string;
                 provider_id?: string;
+                field?: string;
                 message?: string;
             }[];
         };
@@ -1604,8 +1791,10 @@ export interface components {
                 [key: string]: unknown;
             };
             justification: string;
-            /** @description ISO 8601 duration */
+            /** @description ISO 8601 duration (PnW, PnD, PTnHnMnS). Months and years are rejected. Greater than zero, at most 366 days. */
             duration: string;
+            /** @description Optional platform user that receives the role */
+            principal?: string;
         };
         AccessRequest: components["schemas"]["AccessRequestInput"] & {
             id: string;
@@ -1613,8 +1802,12 @@ export interface components {
             /** @enum {string} */
             state: "submitted" | "policy_checked" | "pending_approval" | "approved" | "rejected" | "granting" | "active" | "review_due" | "expired" | "revoked" | "failed";
             policy_results?: components["schemas"]["PolicyResult"][];
-            /** @description Exact statements from `plan_grant`, secret-free. */
-            plan_preview?: string[];
+            /** @description Exact statements from `plan_grant`, secret-free. Null when no integration is configured or the preview is unavailable. */
+            plan_preview?: string[] | null;
+            /** @description Rejection comment or failure code */
+            reason?: string | null;
+            /** @description Added in 1.2.0 */
+            grant_id?: string | null;
             approvals?: {
                 approver?: string;
                 /** @enum {string} */
@@ -1624,6 +1817,19 @@ export interface components {
             }[];
             /** Format: date-time */
             decided_at?: string;
+        };
+        AccessNotice: {
+            id: string;
+            tenant_id: string;
+            user_id: string;
+            request_id: string;
+            /** @description `rejected` */
+            kind: string;
+            message?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            read_at?: string | null;
         };
         AccessGrant: {
             id: string;
@@ -1637,9 +1843,32 @@ export interface components {
             /** Format: date-time */
             expires_at?: string;
             /** Format: date-time */
-            next_review_at?: string;
-            state: string;
-            resource_id?: string;
+            next_review_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Added in 1.2.0
+             */
+            review_deadline?: string | null;
+            /**
+             * Format: date-time
+             * @description Added in 1.2.0
+             */
+            last_reviewed_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Added in 1.2.0
+             */
+            revoked_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Added in 1.3.0. Set when a revoke was requested and the worker has not finished it
+             */
+            revoke_requested_at?: string | null;
+            /** @description Added in 1.2.0 */
+            role_name?: string;
+            /** @enum {string} */
+            state: "active" | "review_due" | "expired" | "revoked";
+            resource_id?: string | null;
         };
         Evidence: {
             source: string;
@@ -1671,6 +1900,10 @@ export interface components {
             cleared_at?: string;
             alert_count?: number;
             source_ref?: string;
+            /** @description Optional, added in 1.2.0 */
+            environment_id?: string;
+            /** @description Only on `GET /v1/incidents/{id}` */
+            remediations?: components["schemas"]["RemediationAction"][];
         };
         RemediationAction: {
             id: string;
@@ -1682,8 +1915,53 @@ export interface components {
             impact: string;
             /** @enum {string} */
             risk: "low" | "medium" | "high";
+            /** @description Optional, added in 1.2.0. Use it to select the proposal. */
+            remediation_id?: string;
+            environment_id?: string;
+            base_blueprint_version?: number;
+            /** @enum {string} */
+            state?: "proposed" | "selected";
+            run_id?: string;
+            blueprint_id?: string;
+            /** @enum {string} */
+            outcome?: "cleared" | "not_cleared";
+        };
+        Day2Change: {
+            /** @enum {string} */
+            operation: "scale" | "config_change" | "upgrade" | "destroy";
+            component?: string;
+            settings?: {
+                [key: string]: unknown;
+            };
+            version?: string;
+            tenant_id?: string;
+        };
+        NotificationChannelInput: {
+            /** @enum {string} */
+            kind: "webhook" | "slack" | "email" | "pagerduty";
+            name: string;
+            secret_ref: components["schemas"]["SecretRef"];
+            config?: {
+                [key: string]: unknown;
+            };
+            events?: ("incident.opened" | "access_request.rejected" | "access_review.due")[];
+            tenant_id?: string;
+        };
+        NotificationChannel: {
+            id?: string;
+            kind?: string;
+            name?: string;
+            secret_ref?: components["schemas"]["SecretRef"];
+            config?: {
+                [key: string]: unknown;
+            };
+            events?: string[];
         };
         AgentResult: {
+            /** @description Optional, added in 1.2.0 (analyze) */
+            task_id?: string;
+            /** @description Optional, added in 1.2.0 (analyze) */
+            observability_status?: string;
             output: {
                 [key: string]: unknown;
             };
@@ -2420,7 +2698,15 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
-            422: components["responses"]["Unprocessable"];
+            /** @description Validation failure. Also returned with `detail.rule_id` `PLAINTEXT_SECRET` when a top-level `metadata` key names a secret. The key is lower-cased and split into segments on `_`, `-`, `.` and spaces. It names a secret when a segment is `password`, `secret` or `token` (so `db_password`, `webhook_secret`, `api_token` and `secret_value` match), or when the whole key is `api_key`, `private_key`, `access_key` or `client_secret`. Other names such as `key_id`, `region_key` or `access_key_id` are stored. Secrets go in `secret_ref`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     verifyConnection: {
@@ -2541,7 +2827,15 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
-            422: components["responses"]["Unprocessable"];
+            /** @description Validation failure. Schema or Provider_Contract errors return `detail` `{code: blueprint_invalid, errors: [{message, index, component, provider_id, field}]}` with every error found. A raw secret value returns `detail` `{rule_id: PLAINTEXT_SECRET, message}`. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     validateBlueprint: {
@@ -2635,7 +2929,15 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
-            422: components["responses"]["Unprocessable"];
+            /** @description Validation failure. A tenant policy may only add rules or raise the severity of a platform default rule. Disabling a default rule, or lowering its severity, returns `detail` `{code: default_policy_not_overridable, rule_id, message}`. Evaluation ignores such an override as well. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     evaluatePolicies: {
@@ -3102,14 +3404,23 @@ export interface operations {
             content: {
                 "application/json": {
                     admin_ref: components["schemas"]["SecretRef"];
-                    config?: {
+                    /**
+                     * @description Connector settings (Snowflake: `account`, `admin_user`, `auth_method`, `warehouse`, `private_link`) plus
+                     *     `data_owner` (user id, optional) and `production` (boolean, required). A plaintext secret key or a missing
+                     *     or non-boolean `production` returns 422.
+                     */
+                    config: {
+                        /** @description Required since 1.3.0. Production integrations deny write access unless the governance profile allows external writes. */
+                        production: boolean;
+                        data_owner?: string;
+                    } & {
                         [key: string]: unknown;
                     };
                 };
             };
         };
         responses: {
-            /** @description Saved */
+            /** @description Saved. The credential is first used when a grant runs. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3119,6 +3430,7 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
         };
     };
@@ -3151,11 +3463,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "multipart/form-data": {
-                    /** Format: binary */
-                    package: string;
-                    /** Format: binary */
-                    signature: string;
+                "application/json": {
+                    /** @description Base64 of the zip package */
+                    package_b64: string;
+                    /** @description Base64 of the manifest.json.sig file */
+                    signature_b64: string;
                 };
             };
         };
@@ -3170,7 +3482,15 @@ export interface operations {
                 };
             };
             403: components["responses"]["Forbidden"];
-            422: components["responses"]["Unprocessable"];
+            /** @description `plugin_rejected` with the failed `check` (package, path_traversal, manifest_schema, contract_version, permissions, signature, hash) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listAccessRequests: {
@@ -3208,6 +3528,15 @@ export interface operations {
         responses: {
             201: components["responses"]["AccessRequest"];
             403: components["responses"]["Forbidden"];
+            /** @description A blocking rule failed (`policy_blocking` with `rule_id`, for example ACCESS_WRITE_PRODUCTION). No request is created. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["Unprocessable"];
         };
     };
@@ -3265,6 +3594,7 @@ export interface operations {
             200: components["responses"]["AccessRequest"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     revokeAccessRequest: {
@@ -3282,6 +3612,58 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listAccessNotices: {
+        parameters: {
+            query?: {
+                unread_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's notices */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessNotice"][];
+                };
+            };
+        };
+    };
+    markAccessNoticeRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    tenant_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The notice */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessNotice"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listAccessGrants: {
@@ -3302,6 +3684,31 @@ export interface operations {
                     "application/json": components["schemas"]["AccessGrant"][];
                 };
             };
+        };
+    };
+    reviewAccessGrant: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grant is active again and its next review is scheduled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessGrant"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listObservedResources: {
@@ -3452,6 +3859,29 @@ export interface operations {
             };
         };
     };
+    getIncident: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Incident */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Incident"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     analyzeIncident: {
         parameters: {
             query?: never;
@@ -3473,6 +3903,30 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+            429: components["responses"]["QuotaExceeded"];
+        };
+    };
+    listRemediations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stored proposals of the incident */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemediationAction"][];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     proposeRemediations: {
@@ -3484,7 +3938,15 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Used only when the incident has no environment */
+                    environment_id?: string;
+                    tenant_id?: string;
+                };
+            };
+        };
         responses: {
             /** @description Proposals */
             200: {
@@ -3495,7 +3957,209 @@ export interface operations {
                     "application/json": components["schemas"]["RemediationAction"][];
                 };
             };
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+            429: components["responses"]["QuotaExceeded"];
+        };
+    };
+    selectRemediation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                remediation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Remediation, new Blueprint and plan run */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        remediation?: components["schemas"]["RemediationAction"];
+                        blueprint?: components["schemas"]["Blueprint"];
+                        run?: components["schemas"]["DeploymentRun"];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["QuotaExceeded"];
+        };
+    };
+    evaluateIncidentClearance: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Clearance result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "observing" | "cleared" | "not_cleared" | "unknown";
+                        run_id: string;
+                        /** Format: date-time */
+                        observe_until?: string;
+                        incident?: components["schemas"]["Incident"];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createDay2Change: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Day2Change"];
+            };
+        };
+        responses: {
+            /** @description Plan run (and the new Blueprint) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        operation?: string;
+                        blueprint?: components["schemas"]["Blueprint"];
+                        run?: components["schemas"]["DeploymentRun"];
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    listNotificationChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Channels of the tenant (admin) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationChannel"][];
+                };
+            };
+        };
+    };
+    createNotificationChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationChannelInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationChannel"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    deleteNotificationChannel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    putDataObsRegistration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    secret_ref: components["schemas"]["SecretRef"];
+                    tenant_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Registration. Send `registration_id` in `X-DPE-Registration` on every webhook call. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        registration_id?: string;
+                        secret_ref?: components["schemas"]["SecretRef"];
+                        /** Format: date-time */
+                        updated_at?: string;
+                    };
+                };
+            };
+            403: components["responses"]["Forbidden"];
         };
     };
     listSlos: {
@@ -3801,14 +4465,26 @@ export interface operations {
     dataobsIncidentWebhook: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "X-DPE-Registration": string;
+            };
             path?: never;
             cookie?: never;
         };
         requestBody: {
             content: {
                 "application/json": {
-                    [key: string]: unknown;
+                    incident_id: string;
+                    title: string;
+                    /**
+                     * @default medium
+                     * @enum {string}
+                     */
+                    severity?: "low" | "medium" | "high" | "critical";
+                    resource_id?: string;
+                    /** @description Stored only if it belongs to the tenant */
+                    environment_id?: string;
+                    tenant_id?: string;
                 };
             };
         };
@@ -3818,9 +4494,20 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["Incident"];
+                };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Body larger than 256 KiB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["Unprocessable"];
         };
     };
     runAgentWorkflow: {
