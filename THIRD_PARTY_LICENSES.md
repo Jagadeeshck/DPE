@@ -18,6 +18,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | alembic | >=1.13,<2.0 | MIT (forward-only schema migrations in `migrations/`) |
 | pg8000 | >=1.31,<2.0 | BSD-3-Clause (PostgreSQL driver for SQLAlchemy, pure Python) |
 | PyJWT[crypto] | >=2.8,<3 | MIT |
+| boto3 | >=1.34,<2.0 | Apache-2.0 (AWS Secrets Manager backend, STS role assumption, S3/DynamoDB state checks; imported lazily; botocore is a transitive Apache-2.0 dependency) |
 
 ## Python development and test
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Any, Iterable, Mapping, Protocol, runtime_checkable
+from typing import Any, Callable, Iterable, Mapping, Protocol, runtime_checkable
 
 SUPPORTED_SECRET_REF_SCHEMES = (
     "aws-secretsmanager://",
@@ -134,6 +134,10 @@ class SecretBackendUnavailable(Exception):
     """No usable backend for the reference (not configured, or not allowed in this mode)."""
 
 
+class SecretBackendDependencyMissing(SecretBackendUnavailable):
+    """A backend needs an optional package that is not installed."""
+
+
 class SecretValue:
     """Holds secret material. Never prints it; call reveal() at the single point of use."""
 
@@ -173,6 +177,50 @@ class EnvSecretBackend:
         return value
 
 
+# Secrets Manager names: letters, digits and /_+=.@- ; ARNs add ':'. No whitespace or control characters.
+_AWS_SECRET_NAME = re.compile(r"^[A-Za-z0-9/_+=.@:-]{1,512}\Z")
+
+
+class AwsSecretsManagerBackend:
+    """Reads a string secret from AWS Secrets Manager. boto3 is imported on first fetch only."""
+
+    def __init__(self, region: str | None = None, client_factory: Callable[[], Any] | None = None) -> None:
+        self._region = region
+        self._client_factory = client_factory
+        self._client: Any = None
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            if self._client_factory is not None:
+                self._client = self._client_factory()
+            else:
+                try:
+                    import boto3
+                except ImportError:
+                    raise SecretBackendDependencyMissing(
+                        "boto3 is not installed; the aws-secretsmanager backend is unavailable") from None
+                self._client = boto3.client("secretsmanager", region_name=self._region)
+        return self._client
+
+    def fetch(self, name: str) -> str:
+        if not isinstance(name, str) or not _AWS_SECRET_NAME.match(name):
+            raise SecretBackendUnavailable("aws-secretsmanager secret name is invalid")
+        try:
+            client = self._get_client()
+            response = client.get_secret_value(SecretId=name)
+            value = response.get("SecretString") if isinstance(response, Mapping) else None
+        except SecretBackendDependencyMissing:
+            raise
+        except ImportError:
+            raise SecretBackendDependencyMissing(
+                "boto3 is not installed; the aws-secretsmanager backend is unavailable") from None
+        except Exception:
+            raise SecretBackendUnavailable("aws-secretsmanager secret could not be fetched") from None
+        if not isinstance(value, str) or not value:
+            raise SecretBackendUnavailable("aws-secretsmanager secret has no string value")
+        return value
+
+
 class SecretResolver:
     """Resolves a reference inside the job that needs it, only for the owning tenant."""
 
@@ -196,6 +244,8 @@ class SecretResolver:
         backend = self.check(ref, tenant_id)
         try:
             return SecretValue(backend.fetch(ref.name))
+        except SecretBackendDependencyMissing:
+            raise
         except Exception:
             # Never forward the backend's own text (or its cause): it may contain the secret value.
             raise SecretBackendUnavailable(
