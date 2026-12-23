@@ -15,7 +15,7 @@ Pilot release on AWS, targeted for the first week of January 2027. Release notes
 - README overview of the pilot, the three install modes (Kubernetes with Helm, docker-compose, self-managed VMs) and
   links to the new documents.
 ### Changed
-- Version is `0.1.0-pilot`. Azure, GCP, live Snowflake, live ServiceNow and DataObs views are preview.
+- Release name `v0.1.0-pilot`; package and image version `0.1.0-alpha.1` (Python reads it as `0.1.0a1`). Azure, GCP, live Snowflake, live ServiceNow and DataObs views are preview.
 
 ## [0.1.0] - Unreleased
 
