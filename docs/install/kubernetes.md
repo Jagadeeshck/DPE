@@ -1,0 +1,75 @@
+# Kubernetes install with Helm
+
+The chart in `helm/dpe` deploys the API, frontend, worker and scheduled worker against an external PostgreSQL. It
+runs the same images and the same Alembic migrations as the single-host install (`docs/install/compose.md`).
+
+## What the chart creates
+
+| Object | Notes |
+|---|---|
+| Deployments | `api` (2 replicas), `frontend` (2), `worker` (1), `scheduled-worker` (1) |
+| Job (Helm hook) | `migrate`, pre-install and pre-upgrade, runs `alembic upgrade head`. Failure stops the release. |
+| Services | `api` (8000), `frontend` (80) |
+| Ingress | Optional. One host, all paths to the frontend, which proxies `/api/` to the API. |
+| NetworkPolicies | Default deny, DNS, PostgreSQL CIDR and port, HTTPS egress, frontend to API only |
+| PodDisruptionBudget | API, `minAvailable: 1` |
+| ServiceAccount | One shared by the Deployments, plus one for the migration hook. Tokens are not mounted. |
+
+Every pod meets the `restricted` Pod Security Standard: non-root user, `RuntimeDefault` seccomp, no privilege
+escalation, all capabilities dropped, read-only root filesystem. Writable paths are `emptyDir` volumes (`/tmp`, and
+`/work` for the worker). Label the namespace `pod-security.kubernetes.io/enforce=restricted`.
+
+Probes: the API uses `/healthz` (liveness and startup) and `/readyz` (readiness: database reachable, migrations at head).
+The frontend uses `/nginx-health`. The workers use an exec probe on a heartbeat file.
+
+## Install
+
+1. Create the database Secret. It holds the full connection URL and is the only place the password lives:
+   ```sh
+   kubectl -n dpe create secret generic dpe-db \
+     --from-literal=DPE_DATABASE_URL='postgresql://dpe:<password>@db.example.internal:5432/dpe'
+   ```
+   Source it from your secret manager (External Secrets or the CSI driver) when you can.
+2. Optional: a Secret with `DPE_API_TOKEN` and `DPE_API_USERS` for static API tokens (`auth.existingSecret`). Prefer OIDC.
+3. Install:
+   ```sh
+   helm install dpe helm/dpe -n dpe \
+     --set database.existingSecret=dpe-db \
+     --set images.registry=registry.example.com/dpe \
+     --set images.tag=0.1.0 \
+     --set networkPolicy.postgres.cidr=<database CIDR> \
+     --set ingress.enabled=true --set ingress.host=dpe.example.com --set ingress.className=nginx \
+     --set oidc.issuer=https://idp.example.com --set oidc.audience=<audience> --set oidc.clientId=<public client id> \
+     --set observabilityBackend=elasticsearch
+   ```
+4. Verify: `kubectl -n dpe get pods` shows every pod Ready.
+
+## Values worth knowing
+
+| Value | Purpose |
+|---|---|
+| `images.registry`, `images.tag` | Image source. The tag defaults to the chart `appVersion`. `latest` is never used. |
+| `database.existingSecret`, `database.key` | Secret reference for PostgreSQL. Required. |
+| `oidc.issuer`, `oidc.audience`, `oidc.clientId` | OIDC settings passed as `DPE_OIDC_ISSUER`, `DPE_OIDC_AUDIENCE`, `DPE_OIDC_CLIENT_ID`. The frontend's own OIDC settings are compiled into the `dpe-frontend` image at build time (`VITE_DPE_OIDC_*` build args). |
+| `observabilityBackend` | `elasticsearch` (default) or `dataobs`, passed as `DPE_OBSERVABILITY_BACKEND`. |
+| `serviceAccount.annotations` | For example a cloud role annotation for the worker's identity. |
+| `networkPolicy.*` | Ingress controller namespace labels, PostgreSQL CIDR and port. |
+
+## Upgrade
+
+1. Back up the database.
+2. `helm upgrade dpe helm/dpe -n dpe --reuse-values --set images.tag=<new version>`.
+3. The pre-upgrade hook runs migrations first. If it fails, the upgrade stops and the running pods keep serving.
+4. Verify the pods are Ready.
+
+## Rollback
+
+`helm rollback dpe <revision> -n dpe` restores the previous Deployments. Migrations are forward only. The old API reports
+not ready (`/readyz` returns `not_at_head`) when the new release applied a migration, so restore the pre-upgrade database
+backup together with the rollback in that case.
+
+## Known limits in this release
+
+- Terraform jobs run as subprocesses inside the worker pod, not as separate Kubernetes Jobs.
+- The worker build ships no state-backend storage client, so runs fail preflight with `state_backend_unavailable`
+  until WS3 provides one.

@@ -1,0 +1,12 @@
+DPE {{ .Chart.AppVersion }} installed as release {{ .Release.Name }}.
+
+Database: the Secret "{{ .Values.database.existingSecret }}" (key {{ .Values.database.key }}) is read by the pods. The migration Job
+ran `alembic upgrade head` before the pods were created or updated.
+{{- if .Values.ingress.enabled }}
+Console: http{{ if .Values.ingress.tlsSecretName }}s{{ end }}://{{ .Values.ingress.host }}/
+{{- else }}
+Console (port-forward): kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "dpe.fullname" . }}-frontend 8080:80
+{{- end }}
+Readiness: kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
+
+Pod Security: label the namespace with pod-security.kubernetes.io/enforce=restricted. All pods in this chart comply.

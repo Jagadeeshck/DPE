@@ -301,10 +301,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 11.5, 11.7_
 
 - [ ] 16. Packaging, compatibility and end-to-end verification [WS10]
-  - [ ] 16.1 Build images, Helm chart and health endpoints
+  - [x] 16.1 Build images, Helm chart and health endpoints
     - Images tagged by semantic version and Git SHA for API, frontend, worker and scheduled worker; Helm chart against external PostgreSQL, including the scheduled worker and the migration job; liveness and readiness endpoints
     - _Requirements: 15.1, 15.2, 15.3, 15.7_
-  - [ ] 16.5 Single-host docker-compose install mode
+  - [x] 16.5 Single-host docker-compose install mode
     - Production-style compose file using the same images, external PostgreSQL by default (bundled PostgreSQL for evaluation only), migrations step, install, upgrade and rollback guide, CI smoke test
     - _Requirements: 15.7, 15.8, 15.9_
   - [ ] 16.6 Self-managed VM install mode without containers

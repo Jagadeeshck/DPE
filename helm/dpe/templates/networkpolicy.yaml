@@ -1,0 +1,99 @@
+{{- if .Values.networkPolicy.enabled }}
+# Default deny for every DPE pod, then explicit allows.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-default-deny
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "dpe.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Ingress, Egress]
+---
+# Egress shared by all components: DNS, PostgreSQL, and HTTPS (cloud APIs, OIDC issuer, observability backend).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-egress
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, scheduled-worker, migrations]}
+      - {key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name | quote }}]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock: {cidr: {{ .Values.networkPolicy.postgres.cidr | quote }}}
+      ports:
+        - {protocol: TCP, port: {{ .Values.networkPolicy.postgres.port }}}
+    {{- if .Values.networkPolicy.allowHttpsEgress }}
+    - ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+---
+# The frontend proxies to the API only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-frontend
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "frontend") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.ingressNamespaceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "dpe.selector" (dict "ctx" . "component" "api") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8000}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# The API accepts traffic from the frontend pods only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-api
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "api") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "dpe.selector" (dict "ctx" . "component" "frontend") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8000}
+{{- end }}

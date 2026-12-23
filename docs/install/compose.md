@@ -1,0 +1,96 @@
+# Single-host install with docker-compose
+
+This guide installs DPE on one Linux host with Docker Compose v2.20 or later. It uses the same four images and the same
+Alembic migrations as the Helm chart. PostgreSQL is external by default. A bundled PostgreSQL exists for evaluation only.
+
+Files: `deploy/compose/docker-compose.yml`, `deploy/compose/.env.example`, `deploy/compose/smoke.sh`.
+The `docker-compose.yml` at the repository root is for local development and is unchanged.
+
+## Images
+
+| Image | Purpose |
+|---|---|
+| `dpe-api` | Control plane. Also runs the one-shot `migrations` service. |
+| `dpe-frontend` | Static console on unprivileged nginx (port 8080). Proxies `/api/` to the API. |
+| `dpe-worker` | Job worker with a pinned Terraform binary (checksum verified at build). |
+| `dpe-scheduled-worker` | Access grants, revokes, sweeps and incident clearance. |
+
+Tags are `<version>` and `<version>-<short git sha>`, for example `0.1.0` and `0.1.0-f94a9b241c5f`. `latest` is never used.
+Build and tag them with `scripts/build_images.sh` (set `REGISTRY=` and `PUSH=true` to publish). The images carry the
+labels `org.opencontainers.image.vendor=KJC InfoTech Limited` and `org.opencontainers.image.licenses=LicenseRef-Proprietary`.
+
+All containers run as a non-root user with a read-only root filesystem, all capabilities dropped and
+`no-new-privileges`. The worker writes only to the `dpe-work` volume and `/tmp`.
+
+## Requirements
+
+- Docker Engine with Compose v2.20 or later.
+- The four images, either in your registry or built locally with `scripts/build_images.sh`.
+- An external PostgreSQL 16 database and a role that can run the migrations (or use the evaluation profile).
+
+## Install
+
+```sh
+cd deploy/compose
+cp .env.example .env
+chmod 600 .env
+$EDITOR .env      # set DPE_IMAGE_TAG, DPE_IMAGE_REGISTRY, DPE_DATABASE_URL and the API credentials
+docker compose up -d --wait
+```
+
+`up` starts the `migrations` service first. It runs `alembic upgrade head` once and exits. The API, workers and frontend
+start only after it finishes successfully. If it fails, read `docker compose logs migrations`; nothing else starts.
+
+Check the result:
+
+```sh
+curl -fsS http://127.0.0.1:8000/healthz     # {"status":"ok"}
+curl -fsS http://127.0.0.1:8000/readyz      # database reachable and migrations at head
+```
+
+The console is on `http://<host>:8080/`. Put a TLS-terminating reverse proxy in front of it for anything beyond an
+evaluation. The API port is published on `127.0.0.1` only; change `DPE_API_BIND` if you need it elsewhere.
+
+`.env` holds the database URL, which contains a password. Keep it out of version control (it is git-ignored) and
+restrict it to the operator. The container environment is visible to anyone who can run `docker inspect`; for stricter
+handling, inject the URL from your secret manager when running `docker compose up`.
+
+### Evaluation profile (bundled PostgreSQL)
+
+```sh
+# in .env
+POSTGRES_PASSWORD=<generated value>
+DPE_DATABASE_URL=postgresql://dpe:${POSTGRES_PASSWORD}@postgres:5432/dpe
+docker compose --profile evaluation up -d --wait
+```
+
+The bundled database has one container, no backups and no replication. Do not use it for production data.
+
+## Upgrade
+
+1. Back up the database (`pg_dump` or your provider's snapshot). Migrations are forward only.
+2. Set the new `DPE_IMAGE_TAG` in `.env` and pull: `docker compose pull` (skip when images are local).
+3. `docker compose up -d --wait`. Compose re-runs `migrations`, then recreates the changed services.
+4. Verify `/readyz` returns 200.
+
+## Rollback
+
+1. Set `DPE_IMAGE_TAG` back to the previous tag in `.env`.
+2. If the new release added no migration, `docker compose up -d --wait` is enough.
+3. If it did add one, `/readyz` in the old image reports `not_at_head` (it compares the database revision with the
+   revision shipped in the image) and the old API stays not ready. Restore the pre-upgrade database backup first, then
+   start the old tag. Do not run `alembic downgrade` on a database that holds audit data.
+4. Verify `/readyz` returns 200.
+
+## Smoke test
+
+`deploy/compose/smoke.sh` starts the stack with the evaluation profile and throwaway credentials, checks `/healthz` and
+`/readyz` on the API and through the frontend proxy, and removes everything afterwards. CI runs it after building the
+images (`.github/workflows/packaging.yml`).
+
+## Stop and remove
+
+```sh
+docker compose down            # keeps volumes
+docker compose down -v         # also deletes the work volume and the bundled evaluation database
+```

@@ -1,0 +1,77 @@
+{{- range $c := list "worker" "scheduled-worker" }}
+{{- $isJob := eq $c "worker" }}
+{{- $cfg := ternary $.Values.worker $.Values.scheduledWorker $isJob }}
+{{- $image := ternary $.Values.images.worker $.Values.images.scheduledWorker $isJob }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dpe.fullname" $ }}-{{ $c }}
+  labels:
+    {{- include "dpe.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $c }}
+spec:
+  replicas: {{ $cfg.replicaCount }}
+  strategy:
+    type: {{ ternary "RollingUpdate" "Recreate" $isJob }}
+  selector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" $ "component" $c) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dpe.selector" (dict "ctx" $ "component" $c) | nindent 8 }}
+        {{- with $.Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+      {{- with $.Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "dpe.serviceAccountName" $ }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      {{- include "dpe.imagePullSecrets" $ | nindent 6 }}
+      securityContext:
+        {{- include "dpe.podSecurityContext" (dict "uid" 10001) | nindent 8 }}
+      containers:
+        - name: {{ $c }}
+          image: {{ include "dpe.image" (dict "ctx" $ "image" $image) | quote }}
+          imagePullPolicy: {{ $.Values.images.pullPolicy }}
+          env:
+            {{- include "dpe.env" $ | nindent 12 }}
+          # The entry point touches /tmp/dpe-alive every 10 seconds; the probe fails when it is older than 60.
+          livenessProbe:
+            exec:
+              command: ["python", "/app/dpe_entry.py", "alive"]
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $cfg.resources | nindent 12 }}
+          securityContext:
+            {{- include "dpe.containerSecurityContext" $ | nindent 12 }}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if $isJob }}
+            - {name: work, mountPath: /work}
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+        {{- if $isJob }}
+        - name: work
+          emptyDir: {sizeLimit: {{ $.Values.worker.workSizeLimit }}}
+        {{- end }}
+      {{- with $cfg.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cfg.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $cfg.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

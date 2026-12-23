@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+# DPE frontend: static build served by unprivileged nginx on port 8080.
+# node:20-alpine
+ARG NODE_IMAGE=node@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293
+# nginxinc/nginx-unprivileged:1.27-alpine
+ARG NGINX_IMAGE=nginxinc/nginx-unprivileged@sha256:65e3e85dbaed8ba248841d9d58a899b6197106c23cb0ff1a132b7bfe0547e4c0
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /build/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+# The frontend imports branding assets and the notice helper from outside frontend/.
+COPY branding /build/branding
+COPY src/dpe/notice.py /build/src/dpe/notice.py
+COPY frontend ./
+# Only non-secret, public settings are baked in. The API is reached on the same origin under /api.
+ARG VITE_DPE_API_URL=/api
+ARG VITE_DPE_USE_MOCK=false
+ARG VITE_DPE_OIDC_AUTHORITY=
+ARG VITE_DPE_OIDC_CLIENT_ID=
+ARG VITE_DPE_OIDC_REDIRECT_URI=
+ARG VITE_DPE_OIDC_SCOPE=openid profile email
+ARG VITE_DPE_OIDC_BEARER=access_token
+ENV VITE_DPE_API_URL=$VITE_DPE_API_URL VITE_DPE_USE_MOCK=$VITE_DPE_USE_MOCK \
+    VITE_DPE_OIDC_AUTHORITY=$VITE_DPE_OIDC_AUTHORITY VITE_DPE_OIDC_CLIENT_ID=$VITE_DPE_OIDC_CLIENT_ID \
+    VITE_DPE_OIDC_REDIRECT_URI=$VITE_DPE_OIDC_REDIRECT_URI VITE_DPE_OIDC_SCOPE=$VITE_DPE_OIDC_SCOPE \
+    VITE_DPE_OIDC_BEARER=$VITE_DPE_OIDC_BEARER
+RUN npx vite build
+
+FROM ${NGINX_IMAGE} AS runtime
+ARG VERSION=unknown
+ARG VCS_REF=unknown
+LABEL org.opencontainers.image.title="dpe-frontend" \
+      org.opencontainers.image.vendor="KJC InfoTech Limited" \
+      org.opencontainers.image.licenses="LicenseRef-Proprietary" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.source="https://github.com/kjc-infotech/dpe"
+# envsubst renders this into /etc/nginx/conf.d at start. With a read-only root, mount an emptyDir there.
+COPY deploy/images/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /build/frontend/dist /usr/share/nginx/html
+ENV DPE_API_UPSTREAM=http://api:8000
+USER 101
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["wget", "-qO-", "http://127.0.0.1:8080/nginx-health"]

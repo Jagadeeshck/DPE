@@ -14,6 +14,7 @@ from dpe_api.blueprints import router as blueprints_router
 from dpe_api.dependencies import get_runner, get_store, redactor
 from dpe_api.incidents import router as incidents_router
 from dpe_api.governance.routes import router as governance_router
+from dpe_api.health import router as health_router
 from dpe_api.jobs import run_deployment_job
 from dpe_api.models import (
     ApprovalResponse,
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(access_router)
     app.include_router(governance_router)
     app.include_router(blueprints_router)
+    app.include_router(health_router)
 
     @app.exception_handler(TenantSuspendedError)
     async def _suspended(_: Request, __: TenantSuspendedError) -> JSONResponse:

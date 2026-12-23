@@ -1,0 +1,112 @@
+# DPE single-host install (production-style). Uses the released images, not a local build.
+# External PostgreSQL is the default. `--profile evaluation` adds a bundled PostgreSQL for evaluation only.
+# Settings come from deploy/compose/.env (copy .env.example). See docs/install/compose.md.
+name: dpe
+
+x-hardened: &hardened
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp"]
+  restart: unless-stopped
+
+x-db: &db
+  DPE_DATABASE_URL: ${DPE_DATABASE_URL:?set DPE_DATABASE_URL in deploy/compose/.env}
+
+x-settings: &settings
+  <<: *db
+  DPE_OBSERVABILITY_BACKEND: ${DPE_OBSERVABILITY_BACKEND:-elasticsearch}
+  DPE_DEV_MODE: ${DPE_DEV_MODE:-false}
+
+services:
+  migrations:
+    image: ${DPE_IMAGE_REGISTRY:-}dpe-api:${DPE_IMAGE_TAG:?set DPE_IMAGE_TAG in deploy/compose/.env}
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    command: ["alembic", "-c", "migrations/alembic.ini", "upgrade", "head"]
+    environment: *db
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  api:
+    <<: *hardened
+    image: ${DPE_IMAGE_REGISTRY:-}dpe-api:${DPE_IMAGE_TAG:?set DPE_IMAGE_TAG in deploy/compose/.env}
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    environment:
+      <<: *settings
+      DPE_API_TOKEN: ${DPE_API_TOKEN:-}
+      DPE_API_USERS: ${DPE_API_USERS:-}
+      DPE_API_ALLOW_UNAUTHENTICATED_DEV: ${DPE_API_ALLOW_UNAUTHENTICATED_DEV:-false}
+      DPE_SERVICENOW_ALLOWED_HOSTS: ${DPE_SERVICENOW_ALLOWED_HOSTS:-}
+    ports:
+      - "${DPE_API_BIND:-127.0.0.1}:${DPE_API_PORT:-8000}:8000"
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    <<: *hardened
+    image: ${DPE_IMAGE_REGISTRY:-}dpe-frontend:${DPE_IMAGE_TAG:?set DPE_IMAGE_TAG in deploy/compose/.env}
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    environment:
+      DPE_API_UPSTREAM: http://api:8000
+    # nginx renders its config into conf.d at start and needs these writable.
+    tmpfs: ["/tmp", "/etc/nginx/conf.d:uid=101,gid=101", "/var/cache/nginx:uid=101,gid=101"]
+    ports:
+      - "${DPE_FRONTEND_BIND:-0.0.0.0}:${DPE_FRONTEND_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  worker:
+    <<: *hardened
+    image: ${DPE_IMAGE_REGISTRY:-}dpe-worker:${DPE_IMAGE_TAG:?set DPE_IMAGE_TAG in deploy/compose/.env}
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    environment: *settings
+    volumes:
+      - dpe-work:/work
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+  scheduled-worker:
+    <<: *hardened
+    image: ${DPE_IMAGE_REGISTRY:-}dpe-scheduled-worker:${DPE_IMAGE_TAG:?set DPE_IMAGE_TAG in deploy/compose/.env}
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    environment: *settings
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+
+  # Evaluation only. Not for production data: no backups, no replication, single container.
+  postgres:
+    profiles: ["evaluation"]
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-dpe}
+      POSTGRES_USER: ${POSTGRES_USER:-dpe}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD when using the evaluation profile}
+    volumes:
+      - dpe-pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-dpe} -d ${POSTGRES_DB:-dpe}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  dpe-work:
+  dpe-pgdata:

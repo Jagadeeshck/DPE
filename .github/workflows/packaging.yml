@@ -1,0 +1,54 @@
+name: Packaging
+on:
+  push:
+    branches: [main, poc]
+    paths:
+      - Dockerfile
+      - Dockerfile.frontend
+      - .dockerignore
+      - deploy/**
+      - helm/dpe/**
+      - scripts/build_images.sh
+      - src/dpe_api/health.py
+      - VERSION
+      - .github/workflows/packaging.yml
+  pull_request:
+    branches: [main, poc]
+    paths:
+      - Dockerfile
+      - Dockerfile.frontend
+      - .dockerignore
+      - deploy/**
+      - helm/dpe/**
+      - scripts/build_images.sh
+      - src/dpe_api/health.py
+      - VERSION
+      - .github/workflows/packaging.yml
+permissions:
+  contents: read
+jobs:
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint
+        run: helm lint helm/dpe -f helm/dpe/ci/lint-values.yaml
+      - name: Template
+        run: helm template dpe helm/dpe -f helm/dpe/ci/lint-values.yaml > /dev/null
+      - name: Template fails without a database secret
+        run: "! helm template dpe helm/dpe"
+
+  images-and-compose-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the four images (tagged with VERSION and the short git SHA)
+        run: scripts/build_images.sh
+      - name: Compose file renders
+        run: |
+          DPE_IMAGE_TAG="$(cat VERSION)" DPE_DATABASE_URL=postgresql://u:p@db:5432/d \
+            docker compose -f deploy/compose/docker-compose.yml config > /dev/null
+      - name: Compose smoke test (/readyz)
+        run: deploy/compose/smoke.sh

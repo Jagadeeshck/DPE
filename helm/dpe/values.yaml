@@ -1,0 +1,119 @@
+# Default values for the DPE chart. No secret value belongs in this file: secrets are Kubernetes Secret references.
+
+images:
+  # Registry prefix without a trailing slash, for example registry.example.com/dpe. Empty uses the image names as is.
+  registry: ""
+  # Tag for every image. Empty uses the chart appVersion. `latest` is never used.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+  api: dpe-api
+  frontend: dpe-frontend
+  worker: dpe-worker
+  scheduledWorker: dpe-scheduled-worker
+
+# External PostgreSQL. The chart never creates a database or stores a password.
+# The Secret must already exist and hold the full connection URL under `key`
+# (for example postgresql://dpe:...@db.example.internal:5432/dpe).
+database:
+  existingSecret: ""
+  key: DPE_DATABASE_URL
+
+# Optional Secret with static API credentials (keys DPE_API_TOKEN and/or DPE_API_USERS). Prefer OIDC.
+auth:
+  existingSecret: ""
+  allowUnauthenticatedDev: false
+
+# OIDC settings. Non-secret. The public client id and issuer are also compiled into the frontend image at build time.
+oidc:
+  issuer: ""
+  audience: ""
+  clientId: ""
+
+# elasticsearch (pilot default, Elasticsearch and Kibana 9.6 used directly) or dataobs
+observabilityBackend: elasticsearch
+
+# Hosts a tenant may use as its ServiceNow instance_url, comma separated. Empty accepts *.service-now.com only.
+servicenowAllowedHosts: ""
+
+# Extra environment variables for every DPE container (name/value or valueFrom entries).
+extraEnv: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}   # for example eks.amazonaws.com/role-arn for the worker's own identity
+
+api:
+  replicaCount: 2
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {memory: 512Mi}
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+frontend:
+  replicaCount: 2
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 128Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+worker:
+  replicaCount: 1
+  # Size limit of the per-run working directory volume (/work).
+  workSizeLimit: 5Gi
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+scheduledWorker:
+  # Keep at 1 unless the scheduled tasks are known to be safe to run concurrently.
+  replicaCount: 1
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+migrations:
+  # Pre-install and pre-upgrade Job running `alembic upgrade head`. Migrations are forward only.
+  enabled: true
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: dpe.example.com
+  # Name of an existing TLS Secret. Empty serves without TLS termination in the chart.
+  tlsSecretName: ""
+
+networkPolicy:
+  enabled: true
+  # Labels of the namespace that runs the ingress controller. Allowed to reach the frontend.
+  ingressNamespaceLabels:
+    kubernetes.io/metadata.name: ingress-nginx
+  # Where the external PostgreSQL lives. Egress is limited to this block and port.
+  postgres:
+    cidr: 10.0.0.0/8
+    port: 5432
+  # Workers and the API call cloud, OIDC and observability endpoints over HTTPS.
+  allowHttpsEgress: true
+
+podLabels: {}
+podAnnotations: {}
