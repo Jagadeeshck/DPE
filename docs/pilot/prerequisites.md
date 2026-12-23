@@ -61,7 +61,7 @@ pilot:
       `https://<DPE_CONSOLE_HOST>/auth/callback`.
 - [ ] An API audience. The API accepts OIDC **access tokens** whose `aud` equals the tenant's `oidc_audience`. ID tokens
       are rejected.
-- [ ] At least three test users in separate roles: one admin, one approver, one builder and one viewer. A second approver
+- [ ] At least four test users in separate roles: one admin, one approver, one builder and one viewer. A second approver
       is useful for the two-approver governance check.
 - [ ] Console variables set from `.env.example`: `VITE_DPE_OIDC_AUTHORITY`, `VITE_DPE_OIDC_CLIENT_ID`,
       `VITE_DPE_OIDC_REDIRECT_URI`, `VITE_DPE_OIDC_SCOPE`, `VITE_DPE_OIDC_BEARER=access_token`.
