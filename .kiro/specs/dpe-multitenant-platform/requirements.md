@@ -21,7 +21,7 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 - **Environment**: A deployment context (for example dev, stage, prod) within a Project.
 - **Blueprint**: A versioned desired-state definition of a data platform.
 - **Component**: A deployable capability such as streaming, relational database, search, object storage, compute or observability.
-- **Provider_Adapter**: A module implementing the Provider_Contract for one target (AWS, GCP, Azure, or a later target such as VMware).
+- **Provider_Adapter**: A module implementing the Provider_Contract for one target (AWS, Azure, GCP, or a later target: VMware, IBM Cloud, Oracle Cloud Infrastructure).
 - **Provider_Contract**: The versioned interface and conformance test suite that every Provider_Adapter must satisfy.
 - **Cloud_Connection**: A Tenant-owned, secret-reference-based link to a cloud account, subscription, project or on-premises endpoint.
 - **Secret_Reference**: A pointer to secret material in a secret manager, or an environment variable in local development. Raw values are never stored.
@@ -37,7 +37,10 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 - **Skill**: A reusable Kiro instruction package for a recurring task type.
 - **Usage_Record**: A metered record of tenant resource consumption.
 - **Observability_Module**: The part of the Frontend that presents DataObs data (health, streams, pipelines, data quality, lineage, incidents) inside the DPE console.
-- **Observability_Gateway**: The Control_Plane service that proxies tenant-scoped DataObs queries and injects the Tenant_Context, so the Frontend never calls DataObs directly.
+- **Observability_Gateway**: The Control_Plane service that proxies tenant-scoped Observability_Backend queries and injects the Tenant_Context, so the Frontend never calls the Observability_Backend directly.
+- **Observability_Backend**: The store and analysis engine for telemetry. For the Pilot_Release it is Elasticsearch and Kibana 9.6 used directly. DataObs is added later behind the same Observability_Gateway.
+- **Pilot_Release**: The first release (`v0.1.0-pilot`), validated end to end on AWS with one pilot Tenant.
+- **Install_Mode**: A supported way to run DPE itself: Kubernetes with the Helm chart, a single host with docker-compose, or a self-managed installation on virtual machines without containers.
 - **Incident**: A DataObs-detected problem on a Component or data asset.
 - **Remediation_Action**: A proposed, approvable change that addresses an Incident, such as a scale-up, restart or configuration change, executed as a Deployment_Run.
 - **Tenant_Account**: A customer-owned cloud account, subscription, project or on-premises endpoint that a Tenant supplies as input. DPE does not create Tenant_Accounts.
@@ -149,15 +152,16 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 
 ### Requirement 6: Extensibility to Additional Targets
 
-**User Story:** As a product owner, I want to add other clouds and on-premises VMware later, so that DPE serves organizations regardless of where they run.
+**User Story:** As a product owner, I want to add other clouds and on-premises VMware later, so that DPE serves organizations regardless of where they run. The order after the AWS Pilot_Release is Azure, GCP, VMware, IBM Cloud, then Oracle Cloud Infrastructure.
 
 #### Acceptance Criteria
 
 1. THE DPE_Platform SHALL load Provider_Adapters through a registry keyed by provider identifier.
-2. WHERE a Provider_Adapter targets VMware, THE Provider_Adapter SHALL implement the same Provider_Contract as the cloud adapters.
+2. WHERE a Provider_Adapter targets VMware, IBM Cloud or Oracle Cloud Infrastructure, THE Provider_Adapter SHALL implement the same Provider_Contract as the AWS, Azure and GCP adapters.
 3. WHEN a new Provider_Adapter is submitted, THE DPE_Platform SHALL run the Provider_Contract conformance suite against it in continuous integration.
 4. THE Frontend SHALL list available providers from the registry and not from a hard-coded list.
 5. WHERE a Provider_Adapter declares a capability as unsupported, THE Frontend SHALL hide or disable the corresponding Component option.
+6. WHERE a Provider_Adapter has not been validated against a real account, THE Frontend SHALL label that provider as preview.
 
 ### Requirement 7: Blueprints, Validation and Policy
 
@@ -189,22 +193,25 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 9. WHEN a Deployment_Run completes, THE Control_Plane SHALL expose its outputs, with sensitive outputs redacted.
 10. WHEN a user requests a destroy, THE Control_Plane SHALL require a separate Approval of type destroy.
 
-### Requirement 9: Built-in Observability through DataObs
+### Requirement 9: Built-in Observability
 
 **User Story:** As a platform owner, I want every platform I provision to be observable from day one, so that I can see health, data quality and lineage without extra setup.
 
 #### Acceptance Criteria
 
-1. WHEN a Blueprint is deployed, THE Observability_Integration SHALL deploy an OpenTelemetry collector configuration that sends telemetry to the Tenant's DataObs backend.
+1. WHEN a Blueprint is deployed, THE Observability_Integration SHALL deploy an OpenTelemetry collector configuration that sends telemetry to the Tenant's Observability_Backend.
 2. THE Observability_Integration SHALL enable observability by default for every Project, with an explicit opt-out that is recorded in an Audit_Event.
-3. WHEN a Component is provisioned, THE Observability_Integration SHALL register it with DataObs, including Tenant, Project, Environment and Component identifiers.
-4. THE Observability_Integration SHALL run DataObs as a multi-tenant service in which every telemetry document, index, query and monitor is bound to one Tenant.
+3. WHEN a Component is provisioned, THE Observability_Integration SHALL register it with the Observability_Backend, including Tenant, Project, Environment and Component identifiers.
+4. THE Observability_Integration SHALL run the Observability_Backend as a multi-tenant service in which every telemetry document, index, query and monitor is bound to one Tenant.
 5. WHERE a Tenant requires dedicated storage, THE Observability_Integration SHALL provision a dedicated Elasticsearch and Kibana deployment for that Tenant in the Tenant's chosen target.
 6. THE Observability_Integration SHALL provide default monitors for Kafka consumer lag, database health, search cluster health and job failures.
-7. WHEN a Deployment_Run changes state, THE Control_Plane SHALL emit OpenTelemetry traces and metrics for that run to DataObs.
-8. THE Observability_Gateway SHALL apply the Tenant_Context to every DataObs query and reject any query that would read another Tenant's data.
-9. THE Frontend SHALL obtain all DataObs data through the Observability_Gateway and not by direct calls to DataObs.
-10. IF the DataObs backend is unreachable, THEN THE Observability_Integration SHALL report the observability status as degraded without failing the Deployment_Run.
+7. WHEN a Deployment_Run changes state, THE Control_Plane SHALL emit OpenTelemetry traces and metrics for that run to the Observability_Backend.
+8. THE Observability_Gateway SHALL apply the Tenant_Context to every Observability_Backend query and reject any query that would read another Tenant's data.
+9. THE Frontend SHALL obtain all observability data through the Observability_Gateway and not by direct calls to the Observability_Backend.
+10. IF the Observability_Backend is unreachable, THEN THE Observability_Integration SHALL report the observability status as degraded without failing the Deployment_Run.
+11. THE Observability_Integration SHALL support Elasticsearch and Kibana 9.6 used directly as the Observability_Backend, and SHALL use it for the Pilot_Release.
+12. WHEN DataObs is added, THE Observability_Integration SHALL place it behind the same Observability_Gateway and tenant-scoped index patterns, so no telemetry migration and no Frontend change is needed.
+13. WHILE the Observability_Backend is Elasticsearch used directly, THE Frontend SHALL hide the data quality, lineage and pipeline views and SHALL state that they arrive with DataObs.
 
 ### Requirement 10: Agent Layer
 
@@ -290,6 +297,9 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 4. THE Control_Plane SHALL emit OpenTelemetry metrics, traces and structured logs.
 5. THE Worker_Layer SHALL run each job in an isolated process or container with least-privilege credentials.
 6. WHEN the Worker_Layer restarts, THE Worker_Layer SHALL resume or fail any in-flight job in a defined state recorded in the State_Store.
+7. THE DPE_Platform SHALL support three Install_Modes: Kubernetes with the Helm chart, a single host with docker-compose, and a self-managed installation on virtual machines that runs each component as an operating-system service without containers.
+8. THE DPE_Platform SHALL use the same configuration settings and the same database migrations in every Install_Mode.
+9. THE DPE_Platform SHALL provide an install, upgrade and rollback procedure for each Install_Mode, and continuous integration SHALL smoke-test each Install_Mode.
 
 ### Requirement 16: Parallel Workstreams and Kiro Delivery Assets
 

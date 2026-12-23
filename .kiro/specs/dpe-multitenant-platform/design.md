@@ -319,6 +319,16 @@ class PromotionService:
 - Drift detection: a scheduled worker job runs `plan -refresh-only` using the environment's `StateBackend`. A non-empty diff creates a `drift_finding`; for production environments it also creates an `Incident`. Drift jobs never apply.
 - Default profile: one approval for production environments, none for others; tenants may tighten but the platform minimum for production stays one approval.
 
+### Install modes for DPE itself
+
+| Mode | Use | Components | Upgrade and rollback |
+|---|---|---|---|
+| Kubernetes (Helm chart `helm/dpe`) | Production and larger pilots | API, frontend, worker, scheduled worker as Deployments; Terraform jobs as Kubernetes Jobs; external PostgreSQL | `helm upgrade` after the migration job; `helm rollback` (migrations are forward only and backward compatible for one release) |
+| Single host (docker-compose) | Pilots and evaluations | The same images; optional bundled PostgreSQL for evaluation only | Pull new image tags, run migrations, restart; roll back by restoring the previous tags |
+| Self-managed VMs (no containers) | Customers that do not allow containers | Ansible role `ansible/roles/dpe` installs a Python virtual environment per component, systemd units for API, worker and scheduled worker, and the built frontend behind Nginx; external PostgreSQL | Role installs a new versioned release directory and switches a `current` symlink; rollback switches it back |
+
+All modes read the same settings (environment variables, documented in `.env.example`) and run the same Alembic migrations. Secrets stay references in every mode.
+
 ### Worker (`dpe_worker`)
 
 ```python
@@ -353,6 +363,17 @@ class SecretResolver(Protocol):
 - `SecretValue` has a `__repr__` that never prints the value. A central `Redactor` knows every value resolved in the current job and replaces occurrences in logs, outputs and errors.
 
 ### Observability integration (`dpe_obs`)
+
+**Observability backend for the pilot.** For `v0.1.0-pilot` the backend is Elasticsearch and Kibana 9.6 used directly. DataObs is added later behind the same `ObservabilityGateway`.
+
+| Piece | Pilot (Elasticsearch direct) | Later (DataObs) |
+|---|---|---|
+| Telemetry path | OTel collector exports straight to Elasticsearch 9.6 (OTLP or the Elasticsearch exporter), keeping `dpe.tenant`, `dpe.project`, `dpe.environment`, `dpe.component` | Collector exports to DataObs |
+| Resource registration | DPE creates the tenant's index templates, data streams and Kibana space, and records each Platform_Resource | DataObs registration API |
+| Incident source | Kibana alerting rules in the tenant's space call the signed DPE incident webhook | DataObs incident webhook |
+| Data quality, lineage, pipelines | Not available; the console hides these views and says they arrive with DataObs | DataObs views |
+
+Index patterns stay `dataobs-{tenant}-*` (plus `-delivery-*` and `-security-*`), so DataObs can later write to the same indices with no telemetry migration. A `ObservabilityBackend` setting (`elasticsearch` or `dataobs`, default `elasticsearch`) selects the telemetry path, registration and incident source. The gateway query rules do not change.
 
 - **Collector config renderer**: Jinja template producing an OTel collector config whose exporter endpoint, tenant header (`X-DataObs-Tenant`), and resource attributes (`dpe.tenant`, `dpe.project`, `dpe.environment`, `dpe.component`) are set from the render context. The existing `otel-config.yml.j2` is extended.
 - **Registration client**: after a successful apply, registers each Platform Resource in DataObs with identifiers.

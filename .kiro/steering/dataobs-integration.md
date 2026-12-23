@@ -7,6 +7,8 @@ fileMatchPattern: ["src/dpe_obs/**", "ansible/roles/otel/**"]
 
 DataObs (https://github.com/Jagadeeshck/DataObs) is the multi-tenant, Elasticsearch-native, OpenTelemetry-based observability product that DPE embeds. Contract: `docs/contracts/observability-gateway.md`.
 
+**Pilot decision (user, Dec 2026):** the pilot uses Elasticsearch and Kibana 9.6 directly as the Observability_Backend. The collector exports straight to Elasticsearch, DPE sets up the tenant's index templates and Kibana space, and Kibana alert rules call the signed DPE incident webhook. DataObs comes later behind the same gateway. Keep index patterns `dataobs-{tenant}-*` so DataObs can write to the same indices. Never add a code path that calls DataObs or Elasticsearch from the browser.
+
 ## Requirements
 
 - Elasticsearch and Kibana **9.6 or later**. Below 9.6, report observability status `unsupported_version` and disable the dependent SRE features (alerting, ML, SLO, Cases). Do not crash.

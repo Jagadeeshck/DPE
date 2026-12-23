@@ -301,16 +301,22 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 11.5, 11.7_
 
 - [ ] 16. Packaging, compatibility and end-to-end verification [WS10]
-  - [~] 16.1 Build images, Helm chart and health endpoints
-    - Images tagged by semantic version and Git SHA for API, frontend and worker; Helm chart against external PostgreSQL; liveness and readiness endpoints
-    - _Requirements: 15.1, 15.2, 15.3_
-  - [~] 16.2 Add control plane OpenTelemetry metrics, traces and logs
+  - [ ] 16.1 Build images, Helm chart and health endpoints
+    - Images tagged by semantic version and Git SHA for API, frontend, worker and scheduled worker; Helm chart against external PostgreSQL, including the scheduled worker and the migration job; liveness and readiness endpoints
+    - _Requirements: 15.1, 15.2, 15.3, 15.7_
+  - [ ] 16.5 Single-host docker-compose install mode
+    - Production-style compose file using the same images, external PostgreSQL by default (bundled PostgreSQL for evaluation only), migrations step, install, upgrade and rollback guide, CI smoke test
+    - _Requirements: 15.7, 15.8, 15.9_
+  - [ ] 16.6 Self-managed VM install mode without containers
+    - Ansible role `ansible/roles/dpe`: versioned release directories, Python virtual environments, systemd units for API, worker and scheduled worker, Nginx for the frontend, external PostgreSQL, `current` symlink switch for upgrade and rollback; CI smoke test (Molecule or a systemd container)
+    - _Requirements: 15.7, 15.8, 15.9_
+  - [ ] 16.2 Add control plane OpenTelemetry metrics, traces and logs
     - Structured logs with redaction; traces and metrics for the API and worker
     - _Requirements: 15.4, 9.7_
-  - [~] 16.3 Keep the CLI deploy path and legacy API compatible
+  - [ ] 16.3 Keep the CLI deploy path and legacy API compatible
     - `dpe` CLI uses the same adapters and state backend interface; existing tests pass or are updated only where requirements change them
     - _Requirements: 21.1, 21.3, 21.4, 21.5_
-  - [~] 16.4 Write end-to-end tests
+  - [ ] 16.4 Write end-to-end tests
     - Plan, approve, apply on a mock provider; promotion to production with ServiceNow gate; incident to remediation; tenant isolation across two tenants; night shift with standing approval; Snowflake access request through approval, grant, use and revoke on a fake Snowflake
     - _Requirements: 8.2, 13.3, 18.3, 18.15, 20.9, 22.7, 22.9_
 
@@ -365,6 +371,34 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 19.4 Add UI quality checks
     - Storybook, visual regression for both themes, axe contrast checks, Lighthouse budget for first meaningful paint under 2 seconds
     - _Requirements: 24.9, 24.11_
+
+- [ ] 22. Pilot release on AWS (`v0.1.0-pilot`)
+  - [ ] 22.1 Elasticsearch-direct observability backend
+    - `ObservabilityBackend` setting (`elasticsearch` default, `dataobs` later); collector exports straight to Elasticsearch 9.6; tenant index templates, data streams and Kibana space setup; Kibana alert rules call the signed DPE incident webhook; console hides data quality, lineage and pipeline views with a note
+    - _Requirements: 9.1, 9.3, 9.11, 9.12, 9.13_
+  - [ ] 22.2 AWS pilot kit
+    - State bootstrap for the tenant account, example Blueprint, step-by-step plan, approve and apply guide that the user runs (agents never apply), rollback and teardown runbook, sandbox validation checklist covering sign-in, observability, governance and AWS apply
+    - _Requirements: 5.2, 17.4, 8.2_
+  - [ ] 22.3 Mark unvalidated providers as preview
+    - Provider registry carries a `validated` flag; Azure and GCP show as preview in the console until validated on real accounts
+    - _Requirements: 6.6_
+  - [ ] 22.4 Frontend dependency security upgrades
+    - Clear all open Dependabot alerts: React Router 7.18.3 or later, Vite 6.4.6 or later, Vitest and @vitest/mocker 4.1.12 or later, tinypool 2.1.2 or later, esbuild 0.25.0 or later; list in `.agents/tasks/packaging/dependabot-open.tsv`
+    - _Requirements: 16.9_
+  - [ ] 22.5 Release preparation
+    - Deployment guide per install mode, security model, operator runbooks, release notes, version 0.1.0-pilot
+
+- [ ] 23. Provider roadmap after the pilot (not started)
+  - [ ] 23.1 Validate the Azure adapter on a real account
+    - _Requirements: 5.2, 5.9_
+  - [ ] 23.2 Validate the GCP adapter on a real account
+    - _Requirements: 5.2_
+  - [ ] 23.3 VMware adapter
+    - _Requirements: 6.2_
+  - [ ] 23.4 IBM Cloud adapter
+    - _Requirements: 6.2_
+  - [ ] 23.5 Oracle Cloud Infrastructure adapter
+    - _Requirements: 6.2_
 
 - [ ] 20. Elasticsearch 9.6 version gate [WS7]
   - [x] 20.1 Implement the Elasticsearch version check
