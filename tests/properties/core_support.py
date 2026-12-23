@@ -224,10 +224,11 @@ def route_permissions(dependant: Any) -> list[Any]:
 
 
 def v1_routes(app: Any) -> list[tuple[str, str, Any, list[Any]]]:
-    """(method, path template, route, permissions) for every /v1 operation, from ``app.routes``."""
+    """(method, path template, route, permissions) for every /v1 operation, from ``app.routes``.
+    Webhook routes (/v1/hooks/) are left out: they use a per-tenant HMAC signature, not a tenant credential."""
     out = []
     for path, route in iter_api_routes(app.routes):
-        if not path.startswith("/v1/"):
+        if not path.startswith("/v1/") or path.startswith("/v1/hooks/"):
             continue
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
             out.append((method, path, route, route_permissions(route.dependant)))

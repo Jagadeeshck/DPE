@@ -20,7 +20,7 @@ from sqlalchemy import Connection as SAConnection
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError
 
-from dpe.secrets import shape_scrubber
+from dpe.secrets import redact_sensitive_mapping, shape_scrubber
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
 from dpe_store.memory import CHANGE_REQUEST_UPDATABLE, PROFILE_FIELDS, TenantSuspendedError

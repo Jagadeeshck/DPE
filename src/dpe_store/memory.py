@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
-from dpe.secrets import shape_scrubber
+from dpe.secrets import redact_sensitive_mapping, shape_scrubber
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_store.audit_chain import GENESIS_HASH, compute_hash, first_broken_link
 from dpe_store.models import (
