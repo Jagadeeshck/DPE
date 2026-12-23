@@ -5,6 +5,7 @@ import re
 from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from dpe.secrets import Redactor, SecretBackendUnavailable, SecretResolver, SecretScopeError
@@ -43,7 +44,8 @@ class BindAccount(BaseModel):
 
 
 class ConnectionVerifier(Protocol):
-    def verify_connection(self, connection: Connection, ctx: TenantContext) -> bool: ...
+    def verify_connection(self, connection: Connection, ctx: TenantContext) -> bool | None:
+        """True or False is the result. None means the check is deferred to the worker."""
 
 
 class DefaultConnectionVerifier:
@@ -66,6 +68,13 @@ class DefaultConnectionVerifier:
         except (SecretScopeError, SecretBackendUnavailable):
             return False
         return True
+
+
+class DeferredConnectionVerifier:
+    """Queue mode: the API process resolves no secret and calls no cloud. The worker verifies pending records."""
+
+    def verify_connection(self, connection: Connection, ctx: TenantContext) -> bool | None:
+        return None
 
 
 _SECRET_WORDS = frozenset({"password", "secret", "token"})
@@ -124,12 +133,18 @@ def get_connection(connection_id: str, ctx: TenantContext = Depends(require(Perm
 @router.post("/connections/{connection_id}/verify")
 def verify_connection(connection_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
                       repo=Depends(get_repository), verifier: ConnectionVerifier = Depends(get_connection_verifier),
-                      ) -> dict[str, Any]:
+                      ) -> Any:
     tenant_repo = repo.for_tenant(ctx)
     conn = tenant_repo.connections.get(connection_id)
     if conn is None:
         raise not_found()
     ok = verifier.verify_connection(conn, ctx)
+    if ok is None:
+        updated = tenant_repo.connections.set_status(connection_id, ConnectionStatus.pending)
+        if updated is None:
+            raise not_found()
+        tenant_repo.audit.append("connection.verify_requested", "connection", connection_id)
+        return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=_dump(updated))
     updated = tenant_repo.connections.set_status(connection_id, ConnectionStatus.active if ok
                                                  else ConnectionStatus.failed)
     if updated is None:
@@ -161,13 +176,19 @@ def list_accounts(ctx: TenantContext = Depends(require(Permission.read)), repo=D
 @router.post("/accounts/{account_id}/verify")
 def verify_account(account_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
                    repo=Depends(get_repository), verifier: ConnectionVerifier = Depends(get_connection_verifier),
-                   ) -> dict[str, Any]:
+                   ) -> Any:
     tenant_repo = repo.for_tenant(ctx)
     account: TenantAccount | None = tenant_repo.accounts.get(account_id)
     if account is None:
         raise not_found()
     conn = tenant_repo.connections.get(account.connection_id)
     ok = conn is not None and verifier.verify_connection(conn, ctx)
+    if conn is not None and ok is None:
+        updated = tenant_repo.accounts.set_status(account_id, ConnectionStatus.pending)
+        if updated is None:
+            raise not_found()
+        tenant_repo.audit.append("account.verify_requested", "tenant_account", account_id)
+        return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=_dump(updated))
     updated = tenant_repo.accounts.set_status(account_id, ConnectionStatus.active if ok else ConnectionStatus.failed)
     if updated is None:
         raise not_found()
@@ -185,4 +206,4 @@ def bind_environment_account(environment_id: str, payload: BindAccount,
     return _dump(env)
 
 
-__all__ = ["ConnectionVerifier", "DefaultConnectionVerifier", "router"]
+__all__ = ["ConnectionVerifier", "DefaultConnectionVerifier", "DeferredConnectionVerifier", "router"]

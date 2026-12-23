@@ -21,6 +21,7 @@ from dpe_api.authn import (
 )
 from dpe_api.store import FileStore
 from dpe_api.tenant_state import TenantState
+from dpe_state import ModePolicy, tenant_is_poc
 from dpe_store import InMemoryRepository
 
 store = FileStore()
@@ -89,7 +90,32 @@ def get_secret_resolver() -> SecretResolver:
     return _secret_resolver
 
 
-def get_connection_verifier():
-    from dpe_api.routes_connections import DefaultConnectionVerifier
+def get_job_queue():
+    """The job queue when the control plane runs in queue mode. None until queue mode is wired in."""
+    return None
 
+
+def get_mode_policy(repo: InMemoryRepository = Depends(get_repository)) -> ModePolicy:
+    """``platform_managed`` state is allowed in development mode and for proof-of-concept tenants only."""
+    def poc_lookup(tenant_id: str) -> bool:
+        tenant = repo.platform.tenants.get(tenant_id)
+        return tenant is not None and tenant_is_poc(tenant)
+
+    return ModePolicy(dev_mode=os.getenv("DPE_DEV_MODE", "false").lower() == "true", poc_lookup=poc_lookup)
+
+
+def get_state_backend_verifier():
+    """Cloud clients never live in the API process: verification is always deferred to the worker.
+
+    Tests and local development inject ``InProcessStateBackendVerifier`` through ``dependency_overrides``."""
+    from dpe_api.routes_state_backends import DeferredStateBackendVerifier
+
+    return DeferredStateBackendVerifier()
+
+
+def get_connection_verifier():
+    from dpe_api.routes_connections import DefaultConnectionVerifier, DeferredConnectionVerifier
+
+    if get_job_queue() is not None:
+        return DeferredConnectionVerifier()
     return DefaultConnectionVerifier(get_secret_resolver())

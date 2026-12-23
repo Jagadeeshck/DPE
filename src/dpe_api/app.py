@@ -36,6 +36,7 @@ from dpe_api.policy_engine import router as policies_router
 from dpe_api.quotas import QuotaExceeded, router as quotas_router
 from dpe_api.routes_connections import router as connections_router
 from dpe_api.routes_deployments import router as deployments_router
+from dpe_api.routes_state_backends import router as state_backends_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
 from dpe_store import ConflictError, StoreError, TenantSuspendedError
@@ -50,6 +51,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="DPE API", version="0.1.0")
     app.include_router(v1_router)
     app.include_router(connections_router)
+    app.include_router(state_backends_router)
     app.include_router(policies_router)
     app.include_router(quotas_router)
     app.include_router(deployments_router)
