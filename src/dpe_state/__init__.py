@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dpe_state.activation import ModePolicy, activate_backend, status_from_check, tenant_is_poc
+from dpe_state.aws_storage import AwsStorageClient
 from dpe_state.backends import (
     BackendDeps, PlatformManagedBackend, PlatformStateStore, StateBackend, StorageClient, TenantAccountBackend,
     TfcClient, TfcWorkspaceBackend, build_backend,
@@ -15,7 +16,8 @@ from dpe_state.models import (
 )
 
 __all__ = [
-    "BackendCheck", "BackendDeps", "BackendUnreachableError", "BootstrapRef", "CheckResult", "DEFAULT_WORK_ROOT",
+    "AwsStorageClient", "BackendCheck", "BackendDeps", "BackendUnreachableError", "BootstrapRef", "CheckResult",
+    "DEFAULT_WORK_ROOT",
     "InvalidBackendConfigError", "InvalidIdentifierError", "LockHandle", "LockUnavailableError", "ModePolicy",
     "PlatformManagedBackend", "PlatformStateStore", "StateBackend", "StateBackendError", "StorageClient",
     "StrategyNotAllowedError", "TenantAccountBackend", "TfcClient", "TfcWorkspaceBackend", "activate_backend",

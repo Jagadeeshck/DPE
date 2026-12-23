@@ -1,9 +1,11 @@
 """Job queue, isolated job runner and worker (docs/contracts/state-backend.md)."""
 from __future__ import annotations
 
+from dpe_worker.aws_credentials import AwsAssumeRoleCredentialIssuer, ConnectionModeIssuer
 from dpe_worker.credentials import (
-    CredentialIssuer, JobCredentials, JsonEnvCredentialIssuer, SecretUnavailableError,
+    CredentialAccountMismatch, CredentialIssuer, JobCredentials, JsonEnvCredentialIssuer, SecretUnavailableError,
 )
+from dpe_worker.identity import AwsStsIdentityVerifier, IdentityUnavailable, IdentityUnsupported, IdentityVerifier
 from dpe_worker.logs import RunLogger, read_logs
 from dpe_worker.models import (
     ACCOUNT_MISMATCH, SECRET_UNAVAILABLE, STATE_BACKEND_UNAVAILABLE, Job, JobResult, JobStatus, RetryPolicy,
@@ -17,7 +19,9 @@ from dpe_worker.terraform_runner import TerraformJobRunner, build_commands
 from dpe_worker.worker import JobRunner, Worker
 
 __all__ = [
-    "ACCOUNT_MISMATCH", "CredentialIssuer", "InMemoryJobQueue", "Job", "JobCredentials", "JobNotFoundError",
+    "ACCOUNT_MISMATCH", "AwsAssumeRoleCredentialIssuer", "AwsStsIdentityVerifier", "ConnectionModeIssuer",
+    "CredentialAccountMismatch", "CredentialIssuer", "IdentityUnavailable", "IdentityUnsupported",
+    "IdentityVerifier", "InMemoryJobQueue", "Job", "JobCredentials", "JobNotFoundError",
     "JobQueue", "JobResult", "JobRunner", "JobStatus", "JsonEnvCredentialIssuer", "PostgresJobQueue",
     "PreflightFailure", "PreflightOutcome", "ProcessExecutor", "ProcessResult", "ProcessSpec", "RetryPolicy",
     "RunLogger", "SECRET_UNAVAILABLE", "STATE_BACKEND_UNAVAILABLE", "ScheduledTasks", "SecretUnavailableError",

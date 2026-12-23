@@ -21,6 +21,7 @@ from dpe_providers.registry import ProviderRegistry
 from dpe_state import ModePolicy, work_dir
 from dpe_store.protocol import Repository
 from dpe_worker.credentials import CredentialIssuer
+from dpe_worker.identity import IdentityVerifier
 from dpe_worker.logs import RunLogger
 from dpe_worker.models import INTERNAL_ERROR, TERRAFORM_FAILED, VALIDATION_FAILED, Job, JobResult
 from dpe_worker.preflight import BackendFactory, PreflightFailure, run_preflight
@@ -75,7 +76,8 @@ class TerraformJobRunner:
     def __init__(self, repository: Repository, registry: ProviderRegistry, executor: ProcessExecutor,
                  issuer: CredentialIssuer, backend_factory: BackendFactory, mode_policy: ModePolicy,
                  queue: JobQueue, work_root: str, terraform_bin: str = "terraform",
-                 terraform_root: str | Path | None = None, keep_work_dir: bool = False) -> None:
+                 terraform_root: str | Path | None = None, keep_work_dir: bool = False,
+                 identity_verifier: IdentityVerifier | None = None) -> None:
         self._repository = repository
         self._registry = registry
         self._executor = executor
@@ -88,6 +90,7 @@ class TerraformJobRunner:
         self._terraform_bin = shutil.which(terraform_bin) or terraform_bin
         self._terraform_root = Path(terraform_root) if terraform_root else Path(__file__).resolve().parents[2]
         self._keep_work_dir = keep_work_dir
+        self._identity_verifier = identity_verifier
 
     def run(self, job: Job, ctx: TenantContext, secrets: SecretResolver) -> JobResult:
         tenant_repo = self._repository.for_tenant(ctx)
@@ -98,7 +101,7 @@ class TerraformJobRunner:
             return JobResult(False, VALIDATION_FAILED, False, message="run or blueprint not found")
         try:
             outcome = run_preflight(job, ctx, tenant_repo, secrets, self._issuer, self._backend_factory,
-                                    self._mode_policy)
+                                    self._mode_policy, self._identity_verifier)
         except PreflightFailure as failure:
             logger.log("error", f"pre-run check failed: {failure.code}", code=failure.code, detail=failure.message)
             return JobResult(False, failure.code, failure.retryable, message=failure.message)

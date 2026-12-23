@@ -313,8 +313,8 @@ def test_cancelling_a_running_job_terminates_the_child_and_ends_job_and_run_canc
     queue = InMemoryJobQueue(world.repo, clock.now)
 
     class Issuer(FakeIssuer):
-        def issue(self, tenant_repo, account, resolver, ctx):
-            creds = super().issue(tenant_repo, account, resolver, ctx)
+        def issue(self, tenant_repo, account, resolver, ctx, run_id=None):
+            creds = super().issue(tenant_repo, account, resolver, ctx, run_id)
             return type(creds)(account_id=creds.account_id, env={**creds.env, "TF_MARKER_DIR": str(markers)})
 
     runner = TerraformJobRunner(world.repo, default_registry(), SubprocessExecutor(grace_seconds=5, poll_interval=0.02),

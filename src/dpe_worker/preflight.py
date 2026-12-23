@@ -19,7 +19,10 @@ from dpe_store.models import (
     ConnectionStatus, Environment, StateBackendRecord, StateBackendStatus, TenantAccount,
 )
 from dpe_store.protocol import TenantRepository
-from dpe_worker.credentials import CredentialIssuer, JobCredentials, SecretUnavailableError
+from dpe_worker.credentials import (
+    CredentialAccountMismatch, CredentialIssuer, JobCredentials, SecretUnavailableError,
+)
+from dpe_worker.identity import IdentityUnsupported, IdentityVerifier
 from dpe_worker.models import ACCOUNT_MISMATCH, SECRET_UNAVAILABLE, STATE_BACKEND_UNAVAILABLE, Job
 
 BackendFactory = Callable[[StateBackendRecord, TenantAccount], StateBackend]
@@ -47,7 +50,7 @@ class PreflightOutcome:
 
 def run_preflight(job: Job, ctx: TenantContext, tenant_repo: TenantRepository, resolver: SecretResolver,
                   issuer: CredentialIssuer, backend_factory: BackendFactory,
-                  mode_policy: ModePolicy) -> PreflightOutcome:
+                  mode_policy: ModePolicy, identity: IdentityVerifier | None = None) -> PreflightOutcome:
     run = tenant_repo.runs.get(job.run_id)
     if run is None:
         raise PreflightFailure(ACCOUNT_MISMATCH, False, "run not found")
@@ -76,7 +79,9 @@ def run_preflight(job: Job, ctx: TenantContext, tenant_repo: TenantRepository, r
         raise PreflightFailure(STATE_BACKEND_UNAVAILABLE, False, Redactor().scrub_text(str(exc))) from None
 
     try:
-        credentials = issuer.issue(tenant_repo, account, resolver, ctx)
+        credentials = issuer.issue(tenant_repo, account, resolver, ctx, run_id=run.id)
+    except CredentialAccountMismatch as exc:
+        raise PreflightFailure(ACCOUNT_MISMATCH, False, str(exc)) from None
     except SecretUnavailableError as exc:
         raise PreflightFailure(SECRET_UNAVAILABLE, False, str(exc)) from None
     except Exception as exc:  # the type only: an issuer error may echo provider text
@@ -84,6 +89,8 @@ def run_preflight(job: Job, ctx: TenantContext, tenant_repo: TenantRepository, r
             from None
     if credentials.account_id != environment.account_id:
         raise PreflightFailure(ACCOUNT_MISMATCH, False, "the issued credentials are for another account")
+    if identity is not None:
+        _check_identity(identity, account, credentials)
 
     cfg = record.config
     render_ctx = RenderContext(
@@ -92,6 +99,20 @@ def run_preflight(job: Job, ctx: TenantContext, tenant_repo: TenantRepository, r
         state_lock_table=cfg.get("lock_table"))
     _check_lock(backend, render_ctx)
     return PreflightOutcome(environment, account, record, backend, credentials, render_ctx)
+
+
+def _check_identity(identity: IdentityVerifier, account: TenantAccount, credentials: JobCredentials) -> None:
+    """The cloud must report the registered account for these credentials, before Terraform starts."""
+    try:
+        caller = identity.caller_account(account.provider_id, credentials.env)
+    except IdentityUnsupported:
+        return
+    except Exception:  # the type is not reported: provider text may echo identifiers
+        raise PreflightFailure(SECRET_UNAVAILABLE, False,
+                               "the credentials could not be verified against the registered account") from None
+    if caller != account.external_id:
+        raise PreflightFailure(ACCOUNT_MISMATCH, False,
+                               "the credentials belong to a different account than the registered account")
 
 
 def _check_lock(backend: StateBackend, render_ctx: RenderContext) -> None:

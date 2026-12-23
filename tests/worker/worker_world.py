@@ -95,7 +95,7 @@ class FakeIssuer:
         self.error = error
         self.calls = 0
 
-    def issue(self, tenant_repo, account, resolver, ctx) -> JobCredentials:
+    def issue(self, tenant_repo, account, resolver, ctx, run_id=None) -> JobCredentials:
         self.calls += 1
         if self.error is not None:
             raise self.error
