@@ -376,7 +376,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [ ] 22.1 Elasticsearch-direct observability backend
     - `ObservabilityBackend` setting (`elasticsearch` default, `dataobs` later); collector exports straight to Elasticsearch 9.6; tenant index templates, data streams and Kibana space setup; Kibana alert rules call the signed DPE incident webhook; console hides data quality, lineage and pipeline views with a note
     - _Requirements: 9.1, 9.3, 9.11, 9.12, 9.13_
-  - [ ] 22.2 AWS pilot kit
+  - [x] 22.2 AWS pilot kit
     - State bootstrap for the tenant account, example Blueprint, step-by-step plan, approve and apply guide that the user runs (agents never apply), rollback and teardown runbook, sandbox validation checklist covering sign-in, observability, governance and AWS apply
     - _Requirements: 5.2, 17.4, 8.2_
   - [ ] 22.3 Mark unvalidated providers as preview
@@ -385,7 +385,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [ ] 22.4 Frontend dependency security upgrades
     - Clear all open Dependabot alerts: React Router 7.18.3 or later, Vite 6.4.6 or later, Vitest and @vitest/mocker 4.1.12 or later, tinypool 2.1.2 or later, esbuild 0.25.0 or later; list in `.agents/tasks/packaging/dependabot-open.tsv`
     - _Requirements: 16.9_
-  - [ ] 22.5 Release preparation
+  - [x] 22.5 Release preparation
     - Deployment guide per install mode, security model, operator runbooks, release notes, version 0.1.0-pilot
 
 - [ ] 23. Provider roadmap after the pilot (not started)

@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-pilot] - Unreleased
+Pilot release on AWS, targeted for the first week of January 2027. Release notes: `docs/release/0.1.0-pilot.md`.
+### Added
+- AWS pilot kit (`docs/pilot/`, `examples/pilot/aws/`): prerequisites with a least-privilege role policy and trust
+  policy, state bootstrap steps, an example Blueprint (object storage plus PostgreSQL, private networking), a
+  step-by-step guide, a rollback and teardown runbook and a sandbox validation checklist.
+- Release documentation: `docs/release/0.1.0-pilot.md`, `docs/security-model.md` and `docs/operations/runbooks.md`.
+- README overview of the pilot, the three install modes (Kubernetes with Helm, docker-compose, self-managed VMs) and
+  links to the new documents.
+### Changed
+- Version is `0.1.0-pilot`. Azure, GCP, live Snowflake, live ServiceNow and DataObs views are preview.
+
 ## [0.1.0] - Unreleased
 
 ### Changed

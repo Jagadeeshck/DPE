@@ -11,6 +11,29 @@ DPE is a **Data Platform Framework** that helps teams provision and configure co
 * **Modular design:** Each component can be enabled or disabled independently.  You can pick only the pieces you need and combine them into a cohesive platform.
 * **Ease of operation:** Configuration management via Ansible ensures that compute instances are correctly configured for the chosen software.  Examples are provided for installing and managing Kafka, PostgreSQL, Elasticsearch and Spark.
 
+## v0.1.0-pilot overview
+DPE is a multi-tenant platform to provision, monitor, analyze and fix data platforms in your own cloud accounts, in one
+console. Every change follows plan, policy check, approval and apply. Agents never apply. DPE deploys into
+customer-supplied accounts and never creates cloud accounts.
+
+The **v0.1.0-pilot** release (targeted for the first week of January 2027) is validated on **AWS** first. Azure and GCP
+adapters are preview. After the pilot the order is Azure, GCP, VMware, IBM Cloud, then Oracle Cloud. Observability in
+the pilot uses **Elasticsearch and Kibana 9.6 or later** directly. DataObs plugs in behind the same gateway later.
+
+### Install modes
+| Mode | Guide |
+|---|---|
+| Kubernetes with Helm | `docs/install/kubernetes.md` |
+| Single host with docker-compose | `docs/install/compose.md` |
+| Self-managed VMs without containers (Ansible and systemd) | `docs/install/vm.md` |
+
+### Pilot and release documents
+- AWS pilot kit: `docs/pilot/README.md` (prerequisites, state bootstrap, guide, rollback and teardown, validation checklist)
+- Release notes: `docs/release/0.1.0-pilot.md`
+- Security model: `docs/security-model.md`
+- Operator runbooks: `docs/operations/runbooks.md`
+- Contracts: `docs/contracts/`
+
 ## Repository layout
 
 ```

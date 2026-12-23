@@ -1,0 +1,8 @@
+# Variables for terraform/aws/modules/state_bootstrap. Copy to bootstrap.tfvars and replace every <PLACEHOLDER>.
+# Use the tenant, project and environment ids that DPE shows in the console (canonical lowercase UUIDs).
+dpe_tenant      = "<TENANT_ID>"
+dpe_project     = "<PROJECT_ID>"
+dpe_environment = "<ENVIRONMENT_ID>"
+aws_region      = "us-east-1"
+bucket_name     = "<GLOBALLY_UNIQUE_STATE_BUCKET_NAME>"
+lock_table_name = "dpe-terraform-locks"

@@ -1,0 +1,18 @@
+{
+  "project_id": "<PROJECT_ID>",
+  "environment_id": "<ENVIRONMENT_ID>",
+  "provider_id": "aws",
+  "components": [
+    {
+      "type": "object_storage",
+      "mode": "managed",
+      "settings": {"bucket_name": "<GLOBALLY_UNIQUE_BUCKET_NAME>", "versioning": true}
+    },
+    {
+      "type": "rdbms",
+      "mode": "managed",
+      "settings": {"engine": "postgres", "instance_class": "db.t3.micro", "allocated_storage": 20, "username": "dpe_admin"}
+    }
+  ],
+  "constraints": {}
+}
