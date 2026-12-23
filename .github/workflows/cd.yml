@@ -127,7 +127,7 @@ jobs:
           DPE_RDBMS_PASSWORD: ci-test-password
           DPE_API_TOKEN: ci-admin-token
           DPE_API_ALLOW_UNAUTHENTICATED_DEV: "false"
-        run: python -m pytest -q --tb=short
+        run: python -m pytest -n auto --dist worksteal -q --tb=short
 
       - name: Build Python distribution
         run: python -m build --wheel --outdir dist/
