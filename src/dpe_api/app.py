@@ -41,6 +41,7 @@ from dpe_api.routes_delivery import router as delivery_router
 from dpe_api.routes_deployments import router as deployments_router
 from dpe_api.routes_state_backends import router as state_backends_router
 from dpe_api.routes_obs_reads import router as obs_reads_router
+from dpe_api.routes_sre import router as sre_router
 from dpe_api.routes_observability import router as observability_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
@@ -72,6 +73,7 @@ def create_app() -> FastAPI:
     app.include_router(observability_router)
     app.include_router(obs_reads_router)
     app.include_router(delivery_router)
+    app.include_router(sre_router)
     app.include_router(auth_realms_router)
     install_telemetry(app)
 
