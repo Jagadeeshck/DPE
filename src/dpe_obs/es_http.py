@@ -130,6 +130,9 @@ class HttpElasticsearch:
         if not isinstance(parsed, dict):
             raise ObservabilityHttpError("POST", 0)
         return parsed
+    def index(self, index: str, document: dict[str, Any], doc_id: str) -> None:
+        """``DeliveryIndexer``: idempotent write of one document under a fixed id."""
+        self._http.call("PUT", f"/{_seg(index)}/_doc/{_seg(doc_id)}", document)
     def info(self) -> dict[str, Any]:
         _, parsed = self._http.call("GET", "/")
         return parsed if isinstance(parsed, dict) else {}

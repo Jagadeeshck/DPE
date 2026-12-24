@@ -37,8 +37,10 @@ from dpe_api.policy import PolicyEvaluationResult, PolicySeverity, evaluate_depl
 from dpe_api.policy_engine import router as policies_router
 from dpe_api.quotas import QuotaExceeded, router as quotas_router
 from dpe_api.routes_connections import router as connections_router
+from dpe_api.routes_delivery import router as delivery_router
 from dpe_api.routes_deployments import router as deployments_router
 from dpe_api.routes_state_backends import router as state_backends_router
+from dpe_api.routes_obs_reads import router as obs_reads_router
 from dpe_api.routes_observability import router as observability_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
@@ -68,6 +70,8 @@ def create_app() -> FastAPI:
     app.include_router(blueprints_router)
     app.include_router(health_router)
     app.include_router(observability_router)
+    app.include_router(obs_reads_router)
+    app.include_router(delivery_router)
     app.include_router(auth_realms_router)
     install_telemetry(app)
 
