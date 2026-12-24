@@ -1,0 +1,71 @@
+---
+- name: Build release archives on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    repo_root: "{{ playbook_dir }}/../../../../.."
+  tasks:
+    - name: Create a scratch directory
+      ansible.builtin.file:
+        path: /tmp/dpe-molecule
+        state: directory
+        mode: "0755"
+
+    - name: Build the backend archive
+      ansible.builtin.command:
+        cmd: >-
+          tar --exclude='__pycache__' --exclude='._*' -czf /tmp/dpe-molecule/release.tar.gz
+          -C {{ repo_root }} src migrations terraform requirements.txt
+      environment:
+        COPYFILE_DISABLE: "1"
+      changed_when: true
+
+    - name: Build a placeholder frontend archive
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          rm -rf /tmp/dpe-molecule/dist && mkdir -p /tmp/dpe-molecule/dist
+          echo '<!doctype html><title>DPE</title>' > /tmp/dpe-molecule/dist/index.html
+          COPYFILE_DISABLE=1 tar -czf /tmp/dpe-molecule/frontend.tar.gz -C /tmp/dpe-molecule/dist .
+        executable: /bin/bash
+      changed_when: true
+
+- name: Prepare the host
+  hosts: all
+  become: true
+  tasks:
+    - name: Install PostgreSQL and openssl (stands in for the external database)
+      ansible.builtin.apt:
+        name: [postgresql, python3-psycopg2, openssl, curl, acl]
+        update_cache: true
+        state: present
+
+    - name: Start PostgreSQL
+      ansible.builtin.systemd:
+        name: postgresql
+        state: started
+
+    - name: Create the database role and database
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='dpe'" | grep -q 1 \
+            || sudo -u postgres psql -c "CREATE ROLE dpe LOGIN PASSWORD 'molecule-only'"
+          # The DBA creates the two NOLOGIN roles the migrations use and lets the login role switch to them.
+          for r in dpe_app dpe_platform; do
+            sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='$r'" | grep -q 1 \
+              || sudo -u postgres psql -c "CREATE ROLE $r NOLOGIN"
+            sudo -u postgres psql -c "GRANT $r TO dpe WITH SET TRUE"
+          done
+          sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='dpe'" | grep -q 1 \
+            || sudo -u postgres createdb -O dpe dpe
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Create a throwaway TLS key and certificate
+      ansible.builtin.command:
+        cmd: >-
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=dpe.test
+          -keyout /etc/dpe-test.key -out /etc/dpe-test.crt
+        creates: /etc/dpe-test.crt

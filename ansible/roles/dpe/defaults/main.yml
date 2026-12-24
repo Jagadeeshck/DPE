@@ -1,0 +1,65 @@
+---
+# install (default, also used for upgrade) or rollback
+dpe_action: install
+
+# Release to install. The archive is built on the controller (see docs/install/vm.md).
+dpe_version: "0.1.0-alpha.1"
+# tar.gz that contains src/, migrations/, terraform/ and requirements.txt at its top level.
+dpe_release_archive: ""
+# tar.gz of the built frontend (contents of frontend/dist at its top level).
+dpe_frontend_archive: ""
+# Extra pip arguments, for example --index-url for a private mirror or --no-index --find-links /path for offline hosts.
+dpe_pip_extra_args: ""
+
+# Rollback target. Empty means the release that `previous` points at.
+dpe_rollback_version: ""
+
+dpe_base_dir: /opt/dpe
+dpe_config_dir: /etc/dpe
+dpe_work_root: /work
+dpe_tools_dir: /opt/dpe/tools
+
+# System users, one per component. No login shell, no home directory.
+dpe_api_user: dpe-api
+dpe_worker_user: dpe-worker
+dpe_scheduled_user: dpe-sched
+dpe_group: dpe
+
+dpe_api_bind: 127.0.0.1
+dpe_api_port: 8000
+
+# External PostgreSQL only. Keep the URL in Ansible Vault. It is written to a separate root-only file.
+dpe_database_url: ""
+
+# Settings written to /etc/dpe/dpe.env. Values are settings or secret references, never raw secrets.
+# Example: {DPE_OBSERVABILITY_BACKEND: elasticsearch, DPE_API_USERS: "..."}
+dpe_settings: {}
+
+# Nginx and TLS. The certificate and key must already exist on the host (issued by your CA).
+dpe_server_name: dpe.example.com
+dpe_tls_cert_file: /etc/dpe/tls/server.crt
+dpe_tls_key_file: /etc/dpe/tls/server.key
+dpe_tls_protocols: "TLSv1.2 TLSv1.3"
+dpe_hsts_max_age: 31536000
+dpe_nginx_remove_default_site: true
+
+# Terraform or OpenTofu for the worker. The checksum is required and verified on download.
+dpe_iac_name: terraform
+dpe_iac_version: "1.9.8"
+dpe_iac_url: "https://releases.hashicorp.com/terraform/{{ dpe_iac_version }}/terraform_{{ dpe_iac_version }}_linux_{{ dpe_iac_arch }}.zip"
+dpe_iac_sha256:
+  amd64: 186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8
+  arm64: f85868798834558239f6148834884008f2722548f84034c9b0f62934b2d73ebb
+
+# Python modules run by the worker units (python -m <module>).
+dpe_worker_module: dpe_worker
+dpe_scheduled_module: dpe_worker.scheduled_main
+
+dpe_iac_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+
+dpe_release_dir: "{{ dpe_base_dir }}/releases/{{ dpe_version }}"
+# Switch point for the bundled Elasticsearch workflow. Only "external" exists today: DPE_ELASTICSEARCH_URL and
+# DPE_KIBANA_URL in dpe_settings point at your own Elasticsearch and Kibana 9.6 or later.
+dpe_elasticsearch_mode: external
+
+dpe_services: [dpe-api, dpe-worker, dpe-scheduled-worker]

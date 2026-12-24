@@ -1,0 +1,10 @@
+---
+dpe_release_archive: /tmp/dpe-molecule/release.tar.gz
+dpe_frontend_archive: /tmp/dpe-molecule/frontend.tar.gz
+dpe_database_url: postgresql://dpe:molecule-only@127.0.0.1:5432/dpe
+dpe_server_name: dpe.test
+dpe_tls_cert_file: /etc/dpe-test.crt
+dpe_tls_key_file: /etc/dpe-test.key
+dpe_settings:
+  DPE_DEV_MODE: "true"
+  DPE_AWS_SECRETS_READER_ROLE_ARN: arn:aws:iam::123456789012:role/dpe-secrets-reader

@@ -1,0 +1,4 @@
+---
+# Molecule test scenarios use test-only shortcuts (systemctl checks, var names without role prefix).
+exclude_paths:
+  - roles/dpe/molecule/

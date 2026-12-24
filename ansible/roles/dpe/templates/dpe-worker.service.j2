@@ -1,0 +1,40 @@
+# {{ ansible_managed }}
+[Unit]
+Description=DPE worker (runs Terraform jobs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ dpe_worker_user }}
+Group={{ dpe_group }}
+EnvironmentFile={{ dpe_config_dir }}/dpe.env
+EnvironmentFile={{ dpe_config_dir }}/database.env
+Environment=PYTHONPATH={{ dpe_base_dir }}/current/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=DPE_API_STATE_PATH=/var/lib/dpe-worker/state.json
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+WorkingDirectory={{ dpe_work_root }}
+ExecStart={{ dpe_base_dir }}/current/venv/bin/python -m {{ dpe_worker_module }}
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=dpe-worker
+NoNewPrivileges=true
+StateDirectory=dpe-worker
+StateDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths={{ dpe_work_root }}
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

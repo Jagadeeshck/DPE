@@ -1,0 +1,26 @@
+# {{ ansible_managed }}
+# One-shot Alembic upgrade for release {{ dpe_version }}. Forward only.
+[Unit]
+Description=DPE database migrations ({{ dpe_version }})
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ dpe_api_user }}
+Group={{ dpe_group }}
+EnvironmentFile={{ dpe_config_dir }}/dpe.env
+EnvironmentFile={{ dpe_config_dir }}/database.env
+Environment=PYTHONPATH={{ dpe_release_dir }}/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+WorkingDirectory={{ dpe_release_dir }}
+ExecStart={{ dpe_release_dir }}/venv/bin/alembic -c {{ dpe_release_dir }}/migrations/alembic.ini upgrade head
+SyslogIdentifier=dpe-migrate
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+LockPersonality=true
+CapabilityBoundingSet=
+UMask=0077

@@ -1,0 +1,10 @@
+---
+# Install, upgrade or roll back DPE on self-managed VMs without containers (RHEL 9, Ubuntu 22.04 or later).
+#   install or upgrade: ansible-playbook -i inventory.ini dpe.yml
+#   roll back:          ansible-playbook -i inventory.ini dpe.yml -e dpe_action=rollback [-e dpe_rollback_version=<v>]
+# Hosts go in the [dpe] group. See docs/install/vm.md.
+- name: Install or manage DPE
+  hosts: dpe
+  become: true
+  roles:
+    - role: dpe

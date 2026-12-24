@@ -1,0 +1,38 @@
+# {{ ansible_managed }}
+[Unit]
+Description=DPE API (control plane)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ dpe_api_user }}
+Group={{ dpe_group }}
+EnvironmentFile={{ dpe_config_dir }}/dpe.env
+EnvironmentFile={{ dpe_config_dir }}/database.env
+Environment=PYTHONPATH={{ dpe_base_dir }}/current/src
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=DPE_API_STATE_PATH=/var/lib/dpe-api/state.json
+WorkingDirectory={{ dpe_base_dir }}/current
+ExecStart={{ dpe_base_dir }}/current/venv/bin/python -m uvicorn dpe_api.app:app --host {{ dpe_api_bind }} --port {{ dpe_api_port }}
+Restart=on-failure
+RestartSec=5
+SyslogIdentifier=dpe-api
+NoNewPrivileges=true
+StateDirectory=dpe-api
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

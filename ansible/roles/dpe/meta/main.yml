@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  author: KJC InfoTech Limited
+  namespace: kjcinfotech
+  role_name: dpe
+  description: Install DPE on self-managed VMs without containers
+  license: LicenseRef-Proprietary
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions: ["9"]
+    - name: Ubuntu
+      versions: ["jammy", "noble"]
+  galaxy_tags: []
+dependencies: []

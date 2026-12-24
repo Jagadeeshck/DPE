@@ -300,3 +300,20 @@ jobs:
 
       - name: Build backend image
         run: docker build -t dpe-api:ci .
+  vm-install-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Ansible tooling
+        run: python -m pip install "ansible-core>=2.17,<2.18" ansible-lint molecule "molecule-plugins[docker]" docker
+      - name: Lint the dpe role
+        working-directory: ansible
+        run: ansible-lint roles/dpe dpe.yml
+      - name: Molecule smoke test (systemd container, readyz, upgrade, rollback)
+        working-directory: ansible/roles/dpe
+        run: molecule test

@@ -307,7 +307,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 16.5 Single-host docker-compose install mode
     - Production-style compose file using the same images, external PostgreSQL by default (bundled PostgreSQL for evaluation only), migrations step, install, upgrade and rollback guide, CI smoke test
     - _Requirements: 15.7, 15.8, 15.9_
-  - [ ] 16.6 Self-managed VM install mode without containers
+  - [x] 16.6 Self-managed VM install mode without containers
     - Ansible role `ansible/roles/dpe`: versioned release directories, Python virtual environments, systemd units for API, worker and scheduled worker, Nginx for the frontend, external PostgreSQL, `current` symlink switch for upgrade and rollback; CI smoke test (Molecule or a systemd container)
     - _Requirements: 15.7, 15.8, 15.9_
   - [x] 16.2 Add control plane OpenTelemetry metrics, traces and logs

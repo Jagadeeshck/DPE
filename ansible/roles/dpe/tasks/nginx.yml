@@ -1,0 +1,44 @@
+---
+- name: Check the TLS certificate and key exist
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  register: dpe_tls_files
+  loop:
+    - "{{ dpe_tls_cert_file }}"
+    - "{{ dpe_tls_key_file }}"
+
+- name: Fail when a TLS file is missing
+  ansible.builtin.assert:
+    that: item.stat.exists
+    fail_msg: "{{ item.item }} does not exist. Install the certificate and key before running this role."
+    quiet: true
+  loop: "{{ dpe_tls_files.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Remove the distribution default site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  when: ansible_os_family == 'Debian' and dpe_nginx_remove_default_site
+  notify: Reload nginx
+
+- name: Allow nginx to reach the API on SELinux hosts
+  ansible.posix.seboolean:
+    name: httpd_can_network_connect
+    state: true
+    persistent: true
+  when: ansible_selinux.status | default('disabled') == 'enabled'
+
+- name: Write the DPE server block
+  ansible.builtin.template:
+    src: nginx-dpe.conf.j2
+    dest: /etc/nginx/conf.d/dpe.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload nginx
+
+- name: Validate the nginx configuration
+  ansible.builtin.command: nginx -t
+  changed_when: false

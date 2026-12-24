@@ -1,0 +1,53 @@
+---
+- name: Find the rollback target
+  ansible.builtin.stat:
+    path: "{{ dpe_base_dir }}/previous"
+  register: dpe_previous_link
+  when: dpe_rollback_version | length == 0
+
+- name: Choose the target release directory
+  ansible.builtin.set_fact:
+    dpe_rollback_dir: >-
+      {{ dpe_base_dir ~ '/releases/' ~ dpe_rollback_version if dpe_rollback_version | length > 0
+      else dpe_previous_link.stat.lnk_target | default('') }}
+
+- name: Check the target release exists
+  ansible.builtin.stat:
+    path: "{{ dpe_rollback_dir }}/.unpacked"
+  register: dpe_rollback_marker
+
+- name: Stop when there is nothing to roll back to
+  ansible.builtin.assert:
+    that:
+      - dpe_rollback_dir | length > 0
+      - dpe_rollback_marker.stat.exists
+    fail_msg: "No complete release to roll back to. Set dpe_rollback_version to an installed version."
+    quiet: true
+
+- name: Read the active release
+  ansible.builtin.stat:
+    path: "{{ dpe_base_dir }}/current"
+  register: dpe_active_link
+
+- name: Remember the release being left
+  ansible.builtin.file:
+    src: "{{ dpe_active_link.stat.lnk_target }}"
+    dest: "{{ dpe_base_dir }}/previous"
+    state: link
+    force: true
+  when:
+    - dpe_active_link.stat.islnk | default(false)
+    - dpe_active_link.stat.lnk_target != (dpe_rollback_dir | trim)
+
+- name: Switch the current symlink back
+  ansible.builtin.file:
+    src: "{{ dpe_rollback_dir | trim }}"
+    dest: "{{ dpe_base_dir }}/current"
+    state: link
+    force: true
+
+- name: Restart the services on the old release
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+  loop: "{{ dpe_services }}"

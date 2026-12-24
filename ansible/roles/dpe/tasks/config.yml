@@ -1,0 +1,19 @@
+---
+- name: Write settings and secret references
+  ansible.builtin.template:
+    src: dpe.env.j2
+    dest: "{{ dpe_config_dir }}/dpe.env"
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart DPE services
+
+- name: Write the database connection
+  ansible.builtin.template:
+    src: dpe-database.env.j2
+    dest: "{{ dpe_config_dir }}/database.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  notify: Restart DPE services

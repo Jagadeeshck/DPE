@@ -1,0 +1,131 @@
+---
+# Order: packages, users, release files, configuration, migrations, symlink switch, restart.
+- name: Install OS packages
+  ansible.builtin.package:
+    name: "{{ dpe_packages }}"
+    state: present
+
+- name: Check the Python version (DPE needs 3.11 or later)
+  ansible.builtin.command:
+    cmd: "{{ dpe_python_bin }} -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'"
+  changed_when: false
+
+- name: Create the shared group
+  ansible.builtin.group:
+    name: "{{ dpe_group }}"
+    system: true
+
+- name: Create one system user per component
+  ansible.builtin.user:
+    name: "{{ item }}"
+    group: "{{ dpe_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    home: /nonexistent
+  loop:
+    - "{{ dpe_api_user }}"
+    - "{{ dpe_worker_user }}"
+    - "{{ dpe_scheduled_user }}"
+
+- name: Create base directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ dpe_base_dir }}", mode: "0755"}
+    - {path: "{{ dpe_base_dir }}/releases", mode: "0755"}
+    - {path: "{{ dpe_tools_dir }}", mode: "0755"}
+    - {path: "{{ dpe_config_dir }}", mode: "0750"}
+
+- name: Create the worker work directory
+  ansible.builtin.file:
+    path: "{{ dpe_work_root }}"
+    state: directory
+    owner: "{{ dpe_worker_user }}"
+    group: "{{ dpe_group }}"
+    mode: "0700"
+
+- name: Install the IaC binary
+  ansible.builtin.include_tasks: iac.yml
+
+- name: Install the release
+  ansible.builtin.include_tasks: release.yml
+
+- name: Write configuration
+  ansible.builtin.include_tasks: config.yml
+
+- name: Configure nginx
+  ansible.builtin.include_tasks: nginx.yml
+
+- name: Install systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - dpe-api.service
+    - dpe-worker.service
+    - dpe-scheduled-worker.service
+  notify: Reload systemd
+
+- name: Install the migration unit for this release
+  ansible.builtin.template:
+    src: dpe-migrate.service.j2
+    dest: /etc/systemd/system/dpe-migrate.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Apply unit changes before migrating
+  ansible.builtin.meta: flush_handlers
+
+- name: Run migrations (one-shot, before the services restart)
+  ansible.builtin.systemd:
+    name: dpe-migrate.service
+    state: started
+  changed_when: false  # alembic upgrade head is a no-op when already at head
+
+- name: Remember the release that is active now
+  ansible.builtin.stat:
+    path: "{{ dpe_base_dir }}/current"
+  register: dpe_current_link
+
+- name: Keep a previous link for rollback
+  ansible.builtin.file:
+    src: "{{ dpe_current_link.stat.lnk_target }}"
+    dest: "{{ dpe_base_dir }}/previous"
+    state: link
+    force: true
+  when:
+    - dpe_current_link.stat.islnk | default(false)
+    - dpe_current_link.stat.lnk_target != dpe_release_dir
+
+- name: Switch the current symlink to the new release
+  ansible.builtin.file:
+    src: "{{ dpe_release_dir }}"
+    dest: "{{ dpe_base_dir }}/current"
+    state: link
+    force: true
+  notify: Restart DPE services
+
+- name: Enable the services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+  loop: "{{ dpe_services }}"
+
+- name: Restart now so the new release is live before the task ends
+  ansible.builtin.meta: flush_handlers
+
+- name: Make sure the services and nginx run
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: started
+  loop: "{{ dpe_services + ['nginx'] }}"

@@ -1,0 +1,32 @@
+---
+- name: Create the IaC version directory
+  ansible.builtin.file:
+    path: "{{ dpe_tools_dir }}/{{ dpe_iac_name }}-{{ dpe_iac_version }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Download the IaC archive with checksum verification
+  ansible.builtin.get_url:
+    url: "{{ dpe_iac_url }}"
+    dest: "{{ dpe_tools_dir }}/{{ dpe_iac_name }}-{{ dpe_iac_version }}.zip"
+    checksum: "sha256:{{ dpe_iac_sha256[dpe_iac_arch] }}"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Unpack the IaC binary
+  ansible.builtin.unarchive:
+    src: "{{ dpe_tools_dir }}/{{ dpe_iac_name }}-{{ dpe_iac_version }}.zip"
+    dest: "{{ dpe_tools_dir }}/{{ dpe_iac_name }}-{{ dpe_iac_version }}"
+    remote_src: true
+    creates: "{{ dpe_tools_dir }}/{{ dpe_iac_name }}-{{ dpe_iac_version }}/{{ dpe_iac_name }}"
+    owner: root
+    group: root
+
+- name: Link the binary as terraform for the worker
+  ansible.builtin.file:
+    src: "{{ dpe_tools_dir }}/{{ dpe_iac_name }}-{{ dpe_iac_version }}/{{ dpe_iac_name }}"
+    dest: /usr/local/bin/terraform
+    state: link

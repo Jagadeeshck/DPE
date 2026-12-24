@@ -1,0 +1,82 @@
+---
+- name: Verify the install
+  hosts: all
+  become: true
+  gather_facts: true
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Check the services are active
+      ansible.builtin.command: systemctl is-active {{ item }}
+      loop: [dpe-api, dpe-worker, dpe-scheduled-worker, nginx]
+      changed_when: false
+
+    - name: Check the migration ran
+      ansible.builtin.command: systemctl show dpe-migrate.service -p Result --value
+      register: migrate_result
+      changed_when: false
+      failed_when: migrate_result.stdout != 'success'
+
+    - name: Check the current symlink points at the release
+      ansible.builtin.stat:
+        path: /opt/dpe/current
+      register: current_link
+      failed_when: current_link.stat.lnk_target != '/opt/dpe/releases/0.1.0-alpha.1'
+
+    - name: Check the env files are mode 0600
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      register: env_files
+      failed_when: env_files.stat.mode != '0600'
+      loop: [/etc/dpe/dpe.env, /etc/dpe/database.env]
+
+    - name: Wait for /readyz (database reachable, migrations at head)
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/readyz
+        status_code: 200
+      register: readyz
+      until: readyz.status == 200
+      retries: 30
+      delay: 2
+
+    - name: Check the API through nginx over TLS
+      ansible.builtin.command: curl -sk --resolve dpe.test:443:127.0.0.1 -o /dev/null -w '%{http_code}' https://dpe.test/readyz
+      register: tls_check
+      changed_when: false
+      failed_when: tls_check.stdout != '200'
+
+    - name: Upgrade to a second release
+      ansible.builtin.include_role:
+        name: dpe
+      vars:
+        dpe_version: 0.1.0-alpha.2
+
+    - name: Check the symlinks after the upgrade
+      ansible.builtin.stat:
+        path: "/opt/dpe/{{ item.name }}"
+      register: upgrade_links
+      failed_when: upgrade_links.stat.lnk_target != item.target
+      loop:
+        - {name: current, target: /opt/dpe/releases/0.1.0-alpha.2}
+        - {name: previous, target: /opt/dpe/releases/0.1.0-alpha.1}
+
+    - name: Roll back to the previous release
+      ansible.builtin.include_role:
+        name: dpe
+      vars:
+        dpe_action: rollback
+
+    - name: Check the symlink after the rollback
+      ansible.builtin.stat:
+        path: /opt/dpe/current
+      register: rollback_link
+      failed_when: rollback_link.stat.lnk_target != '/opt/dpe/releases/0.1.0-alpha.1'
+
+    - name: Wait for /readyz after the rollback
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/readyz
+        status_code: 200
+      register: readyz_after
+      until: readyz_after.status == 200
+      retries: 30
+      delay: 2

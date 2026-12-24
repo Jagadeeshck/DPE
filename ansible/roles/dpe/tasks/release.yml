@@ -1,0 +1,47 @@
+---
+- name: Create the release directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ dpe_release_dir }}"
+    - "{{ dpe_release_dir }}/frontend"
+
+- name: Unpack the backend sources
+  ansible.builtin.unarchive:
+    src: "{{ dpe_release_archive }}"
+    dest: "{{ dpe_release_dir }}"
+    owner: root
+    group: root
+    creates: "{{ dpe_release_dir }}/.unpacked"
+
+- name: Unpack the built frontend
+  ansible.builtin.unarchive:
+    src: "{{ dpe_frontend_archive }}"
+    dest: "{{ dpe_release_dir }}/frontend"
+    owner: root
+    group: root
+    creates: "{{ dpe_release_dir }}/.unpacked"
+
+- name: Create the virtual environment for this release
+  ansible.builtin.command:
+    cmd: "{{ dpe_python_bin }} -m venv {{ dpe_release_dir }}/venv"
+    creates: "{{ dpe_release_dir }}/venv/bin/python"
+
+- name: Install Python dependencies into the release environment
+  ansible.builtin.command:
+    cmd: >-
+      {{ dpe_release_dir }}/venv/bin/python -m pip install --disable-pip-version-check
+      -r {{ dpe_release_dir }}/requirements.txt {{ dpe_pip_extra_args }}
+    creates: "{{ dpe_release_dir }}/.unpacked"
+
+- name: Mark the release complete
+  ansible.builtin.copy:
+    content: "{{ dpe_version }}\n"
+    dest: "{{ dpe_release_dir }}/.unpacked"
+    owner: root
+    group: root
+    mode: "0644"

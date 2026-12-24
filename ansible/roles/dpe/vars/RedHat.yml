@@ -1,0 +1,4 @@
+---
+dpe_packages: [python3.11, nginx, unzip, ca-certificates]
+dpe_python_bin: /usr/bin/python3.11
+dpe_nginx_user: nginx
