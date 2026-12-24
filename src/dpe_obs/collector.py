@@ -33,8 +33,8 @@ def render_elasticsearch_collector_config(ctx: TenantContext, project: str, envi
     runtime exports the resolved value into the environment variable ``api_key_env``. Only that name is rendered.
     """
     tenant = safe_tenant_id(ctx.tenant_id)
-    if api_key_ref.scope != tenant:
-        raise ValueError("api key reference is scoped to another tenant")
+    from dpe_obs.es_backend import check_secret_ref_scope
+    check_secret_ref_scope(api_key_ref, tenant)
     _check(project, environment, component, api_key_env)
     if not re.match(r"^https?://[^\s\"']+\Z", elasticsearch_endpoint):
         raise ValueError("invalid Elasticsearch endpoint")

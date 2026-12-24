@@ -11,7 +11,7 @@ import json
 import logging
 import re
 from typing import Any, Callable, Protocol
-from dpe.secrets import SecretResolver
+from dpe.secrets import AWS_TENANT_PREFIX, SecretResolver, name_in_tenant_namespace
 from dpe.tenancy import TenantContext
 from dpe_obs.query import KINDS, index_pattern, kibana_space_id, safe_tenant_id, tenant_filter
 from dpe_obs.redact import redact_text
@@ -47,6 +47,13 @@ class KibanaSetupApi(Protocol):
 class PlatformResourceSink(Protocol):
     def register(self, component_type: str, provider_id: str, external_id: str, name: str,
                  environment_id: str | None = None) -> Any: ...
+def check_secret_ref_scope(ref: SecretRef, tenant_id: str) -> None:
+    """A SecretRef given to the Elasticsearch backend must be scoped to the tenant and, for AWS Secrets Manager,
+    must name a secret under ``dpe/tenants/<tenant>/`` (the same rule as the API)."""
+    if ref.scope != tenant_id:
+        raise ValueError("secret reference is scoped to another tenant")
+    if ref.backend == "aws-secretsmanager" and not name_in_tenant_namespace(ref.name, AWS_TENANT_PREFIX, tenant_id):
+        raise ValueError("secret name must be under dpe/tenants/<tenant>/")
 def _check_tenant_ctx(ctx: TenantContext) -> str:
     if ctx.is_suspended:
         raise PermissionError("suspended tenants are read-only")
@@ -176,8 +183,7 @@ class ElasticsearchBackend:
             raise ValueError("invalid DPE base URL")
         if not _ID_RE.match(registration_id or ""):
             raise ValueError("invalid registration id")
-        if secret_ref.scope != tenant:
-            raise ValueError("webhook secret reference is scoped to another tenant")
+        check_secret_ref_scope(secret_ref, tenant)
         body = _canonical(incident_payload(ctx, spec, environment_id))
         key = resolver.resolve(secret_ref, tenant).reveal().encode()
         signature = self._sign(key, body.encode())

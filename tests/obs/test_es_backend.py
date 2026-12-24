@@ -208,3 +208,15 @@ def test_elasticsearch_collector_refuses_foreign_scope_and_bad_input():
 def test_dataobs_collector_still_renders():
     cfg = yaml.safe_load(render_collector_config(ctx(), "p", "e", "c", "https://dataobs.example.com:4318"))
     assert "otlphttp/dataobs" in cfg["exporters"]
+
+def test_aws_secret_refs_must_be_in_the_tenant_namespace():
+    bad = SecretRef(backend="aws-secretsmanager", name="dpe/other/key", scope=TENANT_A)
+    good = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{TENANT_A}/es-key", scope=TENANT_A)
+    with pytest.raises(ValueError):
+        render_elasticsearch_collector_config(ctx(), "p", "e", "c", "https://es.example.com", bad)
+    assert "elasticsearch" in render_elasticsearch_collector_config(ctx(), "p", "e", "c", "https://es.example.com", good)
+    backend, _, kibana, _ = make()
+    with pytest.raises(ValueError):
+        backend.ensure_incident_rule(ctx(), rule_spec(), "https://dpe.example.com", "reg-1", bad,
+                                     SecretResolver({}, dev_mode=True))
+    assert not kibana.rules
