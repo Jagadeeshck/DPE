@@ -1,6 +1,9 @@
 import { NavLink, Outlet } from "react-router";
 const LINKS = [
   { to: "/admin", label: "Users and roles", end: true },
+  { to: "/admin/realms", label: "Authentication realms" },
+  { to: "/admin/role-mappings", label: "Role mappings" },
+  { to: "/admin/local-users", label: "Local users" },
   { to: "/admin/connections", label: "Connections and accounts" },
   { to: "/admin/policies", label: "Policies" },
   { to: "/admin/usage", label: "Quotas and usage" },

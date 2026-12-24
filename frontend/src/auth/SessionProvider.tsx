@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError, useClient } from "../api/client";
-import type { Me, Permission, Role } from "../api/types";
+import type { LoginRequest, LoginResult, Me, Permission, Role, TokenBody } from "../api/types";
 import type { OidcClient } from "./oidc/oidcClient";
 
 export type SessionStatus = "loading" | "signedOut" | "ready" | "error";
@@ -17,6 +17,15 @@ interface SessionValue {
   status: SessionStatus;
   /** Sign in with an API token (held in memory) or a mock demo token such as "demo:viewer". */
   signIn: (token: string) => Promise<void>;
+  /**
+   * Signs in with a local account. On `complete` the access token is held in memory and refreshed before it expires.
+   * Other steps (password change, MFA) come back to the caller. Failures throw ApiError.
+   */
+  signInWithPassword: (input: LoginRequest) => Promise<LoginResult>;
+  /** Starts the session from a completed login body (after MFA). The page decides when, so it can show recovery codes first. */
+  startSession: (body: TokenBody) => Promise<void>;
+  /** Exchanges the refresh token for a new access token now. Ends the session when it fails. */
+  refresh: () => Promise<boolean>;
   /** Ends the session. With SSO it also drops the in-memory tokens and visits the provider's end-session page. */
   signOut: () => void;
   /** True when an OIDC provider is configured. */
@@ -41,6 +50,10 @@ const SessionContext = createContext<SessionValue | null>(null);
 export function SessionProvider({ children, oidc = null }: { children: ReactNode; oidc?: OidcClient | null }) {
   const client = useClient();
   const signedInWithSso = useRef(false);
+  // Refresh token and timer of a password session. Memory only: never written to storage.
+  const refreshToken = useRef<string | null>(null);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshRef = useRef<() => Promise<boolean>>(async () => false);
   const [me, setMe] = useState<Me | null>(null);
   const [status, setStatus] = useState<SessionStatus>("loading");
 
@@ -81,6 +94,56 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
       }
     });
   }, [oidc, client]);
+  const clearPasswordSession = useCallback(() => {
+    if (refreshTimer.current) clearTimeout(refreshTimer.current);
+    refreshTimer.current = null;
+    refreshToken.current = null;
+  }, []);
+  useEffect(() => clearPasswordSession, [clearPasswordSession]);
+  const applyTokens = useCallback(
+    (body: TokenBody) => {
+      client.setToken(body.access_token);
+      refreshToken.current = body.refresh_token;
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      // Refresh at 80% of the access token lifetime, never sooner than 5 seconds.
+      const delay = Math.max(5, Math.floor(body.expires_in * 0.8)) * 1000;
+      refreshTimer.current = setTimeout(() => void refreshRef.current(), delay);
+    },
+    [client],
+  );
+  const refresh = useCallback(async (): Promise<boolean> => {
+    const current = refreshToken.current;
+    if (!current) return false;
+    try {
+      applyTokens(await client.authRefresh(current));
+      return true;
+    } catch {
+      clearPasswordSession();
+      client.setToken(null);
+      setMe(null);
+      setStatus("signedOut");
+      return false;
+    }
+  }, [client, applyTokens, clearPasswordSession]);
+  refreshRef.current = refresh;
+  const signInWithPassword = useCallback(
+    async (input: LoginRequest): Promise<LoginResult> => {
+      const result = await client.authLogin(input);
+      if (result.step === "complete") {
+        applyTokens(result);
+        await load();
+      }
+      return result;
+    },
+    [client, applyTokens, load],
+  );
+  const startSession = useCallback(
+    async (body: TokenBody) => {
+      applyTokens(body);
+      await load();
+    },
+    [applyTokens, load],
+  );
   const signInWithSso = useCallback(
     async (returnTo?: string) => {
       if (!oidc) throw new Error("SSO is not configured");
@@ -113,6 +176,9 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
     [oidc, me],
   );
   const signOut = useCallback(() => {
+    const ending = refreshToken.current;
+    clearPasswordSession();
+    if (ending) void client.authLogout(ending).catch(() => undefined);
     client.setToken(null);
     setMe(null);
     setStatus("signedOut");
@@ -120,7 +186,7 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
       signedInWithSso.current = false;
       void oidc.signOut();
     }
-  }, [client, oidc]);
+  }, [client, oidc, clearPasswordSession]);
 
   const value = useMemo<SessionValue>(() => {
     const can = (p: Permission) => Boolean(me?.permissions.includes(p));
@@ -129,6 +195,9 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
       status,
       signIn,
       signOut,
+      signInWithPassword,
+      startSession,
+      refresh,
       ssoAvailable: oidc !== null,
       signInWithSso,
       completeSso,
@@ -137,7 +206,7 @@ export function SessionProvider({ children, oidc = null }: { children: ReactNode
       hasRole: (min) => (me ? roleAtLeast(me.role, min) : false),
       writable: me !== null && me.tenant_status === "active" && can("write"),
     };
-  }, [me, status, signIn, signOut, oidc, signInWithSso, completeSso, switchTenant]);
+  }, [me, status, signIn, signOut, signInWithPassword, startSession, refresh, oidc, signInWithSso, completeSso, switchTenant]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

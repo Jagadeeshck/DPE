@@ -2,6 +2,25 @@ import { createContext, createElement, useContext } from "react";
 import type { ReactNode } from "react";
 import type {
   AccessGrant,
+  AuthDiscovery,
+  AuthRealm,
+  AuthRealmInput,
+  AuthRealmUpdate,
+  LocalUser,
+  LocalUserInput,
+  LocalUserUpdate,
+  LocalUserWithSecret,
+  LoginRequest,
+  LoginResult,
+  MappingPreview,
+  MappingPreviewInput,
+  MfaEnrolment,
+  MfaVerifyInput,
+  MfaVerifyResult,
+  RealmTestResult,
+  RoleMapping,
+  RoleMappingInput,
+  TokenBody,
   AccessRequest,
   AccessRequestInput,
   ConnectorInfo,
@@ -164,6 +183,30 @@ export interface DpeClient {
   rejectAccessRequest(id: string, comment?: string): Promise<AccessRequest>;
   revokeAccessRequest(id: string): Promise<AccessRequest>;
   listAccessGrants(): Promise<AccessGrant[]>;
+  /* Authentication realms (/v1/auth). Sign-in calls need no session; the rest need an admin session. */
+  authDiscover(input: { email?: string; tenant?: string }): Promise<AuthDiscovery>;
+  authLogin(input: LoginRequest): Promise<LoginResult>;
+  authRefresh(refreshToken: string): Promise<TokenBody>;
+  authLogout(refreshToken: string): Promise<void>;
+  /** Without an mfaToken the call uses the current session (self-service enrolment). */
+  mfaEnroll(mfaToken?: string): Promise<MfaEnrolment>;
+  mfaVerify(input: MfaVerifyInput): Promise<MfaVerifyResult>;
+  listRealms(): Promise<AuthRealm[]>;
+  createRealm(input: AuthRealmInput): Promise<AuthRealm>;
+  updateRealm(id: string, input: AuthRealmUpdate): Promise<AuthRealm>;
+  deleteRealm(id: string): Promise<void>;
+  testRealm(id: string, token?: string): Promise<RealmTestResult>;
+  orderRealms(ids: string[]): Promise<AuthRealm[]>;
+  listRoleMappings(): Promise<RoleMapping[]>;
+  createRoleMapping(input: RoleMappingInput): Promise<RoleMapping>;
+  updateRoleMapping(id: string, input: Partial<RoleMappingInput>): Promise<RoleMapping>;
+  deleteRoleMapping(id: string): Promise<void>;
+  previewRoleMappings(input: MappingPreviewInput): Promise<MappingPreview>;
+  listLocalUsers(): Promise<LocalUser[]>;
+  createLocalUser(input: LocalUserInput): Promise<LocalUserWithSecret>;
+  updateLocalUser(id: string, input: LocalUserUpdate): Promise<LocalUserWithSecret>;
+  deleteLocalUser(id: string): Promise<void>;
+  unlockLocalUser(id: string): Promise<LocalUser>;
 }
 
 const ClientContext = createContext<DpeClient | null>(null);

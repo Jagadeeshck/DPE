@@ -1,4 +1,5 @@
 import { ApiError } from "./client";
+import { createMockAuth } from "./mockAuth";
 import type { DpeClient } from "./client";
 import type {
   AccessGrant,
@@ -420,7 +421,12 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
     if (!PERMISSIONS[role].includes(permission)) throw new ApiError(403, "forbidden", "Role lacks permission");
   };
 
+  const auth = createMockAuth(() => {
+    requireSession();
+    if (!PERMISSIONS[role].includes("admin")) throw new ApiError(403, "forbidden", "Role lacks permission");
+  });
   return {
+    ...auth,
     setToken: (token) => {
       if (token === null) {
         signedIn = false;

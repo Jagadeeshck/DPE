@@ -3,6 +3,9 @@ import { Link, Route, Routes } from "react-router";
 import AuthCallbackPage from "../auth/oidc/AuthCallbackPage";
 import { RequireRole } from "../auth/RequireRole";
 import AdminLayout from "../features/admin/AdminLayout";
+import AuthRealmsPage from "../features/admin/AuthRealmsPage";
+import LocalUsersPage from "../features/admin/LocalUsersPage";
+import RoleMappingsPage from "../features/admin/RoleMappingsPage";
 import AuditPage from "../features/admin/AuditPage";
 import ConnectionsPage from "../features/admin/ConnectionsPage";
 import PoliciesPage from "../features/admin/PoliciesPage";
@@ -171,6 +174,9 @@ export function AppRoutes() {
           }
         >
           <Route index element={<UsersPage />} />
+          <Route path="realms" element={<AuthRealmsPage />} />
+          <Route path="role-mappings" element={<RoleMappingsPage />} />
+          <Route path="local-users" element={<LocalUsersPage />} />
           <Route path="connections" element={<ConnectionsPage />} />
           <Route path="policies" element={<PoliciesPage />} />
           <Route path="usage" element={<UsagePage />} />

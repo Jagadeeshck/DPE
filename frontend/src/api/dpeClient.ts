@@ -4,6 +4,9 @@ import { createOperations } from "./generated/operations";
 import type { OperationDef } from "./generated/operations";
 import type {
   AnomalyJob,
+  AuthRealm,
+  LocalUser,
+  RoleMapping,
   Check,
   ApiErrorBody,
   DeliveryRun,
@@ -41,7 +44,10 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
       } catch {
         /* non-JSON error body */
       }
-      throw new ApiError(response.status, errBody.code ?? `http_${response.status}`, errBody.message);
+      // The /v1/auth routes wrap the error as {detail: {code, message}}.
+      const detail = (errBody as { detail?: unknown }).detail;
+      const inner = detail && typeof detail === "object" ? (detail as Partial<ApiErrorBody>) : errBody;
+      throw new ApiError(response.status, inner.code ?? `http_${response.status}`, inner.message);
     }
     if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
@@ -51,6 +57,8 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     const json = init.body !== undefined;
     return send<T>(path, init.method ?? "GET", json ? JSON.stringify(init.body) : undefined, json ? { "Content-Type": "application/json" } : {});
   }
+  const put = <T>(path: string, body: unknown) => req<T>(path, { method: "PUT", body });
+  const del = (path: string) => req<void>(path, { method: "DELETE" });
   const post = <T>(path: string, body: unknown) => req<T>(path, { method: "POST", body });
   /** Transport for the generated operation functions: fills path parameters, query and JSON body. */
   const api = createOperations(<T>(op: OperationDef, args: { path?: object; query?: object; body?: unknown }) => {
@@ -158,6 +166,30 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     rejectAccessRequest: (id, comment) => api.rejectAccessRequest({ path: { id }, body: { comment } }),
     revokeAccessRequest: (id) => api.revokeAccessRequest({ path: { id } }),
     listAccessGrants: () => api.listAccessGrants(),
+    // Auth realms: the contract paths land with FEAT-004, so these use the raw transport for now.
+    authDiscover: ({ email, tenant }) =>
+      req(`/v1/auth/discover?${[email ? `email=${enc(email)}` : "", tenant ? `tenant=${enc(tenant)}` : ""].filter(Boolean).join("&")}`),
+    authLogin: (input) => post("/v1/auth/login", input),
+    authRefresh: (refreshToken) => post("/v1/auth/refresh", { refresh_token: refreshToken }),
+    authLogout: (refreshToken) => post("/v1/auth/logout", { refresh_token: refreshToken }),
+    mfaEnroll: (mfaToken) => post("/v1/auth/mfa/enroll", mfaToken ? { mfa_token: mfaToken } : {}),
+    mfaVerify: (input) => post("/v1/auth/mfa/verify", input),
+    listRealms: async () => (await req<{ items: AuthRealm[] }>("/v1/auth/realms")).items,
+    createRealm: (input) => post("/v1/auth/realms", input),
+    updateRealm: (id, input) => put(`/v1/auth/realms/${enc(id)}`, input),
+    deleteRealm: (id) => del(`/v1/auth/realms/${enc(id)}`),
+    testRealm: (id, t) => post(`/v1/auth/realms/${enc(id)}/test`, t ? { token: t } : {}),
+    orderRealms: async (ids) => (await put<{ items: AuthRealm[] }>("/v1/auth/realms/order", { ids })).items,
+    listRoleMappings: async () => (await req<{ items: RoleMapping[] }>("/v1/auth/role-mappings")).items,
+    createRoleMapping: (input) => post("/v1/auth/role-mappings", input),
+    updateRoleMapping: (id, input) => put(`/v1/auth/role-mappings/${enc(id)}`, input),
+    deleteRoleMapping: (id) => del(`/v1/auth/role-mappings/${enc(id)}`),
+    previewRoleMappings: (input) => post("/v1/auth/role-mappings/preview", input),
+    listLocalUsers: async () => (await req<{ items: LocalUser[] }>("/v1/auth/users")).items,
+    createLocalUser: (input) => post("/v1/auth/users", input),
+    updateLocalUser: (id, input) => put(`/v1/auth/users/${enc(id)}`, input),
+    deleteLocalUser: (id) => del(`/v1/auth/users/${enc(id)}`),
+    unlockLocalUser: (id) => post(`/v1/auth/users/${enc(id)}/unlock`, {}),
     listAuditEvents: (resourceType) => api.listAuditEvents({ query: { resource_type: resourceType } }),
   };
 }

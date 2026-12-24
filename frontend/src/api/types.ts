@@ -517,3 +517,124 @@ export interface DriftFinding {
   summary: string;
   detected_at: string;
 }
+
+/* Authentication realms. Shapes follow the /v1/auth router (docs/contracts/rest-api-v1.yaml is bumped by FEAT-004). */
+export type RealmType = "native" | "oidc" | "jwt";
+export type NativeLoginMode = "enabled" | "break_glass_only" | "disabled";
+export interface AuthDiscovery {
+  native_login: NativeLoginMode;
+  realms: Array<{ name: string; type: RealmType }>;
+}
+export interface LoginRequest {
+  username: string;
+  password: string;
+  /** Tenant slug or an email domain. Optional when the username is an email. */
+  tenant?: string;
+  new_password?: string;
+}
+export interface TokenBody {
+  step: "complete";
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  refresh_token: string;
+  /** Shown once, only when MFA enrolment just finished. */
+  recovery_codes?: string[];
+}
+export type LoginResult =
+  | { step: "password_change_required" }
+  | { step: "mfa_enrol" | "mfa_required"; mfa_token: string }
+  | TokenBody;
+export interface MfaEnrolment {
+  secret: string;
+  otpauth_uri: string;
+  step: "mfa_verify";
+}
+export interface MfaVerifyInput {
+  mfa_token?: string;
+  code?: string;
+  recovery_code?: string;
+}
+export type MfaVerifyResult = TokenBody | { step: "enrolled"; recovery_codes: string[] };
+export interface AuthRealm {
+  id: string;
+  name: string;
+  type: RealmType;
+  order: number;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  /** The built-in dpe-native realm. It cannot be changed or deleted. */
+  internal: boolean;
+  created_at: string;
+  updated_at: string;
+}
+export interface AuthRealmInput {
+  name: string;
+  type: RealmType;
+  enabled?: boolean;
+  config: Record<string, unknown>;
+}
+export interface AuthRealmUpdate {
+  name?: string;
+  enabled?: boolean;
+  config?: Record<string, unknown>;
+}
+export interface RealmTestResult {
+  ok: boolean;
+  checks: Array<{ name: string; ok: boolean; keys?: unknown[] }>;
+}
+/** A role-mapping rule: exactly one key. */
+export type MappingRule =
+  | { all: MappingRule[] }
+  | { any: MappingRule[] }
+  | { except: MappingRule }
+  | { field: { name: string; equals?: string; in?: string[]; any_of?: string[]; glob?: string } };
+export interface RoleMapping {
+  id: string;
+  name: string;
+  enabled: boolean;
+  roles: Role[];
+  rules: MappingRule | Record<string, never>;
+  created_at: string;
+  updated_at: string;
+}
+export interface RoleMappingInput {
+  name: string;
+  roles: Role[];
+  rules: MappingRule;
+  enabled?: boolean;
+}
+export interface MappingPreviewInput {
+  realm: string;
+  username: string;
+  email: string;
+  claims: Record<string, unknown>;
+}
+export interface MappingPreview {
+  role: Role | null;
+  matched: string[];
+}
+export interface LocalUser {
+  id: string;
+  username: string;
+  email: string;
+  status: "active" | "disabled";
+  role: Role | null;
+  mfa_enrolled: boolean;
+  must_change_password: boolean;
+  locked: boolean;
+  last_login_at: string | null;
+  created_at: string;
+}
+export interface LocalUserInput {
+  username: string;
+  email: string;
+  role?: Role;
+}
+export interface LocalUserUpdate {
+  status?: "active" | "disabled";
+  role?: Role;
+  reset_password?: boolean;
+}
+/** `one_time_password` is returned once, on create without a password or on a reset. */
+export type LocalUserWithSecret = LocalUser & { one_time_password?: string };
