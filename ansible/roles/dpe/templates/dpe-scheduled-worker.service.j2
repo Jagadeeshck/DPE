@@ -9,7 +9,8 @@ Type=simple
 User={{ dpe_scheduled_user }}
 Group={{ dpe_group }}
 EnvironmentFile={{ dpe_config_dir }}/dpe.env
-EnvironmentFile={{ dpe_config_dir }}/database.env
+LoadCredentialEncrypted=dpe-db-password:{{ dpe_db_credential }}
+Environment=DPE_DATABASE_PASSWORD_FILE=%d/dpe-db-password
 Environment=PYTHONPATH={{ dpe_base_dir }}/current/src
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=DPE_API_STATE_PATH=/var/lib/dpe-scheduled/state.json

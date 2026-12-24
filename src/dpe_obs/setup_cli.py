@@ -7,8 +7,8 @@ Platform_Resources. Safe to run again. Needs ``DPE_DATABASE_URL``, ``DPE_ELASTIC
 """
 from __future__ import annotations
 import argparse
-import os
 import sys
+from dpe.db_settings import DatabaseSettingsError, resolve_database_url
 from dpe_obs.backend import build_backend, observability_backend
 from dpe_obs.es_backend import ElasticsearchBackend
 def main(argv: list[str] | None = None) -> int:
@@ -18,7 +18,11 @@ def main(argv: list[str] | None = None) -> int:
     if observability_backend() != "elasticsearch":
         print("DPE_OBSERVABILITY_BACKEND is not elasticsearch; nothing to set up", file=sys.stderr)
         return 2
-    url = os.environ.get("DPE_DATABASE_URL")
+    try:
+        url = resolve_database_url()
+    except DatabaseSettingsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
     if not url:
         print("DPE_DATABASE_URL is required", file=sys.stderr)
         return 2

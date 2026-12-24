@@ -1,11 +1,11 @@
 """Alembic environment. Migrations are forward-only in production; ``downgrade`` exists for local and test use only."""
 from __future__ import annotations
 
-import os
 
 from alembic import context
 from sqlalchemy import create_engine, pool
 
+from dpe.db_settings import resolve_database_url
 from dpe_store.postgres import normalize_url
 
 config = context.config
@@ -13,9 +13,9 @@ config = context.config
 
 def _url() -> str:
     url = context.get_x_argument(as_dictionary=True).get("url") or config.get_main_option("sqlalchemy.url")
-    url = url or os.environ.get("DPE_DATABASE_URL")
+    url = url or resolve_database_url()
     if not url:
-        raise RuntimeError("no database URL: pass -x url=..., set DPE_DATABASE_URL or sqlalchemy.url")
+        raise RuntimeError("no database URL: pass -x url=..., set DPE_DATABASE_URL (optionally with DPE_DATABASE_PASSWORD_FILE) or sqlalchemy.url")
     return normalize_url(url)
 
 

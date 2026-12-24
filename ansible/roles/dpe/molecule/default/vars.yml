@@ -1,7 +1,8 @@
 ---
 dpe_release_archive: /tmp/dpe-molecule/release.tar.gz
 dpe_frontend_archive: /tmp/dpe-molecule/frontend.tar.gz
-dpe_database_url: postgresql://dpe:molecule-only@127.0.0.1:5432/dpe
+dpe_database_url: postgresql://dpe@127.0.0.1:5432/dpe
+dpe_database_password: molecule-only
 dpe_server_name: dpe.test
 dpe_tls_cert_file: /etc/dpe-test.crt
 dpe_tls_key_file: /etc/dpe-test.key

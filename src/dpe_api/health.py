@@ -5,7 +5,6 @@ bodies carry check names and fixed states only, never connection strings or driv
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -15,6 +14,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from sqlalchemy import create_engine, text
 
+from dpe.db_settings import DatabaseSettingsError, resolve_database_url
 from dpe_store.postgres import normalize_url
 
 router = APIRouter(tags=["health"])
@@ -32,7 +32,10 @@ def migration_heads() -> set[str]:
 
 def check_database() -> dict[str, str]:
     """Return ``{"database": state, "migrations": state}`` where state is ``ok`` or a fixed failure word."""
-    url = os.environ.get("DPE_DATABASE_URL")
+    try:
+        url = resolve_database_url()
+    except DatabaseSettingsError:
+        return {"database": "unreachable", "migrations": "unknown"}
     if not url:
         return {"database": "not_configured", "migrations": "unknown"}
     try:

@@ -23,12 +23,37 @@
       register: current_link
       failed_when: current_link.stat.lnk_target != '/opt/dpe/releases/0.1.0-alpha.1'
 
-    - name: Check the env files are mode 0600
+    - name: Check the env file and the encrypted credential are mode 0600
       ansible.builtin.stat:
         path: "{{ item }}"
       register: env_files
       failed_when: env_files.stat.mode != '0600'
-      loop: [/etc/dpe/dpe.env, /etc/dpe/database.env]
+      loop: [/etc/dpe/dpe.env, /etc/dpe/credentials/dpe-db-password.cred]
+    - name: Check the old database env file is gone
+      ansible.builtin.stat:
+        path: /etc/dpe/database.env
+      register: old_db_env
+      failed_when: old_db_env.stat.exists
+    - name: Search /etc/dpe and /etc/systemd/system for the database password
+      ansible.builtin.command: grep -rlF -e {{ dpe_database_password | quote }} /etc/dpe /etc/systemd/system
+      register: password_search
+      changed_when: false
+      failed_when: password_search.rc != 1
+      no_log: true
+    - name: Check the units load the encrypted credential and read the password from a file
+      ansible.builtin.shell: grep -q LoadCredentialEncrypted=dpe-db-password {{ item }} && grep -q DPE_DATABASE_PASSWORD_FILE=%d/dpe-db-password {{ item }}
+      loop:
+        - /etc/systemd/system/dpe-api.service
+        - /etc/systemd/system/dpe-worker.service
+        - /etc/systemd/system/dpe-scheduled-worker.service
+        - /etc/systemd/system/dpe-migrate.service
+      changed_when: false
+    - name: Check the worker can run terraform under its hardening
+      ansible.builtin.command: runuser -u dpe-worker -- /usr/local/bin/terraform version
+      environment:
+        HOME: /work
+        TF_PLUGIN_CACHE_DIR: /work/.plugin-cache
+      changed_when: false
 
     - name: Wait for /readyz (database reachable, migrations at head)
       ansible.builtin.uri:

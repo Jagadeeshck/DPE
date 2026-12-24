@@ -10,7 +10,8 @@ Type=oneshot
 User={{ dpe_api_user }}
 Group={{ dpe_group }}
 EnvironmentFile={{ dpe_config_dir }}/dpe.env
-EnvironmentFile={{ dpe_config_dir }}/database.env
+LoadCredentialEncrypted=dpe-db-password:{{ dpe_db_credential }}
+Environment=DPE_DATABASE_PASSWORD_FILE=%d/dpe-db-password
 Environment=PYTHONPATH={{ dpe_release_dir }}/src
 Environment=PYTHONDONTWRITEBYTECODE=1
 WorkingDirectory={{ dpe_release_dir }}

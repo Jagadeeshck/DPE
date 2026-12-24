@@ -4,8 +4,11 @@
     that:
       - dpe_action in ['install', 'rollback']
       - (ansible_os_family == 'RedHat' and ansible_distribution_major_version | int >= 9)
-        or (ansible_distribution == 'Ubuntu' and ansible_distribution_major_version | int >= 22)
-    fail_msg: "dpe_action must be install or rollback. Supported platforms are RHEL 9 or later and Ubuntu 22.04 or later."
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_major_version | int >= 24)
+    fail_msg: >-
+      dpe_action must be install or rollback. Supported platforms for the pilot are RHEL 9 or later (Python 3.11
+      from AppStream) and Ubuntu 24.04 LTS or later. Ubuntu 22.04 is not supported: its Python is 3.10 and DPE
+      needs 3.11.
     quiet: true
 
 - name: Only external Elasticsearch is supported for now
@@ -20,9 +23,13 @@
       - dpe_release_archive | length > 0
       - dpe_frontend_archive | length > 0
       - dpe_database_url | length > 0
+      - dpe_database_url is not match('(?s)^[a-z+]+://[^/@]*:[^/@]*@.*')
+      - dpe_database_password | length > 0
       - dpe_iac_sha256[dpe_iac_arch] is defined
       - dpe_version is match('^[0-9A-Za-z][0-9A-Za-z._+-]*$')
-    fail_msg: "Set dpe_release_archive, dpe_frontend_archive, dpe_database_url and a valid dpe_version."
+    fail_msg: >-
+      Set dpe_release_archive, dpe_frontend_archive, dpe_database_url (without a password), dpe_database_password
+      and a valid dpe_version.
     quiet: true
   when: dpe_action == 'install'
 

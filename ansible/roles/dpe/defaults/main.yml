@@ -28,8 +28,11 @@ dpe_group: dpe
 dpe_api_bind: 127.0.0.1
 dpe_api_port: 8000
 
-# External PostgreSQL only. Keep the URL in Ansible Vault. It is written to a separate root-only file.
+# External PostgreSQL only. The URL has NO password (postgresql://user@host:5432/db). It goes to dpe.env.
 dpe_database_url: ""
+# The database password. Source it from Ansible Vault or a lookup. It is encrypted with systemd-creds into
+# /etc/dpe/credentials and never written to an env file or unit. Tasks that touch it use no_log.
+dpe_database_password: ""
 
 # Settings written to /etc/dpe/dpe.env. Values are settings or secret references, never raw secrets.
 # Example: {DPE_OBSERVABILITY_BACKEND: elasticsearch, DPE_ELASTICSEARCH_API_KEY_ENV: DPE_ES_API_KEY}
@@ -41,6 +44,7 @@ dpe_tls_cert_file: /etc/dpe/tls/server.crt
 dpe_tls_key_file: /etc/dpe/tls/server.key
 dpe_tls_protocols: "TLSv1.2 TLSv1.3"
 dpe_hsts_max_age: 31536000
+dpe_nginx_max_body_size: 10m
 dpe_nginx_remove_default_site: true
 
 # Terraform or OpenTofu for the worker. The checksum is required and verified on download.
@@ -62,4 +66,5 @@ dpe_release_dir: "{{ dpe_base_dir }}/releases/{{ dpe_version }}"
 # DPE_KIBANA_URL in dpe_settings point at your own Elasticsearch and Kibana 9.6 or later.
 dpe_elasticsearch_mode: external
 
+dpe_db_credential: "{{ dpe_config_dir }}/credentials/dpe-db-password.cred"
 dpe_services: [dpe-api, dpe-worker, dpe-scheduled-worker]

@@ -6,14 +6,38 @@
     owner: root
     group: root
     mode: "0600"
-  notify: Restart DPE services
+  register: dpe_env_written
 
-- name: Write the database connection
-  ansible.builtin.template:
-    src: dpe-database.env.j2
-    dest: "{{ dpe_config_dir }}/database.env"
+- name: Remove the database env file written by earlier versions of this role
+  ansible.builtin.file:
+    path: "{{ dpe_config_dir }}/database.env"
+    state: absent
+- name: Create the credentials directory
+  ansible.builtin.file:
+    path: "{{ dpe_config_dir }}/credentials"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+- name: Check the stored database credential
+  ansible.builtin.command:
+    cmd: "systemd-creds decrypt --name=dpe-db-password {{ dpe_db_credential }} -"
+  register: dpe_db_credential_current
+  changed_when: false
+  failed_when: false
+  no_log: true
+- name: Encrypt the database password with systemd-creds
+  ansible.builtin.command:
+    cmd: "systemd-creds encrypt --name=dpe-db-password - {{ dpe_db_credential }}"
+    stdin: "{{ dpe_database_password }}"
+    stdin_add_newline: false
+  when: dpe_db_credential_current.rc != 0 or dpe_db_credential_current.stdout != dpe_database_password
+  changed_when: true
+  no_log: true
+  register: dpe_cred_written
+- name: Restrict the encrypted credential file
+  ansible.builtin.file:
+    path: "{{ dpe_db_credential }}"
     owner: root
     group: root
     mode: "0600"
-  no_log: true
-  notify: Restart DPE services

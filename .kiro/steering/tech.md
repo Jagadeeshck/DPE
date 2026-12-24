@@ -8,7 +8,7 @@ inclusion: always
 
 | Layer | Choice |
 |---|---|
-| Backend, workers, agents | Python 3.10+, FastAPI, Pydantic |
+| Backend, workers, agents | Python 3.11+, FastAPI, Pydantic |
 | Persistence (target) | PostgreSQL with Alembic migrations and row-level security. `InMemoryRepository` stays for tests and local mode |
 | Job queue (target) | Database-backed, `SELECT ... FOR UPDATE SKIP LOCKED`, each job in an isolated subprocess or Kubernetes Job |
 | Frontend | TypeScript, React 18, Vite, Vitest, Testing Library |

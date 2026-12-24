@@ -7,7 +7,7 @@ name = "dpe"
 dynamic = ["version"]
 description = "Data Platforms Engine"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "LicenseRef-Proprietary"}
 authors = [{name = "KJC InfoTech Limited"}]
 classifiers = ["License :: Other/Proprietary License", "Private :: Do Not Upload"]

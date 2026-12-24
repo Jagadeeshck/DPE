@@ -12,6 +12,7 @@ import threading
 from datetime import timedelta
 from typing import Any, Callable
 
+from dpe.db_settings import DatabaseSettingsError, resolve_database_url
 from dpe.secrets import Redactor, SecretResolver, parse_dev_mode
 from dpe.telemetry import init_telemetry
 from dpe_api.access.connectors import ConnectorProvider, default_provider
@@ -74,7 +75,10 @@ def run_forever(tasks: ScheduledTasks, stop: threading.Event, poll_seconds: floa
 def main() -> None:
     from dpe_store.postgres import PostgresRepository
 
-    url = os.environ.get("DPE_DATABASE_URL")
+    try:
+        url = resolve_database_url()
+    except DatabaseSettingsError as exc:
+        raise SystemExit(str(exc)) from None
     if not url:
         raise SystemExit("DPE_DATABASE_URL is required")
     init_telemetry("dpe-scheduled-worker")

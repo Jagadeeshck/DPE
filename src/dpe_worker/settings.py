@@ -7,6 +7,7 @@ import math
 import re
 from dataclasses import dataclass
 from typing import Mapping
+from dpe.db_settings import DatabaseSettingsError, resolve_database_url
 from dpe.secrets import parse_dev_mode
 from dpe_providers.aws.role_arn import role_arn_account
 
@@ -84,9 +85,13 @@ class WorkerSettings:
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "WorkerSettings":
-        url = _text(env, "DPE_DATABASE_URL")
-        if url is None:
+        if _text(env, "DPE_DATABASE_URL") is None:
             raise MissingSettingError("DPE_DATABASE_URL")
+        try:
+            url = resolve_database_url(env)
+        except DatabaseSettingsError as exc:
+            raise SettingsError("DPE_DATABASE_URL", str(exc)) from None
+        assert url is not None
         work_root = _text(env, "DPE_WORK_ROOT") or DEFAULT_WORK_ROOT
         if not work_root.startswith("/") or ".." in work_root.split("/"):
             raise SettingsError("DPE_WORK_ROOT")

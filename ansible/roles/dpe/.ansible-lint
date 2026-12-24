@@ -1,0 +1,10 @@
+---
+# Lint scope for the dpe role and playbook. Other roles are owned elsewhere. Molecule scenarios use test-only shortcuts.
+exclude_paths:
+  - roles/dpe/molecule/
+  - roles/elasticsearch/
+  - roles/kafka/
+  - roles/otel/
+  - roles/rdbms/
+  - roles/spark/
+  - playbook.yml

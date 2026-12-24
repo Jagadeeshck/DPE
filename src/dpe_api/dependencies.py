@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import weakref
 
 from typing import Any
@@ -8,6 +7,7 @@ from typing import Any
 from fastapi import Depends
 
 from dpe import runner as dpe_runner
+from dpe.db_settings import database_configured, resolve_database_url
 from dpe.secrets import Redactor, SecretResolver, parse_dev_mode
 from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
@@ -43,7 +43,7 @@ def get_repository() -> Any:
     With ``DPE_DATABASE_URL`` set (queue mode) it is the PostgreSQL repository shared with the worker."""
     global _repository
     if _repository is None:
-        url = os.environ.get("DPE_DATABASE_URL")
+        url = resolve_database_url()
         if url:
             from dpe_store.postgres import PostgresRepository
             repo: Any = PostgresRepository(url)
@@ -102,7 +102,7 @@ def get_secret_resolver() -> SecretResolver:
 def get_job_queue():
     """The job queue when the control plane runs in queue mode (``DPE_DATABASE_URL`` set), else None."""
     global _job_queue
-    if not os.environ.get("DPE_DATABASE_URL"):
+    if not database_configured():
         return None
     if _job_queue is None:
         from dpe_worker import PostgresJobQueue

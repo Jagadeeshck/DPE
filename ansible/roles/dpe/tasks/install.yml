@@ -49,6 +49,13 @@
     group: "{{ dpe_group }}"
     mode: "0700"
 
+- name: Create the Terraform plugin cache directory
+  ansible.builtin.file:
+    path: "{{ dpe_work_root }}/.plugin-cache"
+    state: directory
+    owner: "{{ dpe_worker_user }}"
+    group: "{{ dpe_group }}"
+    mode: "0700"
 - name: Install the IaC binary
   ansible.builtin.include_tasks: iac.yml
 
@@ -73,6 +80,7 @@
     - dpe-worker.service
     - dpe-scheduled-worker.service
   notify: Reload systemd
+  register: dpe_units_written
 
 - name: Install the migration unit for this release
   ansible.builtin.template:
@@ -113,7 +121,7 @@
     dest: "{{ dpe_base_dir }}/current"
     state: link
     force: true
-  notify: Restart DPE services
+  register: dpe_switched
 
 - name: Enable the services
   ansible.builtin.systemd:
@@ -121,8 +129,14 @@
     enabled: true
   loop: "{{ dpe_services }}"
 
-- name: Restart now so the new release is live before the task ends
-  ansible.builtin.meta: flush_handlers
+- name: Restart the services when the release, the units or the configuration changed
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+  loop: "{{ dpe_services }}"
+  when: >-
+    dpe_switched.changed or dpe_env_written.changed or dpe_cred_written.changed
+    or dpe_units_written.changed
 
 - name: Make sure the services and nginx run
   ansible.builtin.systemd:

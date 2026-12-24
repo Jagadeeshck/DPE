@@ -35,16 +35,37 @@
   hosts: all
   become: true
   tasks:
+    - name: Make mounts shared like on a real host (Docker mounts /run private, which hides systemd credentials)
+      ansible.builtin.command: mount --make-rshared /
+      changed_when: false
     - name: Install PostgreSQL and openssl (stands in for the external database)
       ansible.builtin.apt:
         name: [postgresql, python3-psycopg2, openssl, curl, acl]
         update_cache: true
         state: present
+      when: ansible_os_family == 'Debian'
+    - name: Install PostgreSQL and openssl on RHEL family hosts
+      ansible.builtin.dnf:
+        name: [postgresql-server, openssl, acl]
+        state: present
+      when: ansible_os_family == 'RedHat'
+    - name: Initialise PostgreSQL on RHEL family hosts
+      ansible.builtin.command:
+        cmd: postgresql-setup --initdb
+        creates: /var/lib/pgsql/data/PG_VERSION
+      when: ansible_os_family == 'RedHat'
+    - name: Use password authentication for local TCP connections on RHEL family hosts
+      ansible.builtin.replace:
+        path: /var/lib/pgsql/data/pg_hba.conf
+        regexp: '^(host\s+all\s+all\s+(127\.0\.0\.1/32|::1/128)\s+)ident$'
+        replace: '\1md5'
+      when: ansible_os_family == 'RedHat'
 
     - name: Start PostgreSQL
       ansible.builtin.systemd:
         name: postgresql
         state: started
+        enabled: true
 
     - name: Create the database role and database
       ansible.builtin.shell:
@@ -56,7 +77,7 @@
           for r in dpe_app dpe_platform; do
             sudo -u postgres psql -tc "SELECT 1 FROM pg_roles WHERE rolname='$r'" | grep -q 1 \
               || sudo -u postgres psql -c "CREATE ROLE $r NOLOGIN"
-            sudo -u postgres psql -c "GRANT $r TO dpe WITH SET TRUE"
+            sudo -u postgres psql -c "GRANT $r TO dpe"
           done
           sudo -u postgres psql -tc "SELECT 1 FROM pg_database WHERE datname='dpe'" | grep -q 1 \
             || sudo -u postgres createdb -O dpe dpe

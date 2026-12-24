@@ -7,9 +7,3 @@
   ansible.builtin.systemd:
     name: nginx
     state: reloaded
-
-- name: Restart DPE services
-  ansible.builtin.systemd:
-    name: "{{ item }}"
-    state: restarted
-  loop: "{{ dpe_services }}"

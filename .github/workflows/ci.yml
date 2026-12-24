@@ -310,10 +310,14 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install Ansible tooling
-        run: python -m pip install "ansible-core>=2.17,<2.18" ansible-lint molecule "molecule-plugins[docker]" docker
+        run: >-
+          python -m pip install "ansible-core>=2.17,<2.18" "ansible-lint>=24.12,<25" "molecule>=25,<27"
+          "molecule-plugins[docker]>=23.5" docker
+      - name: Install Ansible collections
+        run: ansible-galaxy collection install -r ansible/requirements.yml
       - name: Lint the dpe role
         working-directory: ansible
-        run: ansible-lint roles/dpe dpe.yml
-      - name: Molecule smoke test (systemd container, readyz, upgrade, rollback)
+        run: ansible-lint -c roles/dpe/.ansible-lint roles/dpe dpe.yml
+      - name: Molecule smoke test (Ubuntu 24.04 and Rocky 9 systemd containers, readyz, upgrade, rollback)
         working-directory: ansible/roles/dpe
         run: molecule test
