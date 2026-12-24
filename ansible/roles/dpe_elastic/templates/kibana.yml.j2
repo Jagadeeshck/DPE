@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# PILOT ONLY. The kibana_system password and the encryption keys are in the Kibana keystore, not in this file.
+server.host: {{ dpe_elastic_bind }}
+server.port: {{ dpe_elastic_kibana_port }}
+server.ssl.enabled: true
+server.ssl.certificate: {{ dpe_elastic_kibana_cert_dir }}/dpe-node.crt
+server.ssl.key: {{ dpe_elastic_kibana_cert_dir }}/dpe-node.key
+elasticsearch.hosts: ["https://localhost:{{ dpe_elastic_http_port }}"]
+elasticsearch.ssl.certificateAuthorities: ["{{ dpe_elastic_kibana_cert_dir }}/dpe-ca.crt"]
+elasticsearch.username: kibana_system
+telemetry.optIn: false

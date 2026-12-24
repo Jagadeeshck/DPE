@@ -1,0 +1,48 @@
+---
+# Starts Elastic's 30 day trial license only when dpe_elastic_start_trial is true. Once per cluster: when the cluster is
+# not eligible (a trial was used or a license is installed) the task prints that and does nothing.
+- name: Say that the trial is not requested
+  ansible.builtin.debug:
+    msg: "Trial license not requested (dpe_elastic_start_trial is false). The cluster keeps its basic license."
+  when: not dpe_elastic_start_trial
+- name: Start the trial
+  when: dpe_elastic_start_trial
+  block:
+    - name: Decrypt the elastic password
+      ansible.builtin.command:
+        cmd: "systemd-creds decrypt --name=dpe-es-elastic-password {{ dpe_elastic_password_credential }} -"
+      register: dpe_elastic_trial_pw
+      changed_when: false
+      no_log: true
+    - name: Ask whether the trial can start
+      ansible.builtin.uri:
+        url: "https://localhost:{{ dpe_elastic_http_port }}/_license/trial_status"
+        url_username: elastic
+        url_password: "{{ dpe_elastic_trial_pw.stdout }}"
+        force_basic_auth: true
+        ca_path: "{{ dpe_elastic_cert_dir }}/dpe-ca.crt"
+        return_content: true
+      register: dpe_elastic_trial_status
+      no_log: true
+    - name: Announce the trial
+      ansible.builtin.debug:
+        msg: >-
+          STARTING 30-DAY ELASTIC TRIAL LICENSE (dpe_elastic_start_trial=true; Elastic trial terms accepted, once per cluster)
+      when: dpe_elastic_trial_status.json.eligible_to_start_trial | default(false)
+    - name: Start the trial license
+      ansible.builtin.uri:
+        url: "https://localhost:{{ dpe_elastic_http_port }}/_license/start_trial?acknowledge=true"
+        method: POST
+        url_username: elastic
+        url_password: "{{ dpe_elastic_trial_pw.stdout }}"
+        force_basic_auth: true
+        ca_path: "{{ dpe_elastic_cert_dir }}/dpe-ca.crt"
+        return_content: true
+      register: dpe_elastic_trial_started
+      when: dpe_elastic_trial_status.json.eligible_to_start_trial | default(false)
+      changed_when: dpe_elastic_trial_started.json.trial_was_started | default(false)
+      no_log: true
+    - name: Report that the trial was skipped
+      ansible.builtin.debug:
+        msg: "Trial not started: the cluster is not eligible (a trial was already used or a license is installed)."
+      when: not (dpe_elastic_trial_status.json.eligible_to_start_trial | default(false))

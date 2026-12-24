@@ -11,6 +11,12 @@ Group={{ dpe_group }}
 EnvironmentFile={{ dpe_config_dir }}/dpe.env
 LoadCredentialEncrypted=dpe-db-password:{{ dpe_db_credential }}
 Environment=DPE_DATABASE_PASSWORD_FILE=%d/dpe-db-password
+{% if dpe_elasticsearch_mode == 'bundled' %}
+LoadCredentialEncrypted=dpe-es-api-key:{{ dpe_es_api_key_credential }}
+LoadCredentialEncrypted=dpe-es-ca:{{ dpe_es_ca_credential }}
+Environment=DPE_ELASTICSEARCH_API_KEY_FILE=%d/dpe-es-api-key
+Environment=DPE_ELASTICSEARCH_CA_BUNDLE=%d/dpe-es-ca
+{% endif %}
 Environment=PYTHONPATH={{ dpe_base_dir }}/current/src
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=DPE_API_STATE_PATH=/var/lib/dpe-scheduled/state.json

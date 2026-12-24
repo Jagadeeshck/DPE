@@ -96,4 +96,124 @@ spec:
               {{- include "dpe.selector" (dict "ctx" . "component" "frontend") | nindent 14 }}
       ports:
         - {protocol: TCP, port: 8000}
+{{- if include "dpe.elastic.bundled" . }}
+---
+# Bundled Elasticsearch: DPE pods (and Kibana and the bootstrap Job) reach 9200 only; nothing else may.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-elasticsearch
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name | quote }}]}
+              - {key: app.kubernetes.io/component, operator: In, values: [api, worker, scheduled-worker, kibana, elastic-bootstrap]}
+      ports:
+        - {protocol: TCP, port: 9200}
+---
+# Kibana accepts traffic from DPE pods on 5601 only. It may call Elasticsearch, DNS and, for the alert webhook to the
+# console URL, HTTPS (when networkPolicy.allowHttpsEgress is true).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-kibana
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "kibana") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name | quote }}]}
+              - {key: app.kubernetes.io/component, operator: In, values: [api, worker, scheduled-worker]}
+      ports:
+        - {protocol: TCP, port: 5601}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 9200}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- if .Values.networkPolicy.allowHttpsEgress }}
+    - ports:
+        - {protocol: TCP, port: 443}
+    {{- end }}
+---
+# DPE pods call Elasticsearch 9200 and Kibana 5601 only inside the release.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-elastic-egress
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/component, operator: In, values: [api, worker, scheduled-worker]}
+      - {key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name | quote }}]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 9200}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "dpe.selector" (dict "ctx" . "component" "kibana") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 5601}
+---
+# The bootstrap Job reaches Elasticsearch, DNS and the Kubernetes API (443 or 6443) to patch its one Secret.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "dpe.fullname" . }}-elastic-bootstrap
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "elastic-bootstrap") | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 9200}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}
+{{- end }}
 {{- end }}

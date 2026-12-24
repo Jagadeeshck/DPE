@@ -1,0 +1,15 @@
+---
+galaxy_info:
+  author: KJC InfoTech Limited
+  namespace: kjcinfotech
+  role_name: dpe_elastic
+  description: Install a single-node Elasticsearch and Kibana 9.6 for the DPE pilot (not for production)
+  license: LicenseRef-Proprietary
+  min_ansible_version: "2.14"
+  platforms:
+    - name: EL
+      versions: ["9"]
+    - name: Ubuntu
+      versions: ["noble"]
+  galaxy_tags: []
+dependencies: []

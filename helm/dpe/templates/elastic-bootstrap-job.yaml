@@ -1,0 +1,170 @@
+{{- if include "dpe.elastic.bundled" . }}
+{{- $b := .Values.elasticsearch.bundled }}
+{{- $name := printf "%s-es-bootstrap" (include "dpe.fullname" .) }}
+# Post-install and post-upgrade hook. Runs on the official Elasticsearch image (it only needs curl). It is idempotent:
+# it waits for Elasticsearch, sets the kibana_system password, creates the DPE API key when the key Secret is empty or
+# the stored key is rejected, and starts the trial only when elasticsearch.bundled.trial.start is true.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ include "dpe.elastic.apiKeySecretName" . | quote }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}}
+subjects:
+  - {kind: ServiceAccount, name: {{ $name }}, namespace: {{ .Release.Namespace }}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+    app.kubernetes.io/component: elastic-bootstrap
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1200
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "dpe.selector" (dict "ctx" . "component" "elastic-bootstrap") | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      # The token is needed only to patch the one API key Secret named in the Role.
+      automountServiceAccountToken: true
+      {{- include "dpe.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: {{ include "dpe.elastic.image" $b.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["bash", "-ec"]
+          args:
+            - |
+              ES="{{ include "dpe.elastic.url" . }}"
+              CA=/certs/ca.crt
+              umask 077
+              # Credentials go to a curl config file, never to the command line or the log.
+              printf 'user = "elastic:%s"\n' "${ELASTIC_PASSWORD}" > /tmp/curl-elastic.conf
+              es() { curl -sS --cacert "${CA}" -K /tmp/curl-elastic.conf -H 'Content-Type: application/json' "$@"; }
+              echo "waiting for Elasticsearch at ${ES}"
+              for i in $(seq 1 180); do
+                if es -f -o /dev/null "${ES}/_cluster/health?wait_for_status=yellow&timeout=5s" 2>/dev/null; then break; fi
+                if [ "${i}" = 180 ]; then echo "Elasticsearch did not become ready" >&2; exit 1; fi
+                sleep 5
+              done
+              echo "setting the kibana_system password"
+              es -f -o /dev/null -X POST "${ES}/_security/user/kibana_system/_password" -d "{\"password\":\"${KIBANA_SYSTEM_PASSWORD}\"}"
+              {{- if $b.trial.start }}
+              echo "STARTING 30-DAY ELASTIC TRIAL LICENSE (elasticsearch.bundled.trial.start=true; Elastic trial terms accepted, once per cluster)"
+              if es -f "${ES}/_license/trial_status" | grep -q '"eligible_to_start_trial":true'; then
+                es -f -X POST "${ES}/_license/start_trial?acknowledge=true"; echo
+              else
+                echo "trial not started: the cluster is not eligible (a trial was already used or a license is installed)"
+              fi
+              {{- else }}
+              echo "trial license not requested (elasticsearch.bundled.trial.start=false); the cluster keeps its basic license"
+              {{- end }}
+              echo "license result:"
+              es -f "${ES}/_license" | tr -d '\n' | sed -E 's/.*"type":"([a-z]+)".*"status":"([a-z]+)".*/type=\1 status=\2/'; echo
+              KEY_FILE=/secrets/api-key/api-key
+              if [ -s "${KEY_FILE}" ] && curl -sf --cacert "${CA}" -H "Authorization: ApiKey $(head -n1 "${KEY_FILE}")" -o /dev/null "${ES}/"; then
+                echo "DPE API key is present and valid; keeping it"
+                exit 0
+              fi
+              echo "creating the DPE API key (dpe-gateway)"
+              es -o /dev/null -X DELETE "${ES}/_security/api_key" -d '{"name":"dpe-gateway"}' || true
+              RESPONSE="$(es -f -X POST "${ES}/_security/api_key" -d '{
+                "name": "dpe-gateway",
+                "role_descriptors": {
+                  "dpe-gateway": {
+                    "cluster": ["monitor", "manage_index_templates", "manage_security"],
+                    "indices": [{"names": ["dataobs-*"], "privileges": ["read", "view_index_metadata", "create_index", "manage"]}],
+                    "applications": [{"application": "kibana-.kibana", "privileges": ["all"], "resources": ["*"]}]
+                  }
+                }
+              }')"
+              ENCODED="$(printf '%s' "${RESPONSE}" | sed -nE 's/.*"encoded":"([^"]+)".*/\1/p')"
+              if [ -z "${ENCODED}" ]; then echo "API key creation returned no key" >&2; exit 1; fi
+              SA=/var/run/secrets/kubernetes.io/serviceaccount
+              HTTP="$(curl -sS -o /tmp/patch.out -w '%{http_code}' --cacert "${SA}/ca.crt" -H "Authorization: Bearer $(cat "${SA}/token")" \
+                -X PATCH -H 'Content-Type: application/merge-patch+json' \
+                "https://kubernetes.default.svc/api/v1/namespaces/$(cat "${SA}/namespace")/secrets/${API_KEY_SECRET}" \
+                -d "{\"stringData\":{\"api-key\":\"${ENCODED}\"}}")"
+              if [ "${HTTP}" != 200 ]; then echo "patching the API key Secret failed with HTTP ${HTTP}" >&2; exit 1; fi
+              echo "DPE API key stored in Secret ${API_KEY_SECRET}"
+          env:
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.credsSecret" . | quote }}, key: elastic-password}
+            - name: KIBANA_SYSTEM_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.credsSecret" . | quote }}, key: kibana-system-password}
+            - {name: API_KEY_SECRET, value: {{ include "dpe.elastic.apiKeySecretName" . | quote }}}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: certs, mountPath: /certs, readOnly: true}
+            - {name: api-key, mountPath: /secrets/api-key, readOnly: true}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
+        - name: certs
+          secret:
+            secretName: {{ include "dpe.elastic.certsSecret" . | quote }}
+            items: [{key: ca.crt, path: ca.crt}]
+        - name: api-key
+          secret:
+            secretName: {{ include "dpe.elastic.apiKeySecretName" . | quote }}
+            optional: true
+{{- end }}

@@ -1,0 +1,100 @@
+{{- if include "dpe.elastic.bundled" . }}
+{{- $b := .Values.elasticsearch.bundled }}
+{{- $certDir := "/usr/share/kibana/config/certs" }}
+# PILOT ONLY. Kibana connects to Elasticsearch as kibana_system over TLS. Encryption keys come from a generated Secret.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "dpe.elastic.kibanaName" . }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kibana
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "kibana") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dpe.selector" (dict "ctx" . "component" "kibana") | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "dpe.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kibana
+          image: {{ include "dpe.elastic.image" $b.kibanaImage | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - {name: https, containerPort: 5601}
+          env:
+            - {name: SERVER_HOST, value: "0.0.0.0"}
+            - {name: SERVER_SSL_ENABLED, value: "true"}
+            - {name: SERVER_SSL_CERTIFICATE, value: {{ $certDir }}/kibana.crt}
+            - {name: SERVER_SSL_KEY, value: {{ $certDir }}/kibana.key}
+            - {name: ELASTICSEARCH_HOSTS, value: {{ include "dpe.elastic.url" . | quote }}}
+            - {name: ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES, value: {{ $certDir }}/ca.crt}
+            - {name: ELASTICSEARCH_USERNAME, value: kibana_system}
+            - name: ELASTICSEARCH_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.credsSecret" . | quote }}, key: kibana-system-password}
+            - name: XPACK_SECURITY_ENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.kibanaKeysSecret" . | quote }}, key: security-key}
+            - name: XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.kibanaKeysSecret" . | quote }}, key: saved-objects-key}
+            - name: XPACK_REPORTING_ENCRYPTIONKEY
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.kibanaKeysSecret" . | quote }}, key: reporting-key}
+            - {name: TELEMETRY_OPTIN, value: "false"}
+          startupProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 5
+            failureThreshold: 90
+          readinessProbe:
+            # /api/status needs an authenticated caller; kibana_system is enough.
+            exec:
+              command:
+                - sh
+                - -c
+                - curl -sf --cacert {{ $certDir }}/ca.crt -u "kibana_system:${ELASTICSEARCH_PASSWORD}" https://localhost:5601/api/status -o /dev/null
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml $b.kibanaResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: data, mountPath: /usr/share/kibana/data}
+            - {name: certs, mountPath: {{ $certDir }}, readOnly: true}
+      volumes:
+        - name: data
+          emptyDir: {sizeLimit: 1Gi}
+        - name: certs
+          secret:
+            secretName: {{ include "dpe.elastic.certsSecret" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: kibana.crt, path: kibana.crt}
+              - {key: kibana.key, path: kibana.key}
+{{- end }}

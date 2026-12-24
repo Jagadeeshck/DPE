@@ -1,0 +1,28 @@
+---
+- name: Check the platform, memory and the pinned checksums
+  ansible.builtin.assert:
+    that:
+      - (ansible_os_family == 'RedHat' and ansible_distribution_major_version | int >= 9)
+        or (ansible_distribution == 'Ubuntu' and ansible_distribution_major_version | int >= 24)
+      - dpe_elastic_version is match('^9\.6\.[0-9]+$')
+      - ansible_memtotal_mb | int >= dpe_elastic_min_memory_mb | int
+      - dpe_elastic_package_sha512[ansible_os_family][dpe_elastic_pkg_arch] is defined
+      - dpe_elastic_start_trial is boolean
+    fail_msg: >-
+      The bundled Elastic stack needs RHEL 9 or Ubuntu 24.04 or later, at least {{ dpe_elastic_min_memory_mb }} MB of
+      memory, a 9.6.x version with a pinned sha512 for this architecture, and a boolean dpe_elastic_start_trial.
+    quiet: true
+- name: Read the free disk space of the data volume
+  ansible.builtin.command:
+    cmd: df --output=avail -m /var/lib
+  register: dpe_elastic_df
+  changed_when: false
+- name: Check the free disk space
+  ansible.builtin.assert:
+    that: (dpe_elastic_df.stdout_lines | last | trim | int) >= dpe_elastic_min_free_disk_mb | int
+    fail_msg: "Elasticsearch needs at least {{ dpe_elastic_min_free_disk_mb }} MB free under /var/lib."
+    quiet: true
+- name: Check that systemd-creds is available
+  ansible.builtin.command:
+    cmd: systemd-creds --version
+  changed_when: false

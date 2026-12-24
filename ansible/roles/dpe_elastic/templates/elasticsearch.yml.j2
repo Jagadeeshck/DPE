@@ -1,0 +1,21 @@
+# {{ ansible_managed }}
+# PILOT ONLY. Single node. Security is on: TLS for HTTP and transport, authentication required, no anonymous access.
+cluster.name: dpe-pilot
+node.name: {{ inventory_hostname_short | default('dpe-es-1') }}
+path.data: {{ dpe_elastic_data_path }}
+path.logs: /var/log/elasticsearch
+network.host: {{ dpe_elastic_bind }}
+http.port: {{ dpe_elastic_http_port }}
+discovery.type: single-node
+xpack.security.enabled: true
+xpack.security.http.ssl:
+  enabled: true
+  key: {{ dpe_elastic_cert_dir }}/dpe-node.key
+  certificate: {{ dpe_elastic_cert_dir }}/dpe-node.crt
+  certificate_authorities: [{{ dpe_elastic_cert_dir }}/dpe-ca.crt]
+xpack.security.transport.ssl:
+  enabled: true
+  verification_mode: certificate
+  key: {{ dpe_elastic_cert_dir }}/dpe-node.key
+  certificate: {{ dpe_elastic_cert_dir }}/dpe-node.crt
+  certificate_authorities: [{{ dpe_elastic_cert_dir }}/dpe-ca.crt]

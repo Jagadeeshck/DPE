@@ -1,0 +1,21 @@
+# DPE PILOT profile: bundled single-node Elasticsearch and Kibana 9.6 with the Elastic 30-day TRIAL license.
+# NOT FOR PRODUCTION. One Elasticsearch node has no replication or failover. `trial.start: true` STARTS ELASTIC'S 30-DAY
+# TRIAL LICENSE and accepts Elastic's trial terms (acknowledge=true). Production uses customer-supplied endpoints
+# (`elasticsearch.mode: external`, the chart default). Use with: helm install dpe helm/dpe -f helm/dpe/values-pilot.yaml
+#   --set database.existingSecret=<secret with the PostgreSQL URL>
+# No credential is set here: the chart generates them into Kubernetes Secrets at install (kept on upgrade).
+elasticsearch:
+  mode: bundled
+  bundled:
+    enabled: true
+    persistence:
+      size: 20Gi
+    heap: 1g
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 2Gi}
+    kibanaResources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 1536Mi}
+    trial:
+      start: true

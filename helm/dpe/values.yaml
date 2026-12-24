@@ -33,6 +33,48 @@ oidc:
 # elasticsearch (pilot default, Elasticsearch and Kibana 9.6 used directly) or dataobs
 observabilityBackend: elasticsearch
 
+# Public https URL of the console, used for the alert webhook that Kibana calls. Empty: https://<ingress.host> when ingress is on.
+publicUrl: ""
+# Elasticsearch and Kibana used by the observability gateway. Production uses `external` (customer-supplied endpoints).
+# `bundled` runs a single-node Elasticsearch and Kibana 9.6 next to DPE for the PILOT ONLY (see values-pilot.yaml).
+elasticsearch:
+  mode: external
+  external:
+    url: ""            # https://elasticsearch.example.internal:9200
+    kibanaUrl: ""      # https://kibana.example.internal:5601
+    apiKeySecret: ""   # existing Secret holding the DPE API key (encoded form)
+    apiKeySecretKey: api-key
+    caSecret: ""       # existing Secret holding the CA bundle (PEM) when the endpoints use a private CA
+    caSecretKey: ca.crt
+  bundled:
+    enabled: false
+    # Official Elastic images only, pinned by tag and digest (manifest list). Never rebuilt. Same 9.6.x for both.
+    image:
+      repository: docker.elastic.co/elasticsearch/elasticsearch
+      tag: 9.6.0
+      digest: sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
+    kibanaImage:
+      repository: docker.elastic.co/kibana/kibana
+      tag: 9.6.0
+      digest: sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
+    persistence:
+      size: 30Gi
+      storageClass: ""
+    heap: 1g            # ES_JAVA_OPTS -Xms and -Xmx. Keep at or below half of the memory limit.
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {memory: 2Gi}
+    kibanaResources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {memory: 1536Mi}
+    # Elasticsearch needs vm.max_map_count >= 1048576 on the node. Preferred: set it on the nodes (node image or a DaemonSet you
+    # operate). Setting this true adds a PRIVILEGED root init container that runs `sysctl -w`; that breaks the `restricted`
+    # Pod Security Standard for the elasticsearch pod, so the namespace must allow `privileged` for this pod.
+    setMaxMapCount: false
+    trial:
+      # true calls POST /_license/start_trial?acknowledge=true once and prints a visible line in the bootstrap Job log.
+      # The trial is a 30 day Elastic license, once per cluster, and accepts Elastic's trial terms.
+      start: false
 # Hosts a tenant may use as its ServiceNow instance_url, comma separated. Empty accepts *.service-now.com only.
 servicenowAllowedHosts: ""
 

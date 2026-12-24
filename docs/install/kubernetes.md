@@ -73,3 +73,28 @@ backup together with the rollback in that case.
 - Terraform jobs run as subprocesses inside the worker pod, not as separate Kubernetes Jobs.
 - The worker build ships no state-backend storage client, so runs fail preflight with `state_backend_unavailable`
   until WS3 provides one.
+
+## Pilot: bundled Elasticsearch and Kibana 9.6 (not for production)
+For the pilot the chart can run a single-node Elasticsearch and Kibana 9.6 next to DPE. Production uses your own
+endpoints (`elasticsearch.mode: external`, the default; set `elasticsearch.external.*`).
+```sh
+helm install dpe helm/dpe -f helm/dpe/values-pilot.yaml --set database.existingSecret=<secret>
+```
+- `values-pilot.yaml` sets `elasticsearch.mode: bundled`, `elasticsearch.bundled.enabled: true` and
+  `elasticsearch.bundled.trial.start: true`. The last one **starts Elastic's 30-day trial license** (once per cluster,
+  Elastic's trial terms). The bootstrap Job prints `STARTING 30-DAY ELASTIC TRIAL LICENSE` and the license result in its log.
+  Set it to `false` to stay on the basic license. After 30 days the cluster falls back to basic.
+- Images are the official `docker.elastic.co` Elasticsearch and Kibana 9.6.0, pinned by tag and digest in `values.yaml`.
+  They are never rebuilt.
+- Security is on: TLS for HTTP and transport, authentication required, no anonymous access. The chart generates the `elastic`
+  and `kibana_system` passwords, the Kibana keys, the CA and the node certificates into Secrets at install, and keeps them on
+  upgrade (`lookup`). Nothing is in values. The post-install Job creates the DPE API key and patches it into the
+  `<release>-es-api-key` Secret through a Role limited to that one Secret. Read the `elastic` password with
+  `kubectl get secret <release>-es-credentials -o jsonpath='{.data.elastic-password}' | base64 -d`.
+- `helm uninstall` keeps the credential Secrets and the data volume. Delete both to start clean.
+- Elasticsearch needs `vm.max_map_count >= 1048576` on the node. Set it on the nodes. As a documented exception,
+  `elasticsearch.bundled.setMaxMapCount: true` adds a privileged init container, which does not meet the `restricted` Pod
+  Security Standard for that pod.
+- NetworkPolicies allow only DPE pods to reach Elasticsearch 9200 and Kibana 5601. Kibana may also call HTTPS (for the alert webhook to `publicUrl`).
+  Open Kibana with `kubectl port-forward svc/<release>-kibana 5601:5601`.
+- `publicUrl` (default `https://<ingress.host>` when ingress is on) is the console URL that Kibana alerts call. It must be https.

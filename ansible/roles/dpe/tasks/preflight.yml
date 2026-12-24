@@ -11,10 +11,16 @@
       needs 3.11.
     quiet: true
 
-- name: Only external Elasticsearch is supported for now
+- name: Check the Elasticsearch mode
   ansible.builtin.assert:
-    that: dpe_elasticsearch_mode == 'external'
-    fail_msg: "dpe_elasticsearch_mode must be external. A bundled Elasticsearch mode is not available yet."
+    that:
+      - dpe_elasticsearch_mode in ['external', 'bundled']
+      - dpe_elasticsearch_mode == 'external'
+        or (dpe_settings.keys() | select('match', '^DPE_(ELASTICSEARCH|KIBANA)_(MODE|URL|CA_BUNDLE)$') | list | length) == 0
+    fail_msg: >-
+      dpe_elasticsearch_mode must be external or bundled. With bundled (pilot only), the role sets the mode, URLs and CA
+      itself, so dpe_settings must not contain DPE_ELASTICSEARCH_MODE, DPE_ELASTICSEARCH_URL, DPE_KIBANA_URL or
+      DPE_ELASTICSEARCH_CA_BUNDLE.
     quiet: true
 
 - name: Check install inputs

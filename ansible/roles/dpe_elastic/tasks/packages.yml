@@ -1,0 +1,52 @@
+---
+- name: Install helper packages
+  ansible.builtin.package:
+    name: "{{ dpe_elastic_pkg_packages }}"
+    state: present
+- name: Set vm.max_map_count for Elasticsearch
+  ansible.posix.sysctl:
+    name: vm.max_map_count
+    value: "1048576"
+    sysctl_file: /etc/sysctl.d/99-dpe-elastic.conf
+    state: present
+    reload: true
+- name: Download the official packages and verify their sha512
+  ansible.builtin.get_url:
+    url: "{{ dpe_elastic_download_base }}/{{ item }}/{{ item }}-{{ dpe_elastic_version }}-{{ dpe_elastic_pkg_arch }}.{{ dpe_elastic_pkg_ext }}"
+    dest: "/var/cache/{{ item }}-{{ dpe_elastic_version }}-{{ dpe_elastic_pkg_arch }}.{{ dpe_elastic_pkg_ext }}"
+    checksum: "sha512:{{ dpe_elastic_package_sha512[ansible_os_family][dpe_elastic_pkg_arch][item] }}"
+    mode: "0644"
+    owner: root
+    group: root
+  loop: [elasticsearch, kibana]
+- name: Install the Debian packages
+  ansible.builtin.apt:
+    deb: "/var/cache/{{ item }}-{{ dpe_elastic_version }}-{{ dpe_elastic_pkg_arch }}.deb"
+    state: present
+  loop: [elasticsearch, kibana]
+  when: ansible_os_family == 'Debian'
+- name: Install the RPM packages
+  ansible.builtin.dnf:
+    name: "/var/cache/{{ item }}-{{ dpe_elastic_version }}-{{ dpe_elastic_pkg_arch }}.rpm"
+    state: present
+    # The local file is verified against the pinned sha512 above; the package signature key is not imported.
+    disable_gpg_check: true
+  loop: [elasticsearch, kibana]
+  when: ansible_os_family == 'RedHat'
+- name: Add systemd drop-in directories
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: [elasticsearch, kibana]
+- name: Set resource limits with systemd drop-ins
+  ansible.builtin.template:
+    src: limits.conf.j2
+    dest: "/etc/systemd/system/{{ item }}.service.d/dpe-limits.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [elasticsearch, kibana]
+  notify: Reload systemd for Elastic

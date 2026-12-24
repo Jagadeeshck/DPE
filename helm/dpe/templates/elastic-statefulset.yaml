@@ -1,0 +1,128 @@
+{{- if include "dpe.elastic.bundled" . }}
+{{- $b := .Values.elasticsearch.bundled }}
+{{- $certDir := "/usr/share/elasticsearch/config/certs" }}
+# PILOT ONLY: one Elasticsearch node, official Elastic image pinned by digest, security on (TLS and authentication, no anonymous access).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "dpe.elastic.esName" . }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+    app.kubernetes.io/component: elasticsearch
+spec:
+  replicas: 1
+  serviceName: {{ include "dpe.elastic.esName" . }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 8 }}
+        {{- with .Values.podLabels }}{{ toYaml . | nindent 8 }}{{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      {{- include "dpe.imagePullSecrets" . | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if $b.setMaxMapCount }}
+      initContainers:
+        # PRIVILEGED EXCEPTION: raises vm.max_map_count on the node. It breaks the restricted Pod Security Standard for this
+        # pod. Prefer setting vm.max_map_count=1048576 on the nodes and leaving elasticsearch.bundled.setMaxMapCount false.
+        - name: sysctl
+          image: {{ include "dpe.elastic.image" $b.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          command: ["sysctl", "-w", "vm.max_map_count=1048576"]
+          securityContext:
+            privileged: true
+            runAsUser: 0
+            runAsNonRoot: false
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+      {{- end }}
+      containers:
+        - name: elasticsearch
+          image: {{ include "dpe.elastic.image" $b.image | quote }}
+          imagePullPolicy: {{ .Values.images.pullPolicy }}
+          ports:
+            - {name: https, containerPort: 9200}
+            - {name: transport, containerPort: 9300}
+          env:
+            - name: node.name
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - {name: cluster.name, value: dpe-pilot}
+            - {name: discovery.type, value: single-node}
+            - {name: network.host, value: "0.0.0.0"}
+            - {name: xpack.security.enabled, value: "true"}
+            - {name: xpack.security.http.ssl.enabled, value: "true"}
+            - {name: xpack.security.http.ssl.key, value: {{ $certDir }}/tls.key}
+            - {name: xpack.security.http.ssl.certificate, value: {{ $certDir }}/tls.crt}
+            - {name: xpack.security.http.ssl.certificate_authorities, value: {{ $certDir }}/ca.crt}
+            - {name: xpack.security.transport.ssl.enabled, value: "true"}
+            - {name: xpack.security.transport.ssl.verification_mode, value: certificate}
+            - {name: xpack.security.transport.ssl.key, value: {{ $certDir }}/tls.key}
+            - {name: xpack.security.transport.ssl.certificate, value: {{ $certDir }}/tls.crt}
+            - {name: xpack.security.transport.ssl.certificate_authorities, value: {{ $certDir }}/ca.crt}
+            - {name: ES_JAVA_OPTS, value: {{ printf "-Xms%s -Xmx%s" $b.heap $b.heap | quote }}}
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ include "dpe.elastic.credsSecret" . | quote }}, key: elastic-password}
+          readinessProbe:
+            # Authenticated https call: security is on and anonymous access is off.
+            exec:
+              command:
+                - sh
+                - -c
+                - curl -sf --cacert {{ $certDir }}/ca.crt -u "elastic:${ELASTIC_PASSWORD}" "https://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s" -o /dev/null
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 6
+          startupProbe:
+            tcpSocket: {port: https}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources:
+            {{- toYaml $b.resources | nindent 12 }}
+          # The official image writes its keystore under config/ and logs under logs/, so the root file system stays writable.
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: data, mountPath: /usr/share/elasticsearch/data}
+            - {name: certs, mountPath: {{ $certDir }}, readOnly: true}
+      volumes:
+        - name: certs
+          secret:
+            secretName: {{ include "dpe.elastic.certsSecret" . | quote }}
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- if $b.persistence.storageClass }}
+        storageClassName: {{ $b.persistence.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $b.persistence.size }}
+{{- end }}

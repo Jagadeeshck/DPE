@@ -1,0 +1,27 @@
+{{- if include "dpe.elastic.bundled" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "dpe.elastic.esName" . }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+    app.kubernetes.io/component: elasticsearch
+spec:
+  selector:
+    {{- include "dpe.selector" (dict "ctx" . "component" "elasticsearch") | nindent 4 }}
+  ports:
+    - {name: https, port: 9200, targetPort: https}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "dpe.elastic.kibanaName" . }}
+  labels:
+    {{- include "dpe.labels" . | nindent 4 }}
+    app.kubernetes.io/component: kibana
+spec:
+  selector:
+    {{- include "dpe.selector" (dict "ctx" . "component" "kibana") | nindent 4 }}
+  ports:
+    - {name: https, port: 5601, targetPort: https}
+{{- end }}

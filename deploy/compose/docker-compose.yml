@@ -1,6 +1,9 @@
 # DPE single-host install (production-style). Uses the released images, not a local build.
 # External PostgreSQL is the default. `--profile evaluation` adds a bundled PostgreSQL for evaluation only.
 # Settings come from deploy/compose/.env (copy .env.example). See docs/install/compose.md.
+# `--profile bundled-elastic` adds a single-node Elasticsearch and Kibana 9.6 for the PILOT ONLY (not for production).
+# Start it with `--env-file .env --env-file bundled-elastic.env` so the DPE services use it. Production uses
+# customer-supplied endpoints (DPE_ELASTICSEARCH_URL and friends in .env, mode external, the default).
 name: dpe
 
 x-hardened: &hardened
@@ -17,6 +20,15 @@ x-settings: &settings
   <<: *db
   DPE_OBSERVABILITY_BACKEND: ${DPE_OBSERVABILITY_BACKEND:-elasticsearch}
   DPE_DEV_MODE: ${DPE_DEV_MODE:-false}
+  # external (default) or bundled. The key and CA are files on the dpe-elastic-creds volume, never values.
+  DPE_ELASTICSEARCH_MODE: ${DPE_ELASTICSEARCH_MODE:-external}
+  DPE_ELASTICSEARCH_URL: ${DPE_ELASTICSEARCH_URL:-}
+  DPE_KIBANA_URL: ${DPE_KIBANA_URL:-}
+  DPE_ELASTICSEARCH_CA_BUNDLE: ${DPE_ELASTICSEARCH_CA_BUNDLE:-}
+  DPE_ELASTICSEARCH_API_KEY_FILE: ${DPE_ELASTICSEARCH_API_KEY_FILE:-}
+  DPE_PUBLIC_URL: ${DPE_PUBLIC_URL:-}
+x-elastic-creds: &elastic-creds
+  - dpe-elastic-creds:/etc/dpe/elastic:ro
 
 services:
   migrations:
@@ -46,9 +58,13 @@ services:
       DPE_SERVICENOW_ALLOWED_HOSTS: ${DPE_SERVICENOW_ALLOWED_HOSTS:-}
     ports:
       - "${DPE_API_BIND:-127.0.0.1}:${DPE_API_PORT:-8000}:8000"
+    volumes: *elastic-creds
     depends_on:
       migrations:
         condition: service_completed_successfully
+      elastic-bootstrap:
+        condition: service_completed_successfully
+        required: false
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2)"]
       interval: 15s
@@ -77,18 +93,26 @@ services:
     environment: *settings
     volumes:
       - dpe-work:/work
+      - dpe-elastic-creds:/etc/dpe/elastic:ro
     depends_on:
       migrations:
         condition: service_completed_successfully
+      elastic-bootstrap:
+        condition: service_completed_successfully
+        required: false
 
   scheduled-worker:
     <<: *hardened
     image: ${DPE_IMAGE_REGISTRY:-}dpe-scheduled-worker:${DPE_IMAGE_TAG:?set DPE_IMAGE_TAG in deploy/compose/.env}
     pull_policy: ${DPE_PULL_POLICY:-missing}
     environment: *settings
+    volumes: *elastic-creds
     depends_on:
       migrations:
         condition: service_completed_successfully
+      elastic-bootstrap:
+        condition: service_completed_successfully
+        required: false
 
   # Evaluation only. Not for production data: no backups, no replication, single container.
   postgres:
@@ -107,6 +131,194 @@ services:
       timeout: 5s
       retries: 10
 
+  # ---- PILOT ONLY: bundled single-node Elasticsearch and Kibana 9.6.0 (profile bundled-elastic) ----
+  # Official Elastic images pinned by tag and digest, never rebuilt. Security is on (TLS and authentication, no anonymous
+  # access). Every password and key is generated inside the containers into volumes (0400 files); none is in this file or .env.
+  # The host needs vm.max_map_count >= 1048576 (Linux: sysctl -w vm.max_map_count=1048576; Docker Desktop: set it in the VM).
+  elastic-setup:
+    profiles: ["bundled-elastic"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    volumes:
+      - dpe-es-certs:/certs
+      - dpe-es-secrets:/secrets
+    command:
+      - bash
+      - -ec
+      - |
+        umask 077
+        rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$$1" || true; }
+        if [ ! -s /certs/ca.crt ]; then
+          echo "generating the CA and node certificates"
+          cd /tmp
+          elasticsearch-certutil ca --silent --pem --out /tmp/ca.zip && unzip -q ca.zip
+          for n in elasticsearch kibana; do
+            elasticsearch-certutil cert --silent --pem --out "/tmp/$$n.zip" --name "$$n" --dns "$$n,localhost" --ip 127.0.0.1 \
+              --ca-cert /tmp/ca/ca.crt --ca-key /tmp/ca/ca.key
+            unzip -q "$$n.zip"
+          done
+          cp ca/ca.crt /certs/ca.crt
+          for n in elasticsearch kibana; do cp "$$n/$$n.crt" "/certs/$$n.crt"; cp "$$n/$$n.key" "/certs/$$n.key"; done
+        fi
+        for f in elastic-password kibana-system-password kibana-security-key kibana-saved-objects-key kibana-reporting-key; do
+          if [ ! -s "/secrets/$$f" ]; then
+            case "$$f" in *-key) rnd 48 > "/secrets/$$f" ;; *) rnd 32 > "/secrets/$$f" ;; esac
+          fi
+        done
+        chmod 0400 /certs/*.key /secrets/*
+        chmod 0444 /certs/*.crt
+        chown -R 1000:0 /certs /secrets
+        echo "certificates and credentials are ready"
+  elasticsearch:
+    profiles: ["bundled-elastic"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${DPE_ES_MEM_LIMIT:-2g}
+    ulimits:
+      memlock: {soft: -1, hard: -1}
+      nofile: {soft: 65535, hard: 65535}
+    environment:
+      node.name: elasticsearch
+      cluster.name: dpe-pilot
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.key: certs/elasticsearch.key
+      xpack.security.http.ssl.certificate: certs/elasticsearch.crt
+      xpack.security.http.ssl.certificate_authorities: certs/ca.crt
+      xpack.security.transport.ssl.enabled: "true"
+      xpack.security.transport.ssl.verification_mode: certificate
+      xpack.security.transport.ssl.key: certs/elasticsearch.key
+      xpack.security.transport.ssl.certificate: certs/elasticsearch.crt
+      xpack.security.transport.ssl.certificate_authorities: certs/ca.crt
+      ES_JAVA_OPTS: -Xms${DPE_ES_HEAP:-1g} -Xmx${DPE_ES_HEAP:-1g}
+      ELASTIC_PASSWORD_FILE: /secrets/elastic-password
+    volumes:
+      - dpe-es-data:/usr/share/elasticsearch/data
+      - dpe-es-certs:/usr/share/elasticsearch/config/certs:ro
+      - dpe-es-secrets:/secrets:ro
+    depends_on:
+      elastic-setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --cacert config/certs/ca.crt -u \"elastic:$$(cat /secrets/elastic-password)\" 'https://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' -o /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+  # One-shot: sets the kibana_system password, starts the trial only when DPE_ELASTIC_START_TRIAL=true, and creates the DPE
+  # API key into the dpe-elastic-creds volume (read-only for the DPE services).
+  elastic-bootstrap:
+    profiles: ["bundled-elastic"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH]  # read the 0400 files owned by uid 1000, hand the API key to uid 10001
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+    environment:
+      DPE_ELASTIC_START_TRIAL: ${DPE_ELASTIC_START_TRIAL:-false}
+    volumes:
+      - dpe-es-certs:/certs:ro
+      - dpe-es-secrets:/secrets:ro
+      - dpe-elastic-creds:/out
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    command:
+      - bash
+      - -ec
+      - |
+        umask 077
+        ES=https://elasticsearch:9200
+        printf 'user = "elastic:%s"\n' "$$(cat /secrets/elastic-password)" > /tmp/curl-elastic.conf
+        es() { curl -sS --cacert /certs/ca.crt -K /tmp/curl-elastic.conf -H 'Content-Type: application/json' "$$@"; }
+        echo "setting the kibana_system password"
+        es -f -o /dev/null -X POST "$$ES/_security/user/kibana_system/_password" -d "{\"password\":\"$$(cat /secrets/kibana-system-password)\"}"
+        if [ "$$DPE_ELASTIC_START_TRIAL" = true ]; then
+          echo "STARTING 30-DAY ELASTIC TRIAL LICENSE (DPE_ELASTIC_START_TRIAL=true; Elastic trial terms accepted, once per cluster)"
+          if es -f "$$ES/_license/trial_status" | grep -q '"eligible_to_start_trial":true'; then
+            es -f -X POST "$$ES/_license/start_trial?acknowledge=true"; echo
+          else
+            echo "trial not started: the cluster is not eligible (a trial was already used or a license is installed)"
+          fi
+        else
+          echo "trial license not requested (DPE_ELASTIC_START_TRIAL is not true); the cluster keeps its basic license"
+        fi
+        echo "license result:"
+        es -f "$$ES/_license" | tr -d '\n' | sed -E 's/.*"type":"([a-z]+)".*"status":"([a-z]+)".*/type=\1 status=\2/'; echo
+        cp /certs/ca.crt /out/ca.crt
+        if [ -s /out/api-key ] && curl -sf --cacert /certs/ca.crt -H "Authorization: ApiKey $$(head -n1 /out/api-key)" -o /dev/null "$$ES/"; then
+          echo "DPE API key is present and valid; keeping it"
+        else
+          echo "creating the DPE API key (dpe-gateway)"
+          es -o /dev/null -X DELETE "$$ES/_security/api_key" -d '{"name":"dpe-gateway"}' || true
+          RESPONSE="$$(es -f -X POST "$$ES/_security/api_key" -d '{"name":"dpe-gateway","role_descriptors":{"dpe-gateway":{"cluster":["monitor","manage_index_templates","manage_security"],"indices":[{"names":["dataobs-*"],"privileges":["read","view_index_metadata","create_index","manage"]}],"applications":[{"application":"kibana-.kibana","privileges":["all"],"resources":["*"]}]}}}')"
+          ENCODED="$$(printf '%s' "$$RESPONSE" | sed -nE 's/.*"encoded":"([^"]+)".*/\1/p')"
+          if [ -z "$$ENCODED" ]; then echo "API key creation returned no key" >&2; exit 1; fi
+          printf '%s\n' "$$ENCODED" > /out/api-key
+        fi
+        # The DPE images run as uid 10001.
+        chmod 0400 /out/api-key
+        chmod 0444 /out/ca.crt
+        chown 10001:10001 /out/api-key /out/ca.crt
+        echo "bootstrap finished"
+  kibana:
+    profiles: ["bundled-elastic"]
+    image: docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4
+    pull_policy: ${DPE_PULL_POLICY:-missing}
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${DPE_KIBANA_MEM_LIMIT:-1536m}
+    # Kibana has no *_FILE support, so the entry point reads the generated files into its own environment and starts it.
+    entrypoint:
+      - bash
+      - -ec
+      - |
+        export ELASTICSEARCH_PASSWORD="$$(cat /secrets/kibana-system-password)"
+        export XPACK_SECURITY_ENCRYPTIONKEY="$$(cat /secrets/kibana-security-key)"
+        export XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY="$$(cat /secrets/kibana-saved-objects-key)"
+        export XPACK_REPORTING_ENCRYPTIONKEY="$$(cat /secrets/kibana-reporting-key)"
+        exec /bin/tini -- /usr/local/bin/kibana-docker
+    environment:
+      SERVER_HOST: 0.0.0.0
+      SERVER_SSL_ENABLED: "true"
+      SERVER_SSL_CERTIFICATE: /certs/kibana.crt
+      SERVER_SSL_KEY: /certs/kibana.key
+      ELASTICSEARCH_HOSTS: https://elasticsearch:9200
+      ELASTICSEARCH_SSL_CERTIFICATEAUTHORITIES: /certs/ca.crt
+      ELASTICSEARCH_USERNAME: kibana_system
+      TELEMETRY_OPTIN: "false"
+    ports:
+      - "${DPE_KIBANA_BIND:-127.0.0.1}:${DPE_KIBANA_PORT:-5601}:5601"
+    volumes:
+      - dpe-kibana-data:/usr/share/kibana/data
+      - dpe-es-certs:/certs:ro
+      - dpe-es-secrets:/secrets:ro
+    depends_on:
+      elastic-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf --cacert /certs/ca.crt -u \"kibana_system:$$(cat /secrets/kibana-system-password)\" https://localhost:5601/api/status -o /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
 volumes:
   dpe-work:
   dpe-pgdata:
+  dpe-elastic-creds:
+  dpe-es-data:
+  dpe-es-certs:
+  dpe-es-secrets:
+  dpe-kibana-data:

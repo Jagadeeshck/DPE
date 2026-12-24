@@ -94,3 +94,23 @@ images (`.github/workflows/packaging.yml`).
 docker compose down            # keeps volumes
 docker compose down -v         # also deletes the work volume and the bundled evaluation database
 ```
+
+## Pilot: bundled Elasticsearch and Kibana 9.6 (not for production)
+The `bundled-elastic` profile adds a single-node Elasticsearch and Kibana 9.6 for the pilot. Production uses your own
+endpoints: set `DPE_ELASTICSEARCH_URL`, `DPE_KIBANA_URL` and an API key in `.env` (mode `external`, the default).
+```sh
+cd deploy/compose
+docker compose --env-file .env --env-file bundled-elastic.env --profile bundled-elastic up -d --wait
+```
+- `bundled-elastic.env` (checked in, no secrets) points the DPE services at the bundled stack. Without it the services stay in
+  `external` mode.
+- Official Elastic images only (`docker.elastic.co`, 9.6.0), pinned by tag and digest, never rebuilt.
+- `elastic-setup` generates the CA, certificates and every password into volumes (0400 files). `elastic-bootstrap` sets the
+  `kibana_system` password and creates the DPE API key into the `dpe-elastic-creds` volume, which the API and workers mount
+  read-only. No credential is in the compose file or `.env`.
+- **Trial license:** set `DPE_ELASTIC_START_TRIAL=true` to start Elastic's 30-day trial (once per cluster, Elastic's trial terms).
+  `elastic-bootstrap` logs `STARTING 30-DAY ELASTIC TRIAL LICENSE`. The default is off.
+- Elasticsearch listens inside the compose network only. Kibana is published on `127.0.0.1:${DPE_KIBANA_PORT:-5601}`.
+  Memory limits: `DPE_ES_MEM_LIMIT` (2g), `DPE_ES_HEAP` (1g), `DPE_KIBANA_MEM_LIMIT` (1536m).
+- The Linux host needs `vm.max_map_count >= 1048576` (`sysctl -w vm.max_map_count=1048576`, persist it in `/etc/sysctl.d`).
+- Check it with `deploy/compose/smoke-elastic.sh` (pulls the images, needs about 4 GB of free memory).

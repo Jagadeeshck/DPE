@@ -1,0 +1,6 @@
+database:
+  existingSecret: dpe-db
+ingress:
+  enabled: true
+  className: nginx
+  host: dpe.example.test

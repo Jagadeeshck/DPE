@@ -134,3 +134,19 @@ sudo userdel dpe-api; sudo userdel dpe-worker; sudo userdel dpe-sched; sudo grou
 `ansible/roles/dpe/molecule/default` installs the role into two systemd containers, Ubuntu 24.04 and Rocky Linux 9. It checks that the three services and Nginx are active, that the migration succeeded, that `/readyz` returns 200 directly and through Nginx over TLS, that no file under `/etc/dpe` or `/etc/systemd/system` contains the database password, and that `terraform version` runs as `dpe-worker`. It then upgrades to a second release and rolls back. Run it with `molecule test` from `ansible/roles/dpe` (Docker required). CI runs it in the `vm-install-smoke` job. The role is linted with `ansible-lint -c roles/dpe/.ansible-lint roles/dpe dpe.yml` from `ansible/`.
 ## Verification status
 See the commit message for the results of the last run. The container test starts services with `runuser` outside systemd hardening for the Terraform check, so it shows the binary and cache paths work, not every sandbox rule on a real provider download. The scenario runs `mount --make-rshared /` in prepare, because Docker mounts `/run` with private propagation, which hides the systemd credentials directory from services. Real hosts use shared propagation and need nothing. SELinux enforcing mode is not exercised in the containers. Confirm the first real `plan` on a RHEL 9 host with SELinux enabled.
+
+## Pilot: bundled Elasticsearch and Kibana 9.6 (not for production)
+Set `dpe_elasticsearch_mode: bundled` to let the `dpe_elastic` role install a single-node Elasticsearch and Kibana on the
+same host before DPE. Production uses `external` (the default) with your own endpoints in `dpe_settings`.
+- The role downloads Elastic's official 9.6.0 `.deb` or `.rpm` from `artifacts.elastic.co` and verifies the pinned sha512
+  (`dpe_elastic_package_sha512`). Packages are not re-hosted or rebuilt. Preflight needs 4 GB of memory and 20 GB free under `/var/lib`.
+- It sets `vm.max_map_count=1048576` persistently, generates a CA and node certificate with `elasticsearch-certutil`, turns
+  on security (TLS, authentication, no anonymous access) and binds both services to localhost.
+- Passwords are generated on the host with `elasticsearch-reset-password`. The elastic password, the DPE API key and the CA are
+  encrypted with `systemd-creds` under `/etc/dpe/credentials` (like the database password). The DPE units load the key and CA with
+  `LoadCredentialEncrypted`. The Kibana password and encryption keys go to the Kibana keystore. Delete the `.cred` files and re-run to rotate.
+  On Ubuntu the Elasticsearch package prints an initial elastic password into the apt log; the role replaces it, so treat that log line as void.
+- **Trial license:** pass `-e dpe_elastic_start_trial=true` to start Elastic's 30-day trial (once per cluster, Elastic's trial
+  terms). The play prints `STARTING 30-DAY ELASTIC TRIAL LICENSE`. The default is `false`.
+- In bundled mode do not set `DPE_ELASTICSEARCH_MODE`, `DPE_ELASTICSEARCH_URL`, `DPE_KIBANA_URL` or `DPE_ELASTICSEARCH_CA_BUNDLE` in `dpe_settings`.
+  Set `DPE_PUBLIC_URL` (https) there for the Kibana alert webhook.

@@ -10,3 +10,18 @@ Console (port-forward): kubectl -n {{ .Release.Namespace }} port-forward svc/{{ 
 Readiness: kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
 
 Pod Security: label the namespace with pod-security.kubernetes.io/enforce=restricted. All pods in this chart comply.
+{{- if include "dpe.elastic.bundled" . }}
+
+PILOT ONLY: this release runs a bundled single-node Elasticsearch and Kibana {{ .Values.elasticsearch.bundled.image.tag }}. It has no replication or failover and is NOT FOR PRODUCTION.
+Production uses customer-supplied endpoints (elasticsearch.mode=external).
+{{- if .Values.elasticsearch.bundled.trial.start }}
+TRIAL LICENSE: the bootstrap Job starts Elastic's 30-day trial license (once per cluster). The trial ends after 30 days and the cluster then falls back to basic: features that need a paid license stop. Check the result: kubectl -n {{ .Release.Namespace }} logs job/{{ include "dpe.fullname" . }}-es-bootstrap
+{{- else }}
+Trial license: not requested. Set elasticsearch.bundled.trial.start=true to start Elastic's 30-day trial.
+{{- end }}
+Credentials are generated into Secrets and never printed by the chart. Read the elastic user's password with:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "dpe.elastic.credsSecret" . }} -o jsonpath='{.data.elastic-password}' | base64 -d
+Kibana (port-forward): kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "dpe.elastic.kibanaName" . }} 5601:5601   then https://localhost:5601 (CA: Secret {{ include "dpe.elastic.certsSecret" . }}, key ca.crt)
+vm.max_map_count must be at least 1048576 on the node{{ if .Values.elasticsearch.bundled.setMaxMapCount }} (a privileged init container sets it; see values.yaml){{ else }} (set it on the node; the chart does not change it){{ end }}.
+helm uninstall keeps the credential Secrets and the data volume. Delete them together to start clean.
+{{- end }}

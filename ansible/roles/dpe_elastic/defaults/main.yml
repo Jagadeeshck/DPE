@@ -1,0 +1,44 @@
+---
+# PILOT ONLY. Single-node Elasticsearch and Kibana from Elastic's official packages (never re-hosted or rebuilt).
+# Production uses customer-supplied endpoints (dpe_elasticsearch_mode: external, the default).
+dpe_elastic_version: "9.6.0"
+# sha512 of the official packages from https://artifacts.elastic.co/downloads/{elasticsearch,kibana}/<file>.sha512.
+# Keyed by OS family, then package architecture. Update all of them together with dpe_elastic_version.
+dpe_elastic_package_sha512:
+  Debian:
+    amd64:
+      elasticsearch: 89baffccfbe5872ba21d66ba3d095b7eaa7afb5282b9eb38cb535a45772d32584e923b40504053b78fadd4a682a558dace4bbbed7adaaba029f43275b57d4bbc
+      kibana: c380f963f22b5395ec8905ca9ed8da3b82b88ea4d9a55f10273ef6d83c444c444fb0d58b7b96c240d6c9f70b460b4f18335d0093836b53c224db4f2996289af8
+    arm64:
+      elasticsearch: 9bed5d20bdf3ffadc7ef8739baa86d9fc0066ff8cb80220720b3cef2947e7b8de687b310c173bcfc16ce1689573d0b2949298029b7a140c03a8e74a7ab19b3ce
+      kibana: f061fe6921d761a06b310077d915efc3b3b3468e06c40193a594260b21bb019edf94776ed4fa3453297b2f76faf4970517a39e0771f04834ac50ddcd09450c02
+  RedHat:
+    x86_64:
+      elasticsearch: a5e9d52a26a7cecdb4dfe1344fb8036611efa2ca38825b3ded3b3d171a211f62d81714beaa0e989a3ebb652f11cb72e4b1e38db689f5fd26d97701d2f76c47c4
+      kibana: f821486d34a94c916560f17207abd25fd87ea8b0043e09d2ab0d6afd990e26822d244b832ce040b40a5b3e91fb2bddb232d3aa173a8029d92bfd80551141d1a8
+    aarch64:
+      elasticsearch: ad919e279f56724e3b0431e4017cf503d36ae022e16d7f981085c0d212cb9be3c428b0900cdf6a4f4338c8b64d250098a791c21d9564bd12075b69c32b031a19
+      kibana: 52558d5015e74ccfd22e203ec3668aae091f5609a3c732e6f816ea6e08ca40f60e2c82de02e6cc904a8641c237733b89a983d4da4a581fa21331c3fdd5200229
+dpe_elastic_download_base: https://artifacts.elastic.co/downloads
+# true calls POST /_license/start_trial?acknowledge=true once and prints a visible message. It starts Elastic's 30 day
+# trial license and accepts Elastic's trial terms. Pass it explicitly: -e dpe_elastic_start_trial=true
+dpe_elastic_start_trial: false
+# JVM heap for Elasticsearch (Xms and Xmx). Keep it at or below half of the memory you give Elasticsearch.
+dpe_elastic_heap: 1g
+dpe_elastic_data_path: /var/lib/elasticsearch
+# Preflight minimums.
+dpe_elastic_min_memory_mb: 4096
+dpe_elastic_min_free_disk_mb: 20480
+# Both listen on localhost only; DPE runs on the same host. Public access goes through your own proxy.
+dpe_elastic_bind: 127.0.0.1
+dpe_elastic_http_port: 9200
+dpe_elastic_kibana_port: 5601
+# Extra DNS names for the generated certificate (localhost and the host name are always included).
+dpe_elastic_cert_dns: []
+dpe_elastic_cert_dir: /etc/elasticsearch/certs
+dpe_elastic_kibana_cert_dir: /etc/kibana/certs
+# Encrypted credentials (systemd-creds, bound to the host). The DPE units load the API key and the CA.
+dpe_elastic_credentials_dir: "{{ dpe_config_dir | default('/etc/dpe') }}/credentials"
+dpe_elastic_api_key_credential: "{{ dpe_elastic_credentials_dir }}/dpe-es-api-key.cred"
+dpe_elastic_ca_credential: "{{ dpe_elastic_credentials_dir }}/dpe-es-ca.cred"
+dpe_elastic_password_credential: "{{ dpe_elastic_credentials_dir }}/dpe-es-elastic-password.cred"

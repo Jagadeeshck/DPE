@@ -1,0 +1,4 @@
+---
+dpe_elastic_pkg_arch: "{{ 'aarch64' if ansible_architecture in ['aarch64', 'arm64'] else 'x86_64' }}"
+dpe_elastic_pkg_ext: rpm
+dpe_elastic_pkg_packages: [unzip, ca-certificates, curl]

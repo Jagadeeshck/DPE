@@ -52,12 +52,14 @@ spec:
             {{- include "dpe.containerSecurityContext" $ | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            {{- include "dpe.elastic.volumeMounts" $ | nindent 12 }}
             {{- if $isJob }}
             - {name: work, mountPath: /work}
             {{- end }}
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
+        {{- include "dpe.elastic.volumes" $ | nindent 8 }}
         {{- if $isJob }}
         - name: work
           emptyDir: {sizeLimit: {{ $.Values.worker.workSizeLimit }}}

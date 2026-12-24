@@ -1,0 +1,14 @@
+---
+- name: Reload systemd for Elastic
+  ansible.builtin.systemd:
+    daemon_reload: true
+- name: Restart elasticsearch
+  ansible.builtin.systemd:
+    name: elasticsearch
+    state: restarted
+    enabled: true
+- name: Restart kibana
+  ansible.builtin.systemd:
+    name: kibana
+    state: restarted
+    enabled: true

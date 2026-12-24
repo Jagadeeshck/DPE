@@ -62,9 +62,12 @@ dpe_scheduled_module: dpe_worker.scheduled_main
 dpe_iac_arch: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
 
 dpe_release_dir: "{{ dpe_base_dir }}/releases/{{ dpe_version }}"
-# Switch point for the bundled Elasticsearch workflow. Only "external" exists today: DPE_ELASTICSEARCH_URL and
-# DPE_KIBANA_URL in dpe_settings point at your own Elasticsearch and Kibana 9.6 or later.
+# external (default, production): DPE_ELASTICSEARCH_URL and DPE_KIBANA_URL in dpe_settings point at your own
+# Elasticsearch and Kibana 9.6 or later. bundled (PILOT ONLY): the dpe_elastic role installs a single-node
+# Elasticsearch and Kibana on this host and the units load its API key and CA as encrypted credentials.
 dpe_elasticsearch_mode: external
+dpe_es_api_key_credential: "{{ dpe_config_dir }}/credentials/dpe-es-api-key.cred"
+dpe_es_ca_credential: "{{ dpe_config_dir }}/credentials/dpe-es-ca.cred"
 
 dpe_db_credential: "{{ dpe_config_dir }}/credentials/dpe-db-password.cred"
 dpe_services: [dpe-api, dpe-worker, dpe-scheduled-worker]

@@ -1,0 +1,17 @@
+---
+# PILOT ONLY: bundled single-node Elasticsearch and Kibana. Order: preflight, packages, certificates, Elasticsearch,
+# credentials (passwords, API key, trial), Kibana.
+- name: Load OS specific variables
+  ansible.builtin.include_vars: "{{ ansible_os_family }}.yml"
+- name: Check the host
+  ansible.builtin.include_tasks: preflight.yml
+- name: Install the pinned official packages
+  ansible.builtin.include_tasks: packages.yml
+- name: Configure Elasticsearch
+  ansible.builtin.include_tasks: elasticsearch.yml
+- name: Create credentials and the DPE API key
+  ansible.builtin.include_tasks: credentials.yml
+- name: Configure Kibana
+  ansible.builtin.include_tasks: kibana.yml
+- name: Start the Elastic trial license when requested
+  ansible.builtin.include_tasks: trial.yml
