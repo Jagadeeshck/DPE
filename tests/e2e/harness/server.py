@@ -70,12 +70,33 @@ from dpe_api.dependencies import (  # noqa: E402
 )
 from dpe_api.governance.deps import GovernanceServices, get_governance_services  # noqa: E402
 from dpe_api.incidents.dependencies import get_clock, get_gateway  # noqa: E402
+from dpe_api.obs_dependencies import get_clock as get_obs_clock  # noqa: E402
+from dpe_api.obs_dependencies import get_delivery_indexer, get_obs_gateway  # noqa: E402
+from dpe_api.routes_observability import get_license_status, get_version_status  # noqa: E402
+from dpe_api.sre_dependencies import get_sre_config, get_sre_repository  # noqa: E402
+from dpe_obs.delivery.models import DeliveryEvent, SecurityFinding  # noqa: E402
+from dpe_obs.license import LicenseStatus  # noqa: E402
+from dpe_obs.models import (  # noqa: E402
+    Evidence,
+    GatewayResult,
+    HealthStatus,
+    LogPage,
+    MetricSeries,
+    StreamReport,
+    TracePage,
+)
+from dpe_obs.sre.handover import build_handover  # noqa: E402
+from dpe_obs.sre.memory import InMemorySreRepository  # noqa: E402
+from dpe_obs.sre.models import TriageRecord  # noqa: E402
+from dpe_obs.version import VersionStatus  # noqa: E402
+from dpe_api.sre_dependencies import SreConfigStore  # noqa: E402
 from dpe_api.incidents.notify import NotificationService, get_notification_sender  # noqa: E402
 from dpe_store import InMemoryRepository  # noqa: E402
 from dpe_store.models import EnvironmentType  # noqa: E402
 from dpe_worker.scheduled import ScheduledTasks  # noqa: E402
 
 TENANTS = ("a", "b")
+PORT = [8010]  # set from --port before the world is built
 SLUGS = {"a": "acme-e2e", "b": "globex-e2e"}
 ISSUER = "https://dpe-e2e.test.invalid"
 EXTRA_USERS = {"approver2": Role.approver}
@@ -108,6 +129,52 @@ class FakeRunner:
         return {"outputs": {"endpoint": "broker.internal", "plan_summary": {"add": 3, "change": 0, "destroy": 0}}}
 
 
+class FakeObsGateway:
+    """Elasticsearch gateway fake for the Monitor, Delivery and SRE reads. Data is per tenant and comes from
+    ``/__e2e/seed/observability``. It returns ``ok`` with what was seeded, and empty results for everything else."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, dict[str, Any]] = {}
+
+    def _t(self, ctx: Any) -> dict[str, Any]:
+        return self.data.setdefault(ctx.tenant_id, {})
+
+    def health(self, ctx: Any, resource_ids: list[str], range: Any) -> GatewayResult:
+        states = self._t(ctx).get("health", {})
+        return GatewayResult(data=[states[r] for r in resource_ids if r in states], observability_status="ok")
+
+    def metrics(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=MetricSeries(points=self._t(ctx).get("metrics", [])), observability_status="ok")
+
+    def logs(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=LogPage(items=self._t(ctx).get("logs", [])), observability_status="ok")
+
+    def traces(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=TracePage(items=self._t(ctx).get("traces", [])), observability_status="ok")
+
+    def streams(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=StreamReport(streams=[]), observability_status="ok")
+
+    def delivery_events(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=self._t(ctx).get("delivery", []), observability_status="ok")
+
+    def security_findings(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=self._t(ctx).get("findings", []), observability_status="ok")
+
+    def slo_counts(self, ctx: Any, slo_id: str, range: Any) -> GatewayResult:
+        return GatewayResult(data=None, observability_status="ok")
+
+    def incidents(self, ctx: Any, query: Any) -> GatewayResult:
+        return GatewayResult(data=[], observability_status="ok")
+
+
+class FakeIndexer:
+    """Delivery document sink that keeps nothing: the e2e flows do not post delivery webhooks."""
+
+    def index(self, index: str, document: dict[str, Any], doc_id: str) -> None:
+        return None
+
+
 class World:
     """One in-memory platform: three tenants (default, a, b), a token per role, and every fake."""
 
@@ -120,7 +187,7 @@ class World:
             # Tenant b has a sign-in provider, so the console lists it as selectable in the tenant switcher.
             settings: dict[str, Any] = {"slug": SLUGS[name], "email_domains": [f"{SLUGS[name]}.test.invalid"]}
             if name == "b":
-                settings.update({"oidc_issuer": "http://127.0.0.1:8010/__oidc", "oidc_client_id": "e2e-b"})
+                settings.update({"oidc_issuer": f"http://127.0.0.1:{PORT[0]}/__oidc", "oidc_client_id": "e2e-b"})
             self.tenant_ids[name] = self.repo.platform.tenants.create(name, settings).id
         for name, tenant_id in self.tenant_ids.items():
             for role in Role:
@@ -150,6 +217,10 @@ class World:
         self.clock = Clock()
         self.runner = FakeRunner()
         self.gateway = FakeGateway()
+        self.obs = FakeObsGateway()
+        self.indexer = FakeIndexer()
+        self.sre = InMemorySreRepository()
+        self.sre_config = SreConfigStore()
         self.snowflake = PermissionTrackingClient()
         self.provider, _ = make_provider(self.snowflake)
         self.secrets = SecretBackendFake()
@@ -251,6 +322,47 @@ def seed_incident(body: dict[str, Any]) -> dict[str, Any]:
                              title=body.get("title", "Broker saturated"))
     world().gateway.set_health("res-1", "unhealthy")
     return {**ids, "incident": incident["id"], "registration": registration, "key": key}
+
+
+@control.post("/seed/observability")
+def seed_observability(body: dict[str, Any]) -> dict[str, Any]:
+    """Monitor data for one tenant: an active compute resource with health, metrics, logs and traces, one pipeline
+    run and one security finding. The documents have the shape of the Elasticsearch ones."""
+    tenant = body.get("tenant", "a")
+    tenant_id = world().tenant_ids[tenant]
+    ctx = system_ctx(world().repo.platform.tenants.get(tenant_id), "e2e-setup")
+    resource = world().repo.for_tenant(ctx).platform_resources.register(
+        "compute", "aws", body.get("external_id", "i-e2e0001"), body.get("name", "web-1"), body.get("environment_id"))
+    now = world().clock()
+    stamp = now.isoformat()
+    store = world().obs.data.setdefault(tenant_id, {})
+    store["health"] = {resource.id: HealthStatus(
+        state="healthy", resource_id=resource.id,
+        evidence=[Evidence(source="web-1", observed_at=now, metric="cpu_utilization", value=12)])}
+    store["metrics"] = [{"@timestamp": (now - timedelta(minutes=m)).isoformat(), "metric": "cpu_utilization",
+                         "value": 10 + m, "dpe.component": "web-1"} for m in (3, 2, 1)]
+    store["logs"] = [{"@timestamp": stamp, "log": {"level": "error"}, "message": "e2e disk almost full"}]
+    store["traces"] = [{"@timestamp": stamp, "trace": {"id": "trace-e2e-1"}, "span": {"name": "GET /orders"},
+                        "duration_ms": 42, "event": {"outcome": "success"}}]
+    store["delivery"] = [DeliveryEvent(source="github", run_id="run-e2e-1", project_id="p1", status="succeeded",
+                                       pipeline="build-e2e", started_at=now, finished_at=now)]
+    store["findings"] = [SecurityFinding(tool="trivy", kind="dependency", rule_id="CVE-E2E-1", severity="high",
+                                         title="e2e finding", location="app/lib", project_id="p1", observed_at=now)]
+    return {"resource": resource.id, "name": resource.name}
+
+
+@control.post("/seed/handover")
+def seed_handover(body: dict[str, Any]) -> dict[str, Any]:
+    """A Night_Shift handover report for a tenant, built from one triage record (as the worker does)."""
+    tenant_id = world().tenant_ids[body.get("tenant", "a")]
+    ctx = system_ctx(world().repo.platform.tenants.get(tenant_id), "e2e-setup")
+    now = world().clock()
+    view = world().sre.for_tenant(ctx)
+    view.triage.create(TriageRecord(id="inc-night-1", triaged_at=now - timedelta(hours=1),
+                                    actions=[body.get("action", "restarted consumer")], pending_decisions=[]))
+    report = build_handover(now - timedelta(hours=8), now, view.triage.list(), [])
+    view.handover_reports.create(report)
+    return {"periods": 1}
 
 
 @control.post("/health")
@@ -362,6 +474,14 @@ def build_app() -> FastAPI:
     app.dependency_overrides[get_runner] = lambda: world().runner
     app.dependency_overrides[get_gateway] = lambda: world().gateway
     app.dependency_overrides[get_clock] = lambda: world().clock
+    app.dependency_overrides[get_obs_clock] = lambda: world().clock
+    app.dependency_overrides[get_obs_gateway] = lambda: world().obs
+    app.dependency_overrides[get_delivery_indexer] = lambda: world().indexer
+    app.dependency_overrides[get_sre_repository] = lambda: world().sre
+    app.dependency_overrides[get_sre_config] = lambda: world().sre_config
+    app.dependency_overrides[get_version_status] = lambda: VersionStatus(
+        status="ok", elasticsearch_version="9.6.0", kibana_version="9.6.0")
+    app.dependency_overrides[get_license_status] = lambda: LicenseStatus(type="trial", status="active")
     app.dependency_overrides[get_notification_sender] = lambda: world().sender
     app.dependency_overrides[get_secret_resolver] = lambda: world().resolver()
     app.dependency_overrides[get_connector_provider] = lambda: world().provider
@@ -372,10 +492,26 @@ def build_app() -> FastAPI:
     return app
 
 
+def _exit_with_parent() -> None:
+    """Stop when the process that started the harness is gone, so a killed test run leaves no server behind."""
+    import os
+    parent = os.getppid()
+
+    def watch() -> None:
+        while True:
+            time.sleep(2)
+            if os.getppid() != parent:
+                os._exit(0)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=8010)
     args = parser.parse_args()
+    PORT[0] = args.port
+    _exit_with_parent()
     import os
     import tempfile
 

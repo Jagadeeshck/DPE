@@ -1,9 +1,9 @@
 # Console tour
 The console is a React single-page application. The left menu shows only the areas your role allows. The server enforces
 the same rules. This tour is in text. Screenshots are not included.
-A mock mode (`VITE_DPE_USE_MOCK=true`) serves every page from fixtures without an API, for demos and development. In
-mock mode the pages for routes that the API does not serve yet (see [known-limitations.md](known-limitations.md)) show
-sample data. Against a real API they do not.
+A mock mode (`VITE_DPE_USE_MOCK=true`) serves every page from fixtures without an API, for demos and development. Against
+a real API every page reads from the control plane. See [known-limitations.md](known-limitations.md) for the pages that
+show "no data" or "arrives with DataObs".
 
 | Menu entry | Minimum role | Address |
 |---|---|---|
@@ -50,7 +50,7 @@ access reviews. Plugins (admin) installs signed connector plugins.
 
 ## Delivery and SRE
 Delivery: deployment state, DORA metrics, pipeline runs, security findings. SRE: SLOs, Alert_Zero metrics, anomaly jobs,
-on-call schedules, standing approvals and night-shift handovers. Their API routes are not served in this release.
+on-call schedules, standing approvals and night-shift handovers. SRE records are held in process memory in this release.
 
 ## Approvals
 Pending runs and access decisions for approvers.

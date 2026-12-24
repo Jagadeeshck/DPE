@@ -45,7 +45,7 @@ Terms follow the product requirements. Names in code font are the identifiers yo
 | Platform_Resource | A monitored thing: a component DPE deployed or a connected asset |
 | Incident | A detected problem on a resource. States: open, acknowledged, cleared, resolved |
 | Remediation_Action | A proposed change that addresses an incident. Selecting it creates a new Blueprint version and a plan. Nothing is applied automatically |
-| SLO, Alert_Rule, Alert_Zero, Night_Shift | Reliability concepts from the spec. The routes for them are not served in this release (see [known-limitations.md](known-limitations.md)) |
+| SLO, Alert_Rule, Alert_Zero, Night_Shift | Reliability concepts from the spec. Their records are held in process memory in this release (see [known-limitations.md](known-limitations.md)) |
 | DataObs | The later, Elasticsearch-native observability product for quality, lineage and pipelines |
 
 ## External platforms

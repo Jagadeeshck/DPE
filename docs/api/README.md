@@ -1,6 +1,6 @@
 # API reference
 
-Control plane REST API v1, contract version 1.11.0. Generated from [`docs/contracts/rest-api-v1.yaml`](../contracts/rest-api-v1.yaml). Do not edit by hand: run `python scripts/docs_tools.py build-api`.
+Control plane REST API v1, contract version 1.12.0. Generated from [`docs/contracts/rest-api-v1.yaml`](../contracts/rest-api-v1.yaml). Do not edit by hand: run `python scripts/docs_tools.py build-api`.
 
 - Full reference with schemas: [index.html](index.html) (static page, open it in a browser).
 - Every route is tenant-scoped. The tenant comes from the credential only. Another tenant's resource returns 404. A suspended tenant gets 403 on every non-GET method.
@@ -24,8 +24,10 @@ Control plane REST API v1, contract version 1.11.0. Generated from [`docs/contra
 
 | Method | Path | Summary |
 |---|---|---|
+| GET | `/v1/accounts` |  |
 | POST | `/v1/accounts` | Register a customer-supplied Tenant_Account |
 | POST | `/v1/accounts/{id}/verify` |  |
+| PUT | `/v1/environments/{id}/account` | Bind a registered Tenant_Account to an environment (admin only) |
 | GET | `/v1/environments/{id}/state-backend` | Read the state backend bound to an environment |
 | PUT | `/v1/environments/{id}/state-backend` | Bind a state backend to an environment |
 | POST | `/v1/environments/{id}/state-backend/replace` | Replace the state backend of an environment (admin only, audited) |
@@ -77,6 +79,7 @@ Control plane REST API v1, contract version 1.11.0. Generated from [`docs/contra
 | POST | `/v1/auth/users` | Admin only. Without `password`, a one-time password is returned once and must be changed at first login. |
 | DELETE | `/v1/auth/users/{id}` | Admin only. Disables the account and revokes its sessions. |
 | PUT | `/v1/auth/users/{id}` | Admin only. Status, role, or `reset_password` (returns a one-time password once). |
+| POST | `/v1/auth/users/{id}/lock` | Admin only. Locks the account until an administrator unlocks it; its sessions end. |
 | POST | `/v1/auth/users/{id}/unlock` | Admin only. |
 
 ## blueprints
@@ -103,7 +106,9 @@ Control plane REST API v1, contract version 1.11.0. Generated from [`docs/contra
 
 | Method | Path | Summary |
 |---|---|---|
+| GET | `/v1/connections` |  |
 | POST | `/v1/connections` |  |
+| GET | `/v1/connections/{id}` |  |
 | POST | `/v1/connections/{id}/verify` |  |
 
 ## connectors

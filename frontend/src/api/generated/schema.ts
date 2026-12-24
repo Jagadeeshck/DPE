@@ -172,6 +172,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/environments/{id}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Bind a registered Tenant_Account to an environment (admin only) */
+        put: operations["bindEnvironmentAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/environments/{id}/state-backend": {
         parameters: {
             query?: never;
@@ -258,9 +277,25 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["listConnections"];
         put?: never;
         post: operations["createConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/connections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getConnection"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -290,7 +325,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["listAccounts"];
         put?: never;
         /** Register a customer-supplied Tenant_Account */
         post: operations["createAccount"];
@@ -1799,6 +1834,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/users/{id}/lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Admin only. Locks the account until an administrator unlocks it; its sessions end. */
+        post: operations["lockLocalUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/users/{id}/unlock": {
         parameters: {
             query?: never;
@@ -2387,6 +2439,8 @@ export interface components {
             /** @enum {string} */
             observability_status: "ok" | "degraded" | "unsupported_version";
             data?: unknown;
+            /** @description Added in 1.12.0. True when the backend is ok and the result is empty. */
+            no_data?: boolean;
         };
         Incident: {
             id: string;
@@ -2479,6 +2533,11 @@ export interface components {
             burn_rate?: number;
         };
         AlertZeroMetrics: {
+            /**
+             * @description Added in 1.12.0
+             * @enum {string}
+             */
+            status?: "ok" | "no_data";
             volume?: number;
             deduplication_ratio?: number;
             suppressed_count?: number;
@@ -2728,6 +2787,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description `capability_unavailable`: the observability backend lacks the capability (for example lineage or quality on the Elasticsearch pilot backend, or a license that does not allow SLOs). The body may carry a `reason`. */
+        CapabilityUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description Missing, malformed, expired or invalid credential. No detail about which check failed. */
         Unauthorized: {
             headers: {
@@ -2755,7 +2823,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description Rule conflict. Codes include `governance_blocked`, `approval_required`, `plan_stale`, `ticket_invalid`, `ticket_unverified`, `standing_approval_prohibited`, `approvals_incomplete`, `external_write_prohibited`. */
+        /** @description Rule conflict. Codes include `governance_blocked`, `approval_required`, `plan_stale`, `ticket_invalid`, `ticket_unverified`, `standing_approval_prohibited`, `approvals_incomplete`, `external_write_prohibited`, `capability_unavailable` and `observability_unavailable` (SRE writes). */
         Conflict: {
             headers: {
                 [name: string]: unknown;
@@ -3284,6 +3352,39 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    bindEnvironmentAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    account_id: string;
+                    /** @description Must equal the credential's tenant, else 403 */
+                    tenant_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Environment with the account bound */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Environment"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
     getStateBackend: {
         parameters: {
             query?: never;
@@ -3409,6 +3510,26 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
         };
     };
+    listConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connections of the tenant */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"][];
+                };
+            };
+        };
+    };
     createConnection: {
         parameters: {
             query?: never;
@@ -3443,6 +3564,29 @@ export interface operations {
             };
         };
     };
+    getConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Connection"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     verifyConnection: {
         parameters: {
             query?: never;
@@ -3471,6 +3615,26 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    listAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accounts of the tenant */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"][];
+                };
+            };
         };
     };
     createAccount: {
@@ -4567,6 +4731,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Gateway"];
+            409: components["responses"]["CapabilityUnavailable"];
         };
     };
     getQuality: {
@@ -4583,6 +4748,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Gateway"];
+            409: components["responses"]["CapabilityUnavailable"];
         };
     };
     getStreams: {
@@ -4944,6 +5110,7 @@ export interface operations {
                     "application/json": components["schemas"]["Slo"][];
                 };
             };
+            409: components["responses"]["CapabilityUnavailable"];
         };
     };
     putSlos: {
@@ -4982,6 +5149,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ObjectList"];
+            409: components["responses"]["CapabilityUnavailable"];
         };
     };
     putAlertRules: {
@@ -5008,6 +5176,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["ObjectList"];
+            409: components["responses"]["CapabilityUnavailable"];
         };
     };
     putAnomalyJobs: {
@@ -5045,6 +5214,7 @@ export interface operations {
                     "application/json": components["schemas"]["AlertZeroMetrics"];
                 };
             };
+            409: components["responses"]["CapabilityUnavailable"];
         };
     };
     putOncallSchedules: {
@@ -5167,7 +5337,12 @@ export interface operations {
     };
     importSecurityFindings: {
         parameters: {
-            query?: never;
+            query: {
+                project_id: string;
+                environment_id?: string;
+                resource_id?: string;
+                kind?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5191,17 +5366,22 @@ export interface operations {
                 content: {
                     "application/json": {
                         imported?: number;
+                        format?: string;
+                        components?: number;
                     };
                 };
             };
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             422: components["responses"]["Unprocessable"];
         };
     };
     deliveryWebhook: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "X-DPE-Registration": string;
+            };
             path: {
                 source: "github" | "gitlab" | "jenkins" | "azuredevops";
             };
@@ -6055,6 +6235,30 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    lockLocalUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Locked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalUser"];
+                };
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

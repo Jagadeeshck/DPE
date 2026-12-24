@@ -8,8 +8,8 @@ if you call it directly.
 - **Incidents**: the list, each incident's timeline, analysis and remediation proposals.
 - **Run page**: status and redacted logs of a plan, apply or destroy.
 - **Connectors**: the catalog, requests and grants you are allowed to see.
-- **Delivery** and **SRE**: present in the menu, but see [known-limitations.md](known-limitations.md) because their data
-  routes are not served in this release.
+- **Delivery** and **SRE**: read-only views of pipeline runs, DORA metrics, security findings, SLOs and handover reports. See
+  [known-limitations.md](known-limitations.md) for the limits.
 Menu entries for Build, Approvals, Governance and Admin are hidden. Opening one by address shows "Not permitted".
 
 ## Signing in

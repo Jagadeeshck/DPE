@@ -131,7 +131,7 @@ Responsibility: everything between DPE and Elasticsearch, Kibana or DataObs.
 - `sre/`: SLOs, Alert_Zero grouping, on-call, standing approvals, Night_Shift, handover reports.
 
 Contract: [observability-gateway.md](../contracts/observability-gateway.md). The delivery and SRE modules are
-libraries; their REST routes are not mounted on `poc` (see
+served through `routes_delivery.py` and `routes_sre.py` in `dpe_api` (see
 [Known differences](known-differences-from-spec.md)).
 
 ## `src/dpe_connectors`: external platform connectors

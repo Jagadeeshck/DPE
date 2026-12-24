@@ -1,6 +1,6 @@
 # Known limitations of v0.1.0-pilot
 This page restates the limits in [../release/0.1.0-pilot.md](../release/0.1.0-pilot.md) in the terms of a user, and adds the
-routes that the contract lists but the application does not yet serve. The code is the source of truth. The full list of
+limits of the routes that the application serves. The code is the source of truth. The full list of
 differences from the original spec is in
 [../architecture/known-differences-from-spec.md](../architecture/known-differences-from-spec.md).
 
@@ -12,18 +12,19 @@ differences from the original spec is in
 - Bundled Elasticsearch and Kibana ran against the real 9.6.0 images in docker-compose only. Kubernetes and systemd are not
   validated on a real cluster or host.
 
-## Features present in the contract or the console but not served
-Calls to these return 404 on this release. The console pages for them work in mock mode only.
-- Observability data routes: resources, health, metrics, logs, traces, lineage, quality, streams. Only
-  `GET /v1/observability/status` and `GET /v1/providers` are served, so Monitor pages that need those routes show errors against a
-  real API.
-- SRE: SLOs, alert rules, anomaly jobs, zero-metrics alerts, on-call schedules, standing approvals and night-shift handovers.
-- Delivery and DevSecOps: delivery runs, DORA, security findings and their import, the delivery webhook.
-- Agents API: the seven deterministic agents are not exposed. Only the incident analysis and remediation agents are reachable
-  through the incident routes.
+## Features that are served with limits
+- Monitor, Delivery, SRE and the agents API are served by the control plane. Without a configured Elasticsearch endpoint the
+  Monitor and Delivery reads answer `degraded` and the console shows "no data". Nothing is invented.
+- SRE records (SLOs, alert rules, anomaly jobs, on-call schedules, standing approvals and night-shift handovers) are held in
+  process memory until the PostgreSQL tables arrive. They are lost on restart and are not shared between API replicas.
+- There are no list routes for standing approvals and on-call schedules, so those two cards in the SRE page cannot load. The
+  create form for a standing approval sends only environment ids, and the API also requires resource types and runbook ids.
+- Data quality, lineage and pipelines arrive with DataObs. On the Elasticsearch backend the quality and lineage routes answer
+  `409 capability_unavailable`, and the console shows "arrives with DataObs".
+- Putting SLOs and anomaly jobs against a real Kibana needs a Kibana client for SLOs, ML jobs and cases that is not built yet.
+  Those writes answer `503 observability_unavailable`.
 - Drift detection is not scheduled and its findings are not exposed. When it is wired, it records findings and never applies.
 - Legacy unversioned routes (for example `/projects`) remain for the default tenant with `Deprecation` headers. Use `/v1`.
-
 ## Credentials and accounts
 - Role assumption (`aws_assume_role`) is built. The default `json_env` mode needs a credential you refresh before each
   plan, apply and destroy. Federated issuers are not built. Sessions last at most one hour.

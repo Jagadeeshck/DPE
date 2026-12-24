@@ -134,7 +134,7 @@ Standing_Approval, never through an agent. Drift detection uses a refresh-only p
 | Endpoint | Authentication |
 |---|---|
 | `POST /v1/hooks/dataobs/incidents` | HMAC-SHA256 over the raw body, header `X-DPE-Signature: sha256=<hex>`, with a per-tenant secret reference. `X-DPE-Registration` finds the tenant |
-| `POST /v1/hooks/delivery/{source}` | The same HMAC scheme. Bodies over 1 MB are refused before the HMAC is computed. The ingestion code is in `dpe_obs/delivery`, but this route is not mounted on `poc` (see [Known differences](known-differences-from-spec.md)) |
+| `POST /v1/hooks/delivery/{source}` | The same HMAC scheme. Bodies over 1 MB are refused before the HMAC is computed. The ingestion code is in `dpe_obs/delivery`. `X-DPE-Registration` finds the tenant and its secret reference |
 | `POST /v1/hooks/kibana/alerts` | Accepted exception: Kibana connectors cannot sign a request, so a per-tenant static token (`X-DPE-Registration` plus `X-DPE-Token`) is compared in constant time over TLS. The payload is not trusted. See [ADR 0007](decisions/0007-kibana-signal-then-pull.md) |
 
 An invalid signature returns 401 and writes a security audit event. Those events are rate limited per registration so

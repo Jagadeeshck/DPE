@@ -74,6 +74,68 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
    * types.ts. Requests stay checked against the contract. Only the response type is narrowed here.
    */
   const as = <T>(p: Promise<unknown>) => p as Promise<T>;
+  /**
+   * Monitor reads return documents of the observability backend, not the screen shapes (contract 1.12.0). These
+   * adapters read a field by its dotted name (flat or nested) and fill the shapes the screens use.
+   */
+  type Doc = Record<string, unknown>;
+  const pick = (doc: Doc, dotted: string): unknown => {
+    if (dotted in doc) return doc[dotted];
+    let node: unknown = doc;
+    for (const part of dotted.split(".")) {
+      if (typeof node !== "object" || node === null || !(part in node)) return undefined;
+      node = (node as Doc)[part];
+    }
+    return node;
+  };
+  const text = (doc: Doc, ...names: string[]): string => {
+    for (const n of names) {
+      const v = pick(doc, n);
+      if (v !== undefined && v !== null && v !== "") return String(v);
+    }
+    return "";
+  };
+  const num = (doc: Doc, ...names: string[]): number => Number(text(doc, ...names)) || 0;
+  const gateway = async <A, B>(p: Promise<unknown>, map: (data: A) => B): Promise<GatewayResult<B>> => {
+    const r = (await p) as GatewayResult<A>;
+    return { observability_status: r.observability_status, data: r.data == null ? undefined : map(r.data) };
+  };
+  const docs = (d: { points?: Doc[]; items?: Doc[] }): Doc[] => d.points ?? d.items ?? [];
+  /** Delivery runs and security findings come back as a GatewayResult of documents. Screens take the list. */
+  const deliveryRuns = async (p: Promise<unknown>): Promise<DeliveryRun[]> =>
+    ((await p) as GatewayResult<Doc[]>).data?.map((d) => ({
+      id: text(d, "run_id"),
+      pipeline: text(d, "pipeline", "source"),
+      status: text(d, "status"),
+      started_at: text(d, "started_at"),
+      error: text(d, "error") || undefined,
+    })) ?? [];
+  const findings = async (p: Promise<unknown>): Promise<SecurityFinding[]> =>
+    ((await p) as GatewayResult<Doc[]>).data?.map((d) => ({
+      id: `${text(d, "rule_id")}:${text(d, "location")}`,
+      severity: text(d, "severity"),
+      title: text(d, "title"),
+      resource_id: text(d, "resource_id") || undefined,
+    })) ?? [];
+  /** Resources have `component_type` and no health. Health is read for all of them in one call and merged in. */
+  const observedResources = async (environmentId?: string): Promise<GatewayResult<ObservedResource[]>> => {
+    const r = (await api.listObservedResources({ query: { environment_id: environmentId } })) as GatewayResult<Doc[]>;
+    if (!r.data) return { observability_status: r.observability_status };
+    const list = r.data.map((d) => ({
+      id: text(d, "id"),
+      name: text(d, "name"),
+      type: text(d, "component_type", "type") as ObservedResource["type"],
+      environment_id: text(d, "environment_id") || undefined,
+    }));
+    if (!list.length) return { observability_status: r.observability_status, data: list };
+    const ids = list.map((x) => `resource_id=${enc(x.id)}`).join("&");
+    const h = await req<GatewayResult<Array<{ resource_id?: string }>>>(`/v1/observability/health?${ids}`).catch(() => null);
+    const byId = new Map((h?.data ?? []).map((x) => [x.resource_id, x]));
+    return {
+      observability_status: r.observability_status,
+      data: list.map((x) => ({ ...x, health: byId.get(x.id) as ObservedResource["health"] })),
+    };
+  };
   // Contract 1.5.0: verify endpoints may also return 202 (queued, no body) in job-queue mode. The screens still
   // expect the synchronous Check; handling the pending state is a follow-up.
   const upload = <T>(path: string, form: FormData) => send<T>(path, "POST", form, {});
@@ -95,8 +157,7 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     getDeploymentLogs: (id, afterSeq) => api.getDeploymentLogs({ path: { id }, query: { after_seq: afterSeq } }),
     approveDeployment: (id, comment) => api.approveDeployment({ path: { id }, body: { comment } }),
     rejectDeployment: (id, comment) => api.rejectDeployment({ path: { id }, body: { comment } }),
-    listObservedResources: (environmentId) =>
-      as<GatewayResult<ObservedResource[]>>(api.listObservedResources({ query: { environment_id: environmentId } })),
+    listObservedResources: (environmentId) => observedResources(environmentId),
     listIncidents: (state) => api.listIncidents({ query: { state } }),
     listEnvironments: () => as<Environment[]>(api.listEnvironments()),
     listDeployments: () => req("/v1/deployments"),
@@ -104,20 +165,48 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     verifyAccount: (id) => as<Check>(api.verifyAccount({ path: { id } })),
     putStateBackend: (environmentId, input) => api.putStateBackend({ path: { id: environmentId }, body: input }),
     verifyStateBackend: (id) => as<Check>(api.verifyStateBackend({ path: { id } })),
-    listSecurityFindings: () => as<SecurityFinding[]>(api.listSecurityFindings()),
+    listSecurityFindings: () => findings(api.listSecurityFindings()),
     getMetrics: (resourceId, metric, r) =>
-      as<GatewayResult<MetricSeries>>(
+      gateway<{ points?: Doc[] }, MetricSeries>(
         api.getMetrics({ query: { resource_id: resourceId, metric, from: r?.from, to: r?.to } }),
+        (d) => {
+          const points = docs(d).map((x) => ({ ts: text(x, "@timestamp", "ts"), value: num(x, "value") }));
+          return {
+            metric,
+            unit: text(docs(d)[0] ?? {}, "unit") || undefined,
+            source: text(docs(d)[0] ?? {}, "dpe.component") || "dataobs",
+            observed_at: points[points.length - 1]?.ts ?? "",
+            points,
+          };
+        },
       ),
     getLogs: (resourceId, r) =>
-      as<GatewayResult<LogEntry[]>>(api.getLogs({ query: { resource_id: resourceId, from: r?.from, to: r?.to } })),
+      gateway<{ items?: Doc[] }, LogEntry[]>(
+        api.getLogs({ query: { resource_id: resourceId, from: r?.from, to: r?.to } }),
+        (d) =>
+          docs(d).map((x) => ({
+            ts: text(x, "@timestamp", "ts"),
+            level: text(x, "log.level", "level"),
+            message: text(x, "message"),
+          })),
+      ),
     getTraces: (resourceId, r) =>
-      as<GatewayResult<TraceSummary[]>>(api.getTraces({ query: { resource_id: resourceId, from: r?.from, to: r?.to } })),
+      gateway<{ items?: Doc[] }, TraceSummary[]>(
+        api.getTraces({ query: { resource_id: resourceId, from: r?.from, to: r?.to } }),
+        (d) =>
+          docs(d).map((x) => ({
+            trace_id: text(x, "trace.id", "trace_id"),
+            name: text(x, "span.name", "transaction.name", "name"),
+            duration_ms: num(x, "duration_ms", "event.duration"),
+            status: text(x, "event.outcome", "status"),
+            ts: text(x, "@timestamp", "ts"),
+          })),
+      ),
     getStreams: (r) => as<GatewayResult<StreamStat[]>>(api.getStreams({ query: { from: r?.from, to: r?.to } })),
     getQuality: (r) => as<GatewayResult<QualityResult[]>>(api.getQuality({ query: { from: r?.from, to: r?.to } })),
     getLineage: () => as<GatewayResult<LineageGraph>>(api.getLineage()),
     registerResource: (input) => post("/v1/observability/resources", input),
-    listDeliveryRuns: () => as<DeliveryRun[]>(api.listDeliveryRuns()),
+    listDeliveryRuns: () => deliveryRuns(api.listDeliveryRuns()),
     getDora: (r) => api.getDora({ query: { from: r?.from, to: r?.to } }),
     listSlos: () => api.listSlos(),
     listAnomalyJobs: () => as<AnomalyJob[]>(api.listAnomalyJobs()),

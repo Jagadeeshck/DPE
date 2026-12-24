@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 import type { APIRequestContext } from "@playwright/test";
 
-export const API = "http://127.0.0.1:8010";
+export const API = `http://127.0.0.1:${process.env.E2E_API_PORT ?? 8010}`;
 
 export interface Seed {
   tenants: Record<string, string>;

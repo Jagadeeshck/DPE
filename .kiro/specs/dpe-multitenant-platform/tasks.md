@@ -317,10 +317,10 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 16.3 Keep the CLI deploy path and legacy API compatible
     - `dpe` CLI uses the same adapters and state backend interface; existing tests pass or are updated only where requirements change them
     - _Requirements: 21.1, 21.3, 21.4, 21.5_
-  - [ ] 16.4 Write end-to-end tests
+  - [x] 16.4 Write end-to-end tests
     - Plan, approve, apply on a mock provider; promotion to production with ServiceNow gate; incident to remediation; tenant isolation across two tenants; night shift with standing approval; Snowflake access request through approval, grant, use and revoke on a fake Snowflake
     - _Requirements: 8.2, 13.3, 18.3, 18.15, 20.9, 22.7, 22.9_
-    - Note: Playwright suite in `tests/e2e` (mock and real modes, axe on every main page, CI job `e2e`). Skipped: Night_Shift against the real API (standing-approval, handover, SLO and on-call routes are not mounted in `dpe_api`; covered in mock mode). Fixme: console submission of an access request (form scope fields do not match the API `AccessScope`); the real flow submits through the API. See `tests/e2e/README.md`.
+    - Note: Playwright suite in `tests/e2e` (mock and real modes, axe on every main page, CI job `e2e`). Night_Shift and Monitor views run against the real API (task 22.12; the standing approval is created through the API). Fixme: console submission of an access request (form scope fields do not match the API `AccessScope`); the real flow submits through the API. See `tests/e2e/README.md`.
 
 - [ ] 17. External platform connectors [WS11]
   - [x] 17.1 Implement `Connector` contract, registry and plugin loader
@@ -409,6 +409,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.11 Auth hardening
     - MFA enforced on every request and refresh for roles that need it (401 `mfa_required`, bearer step-up), role changes revoke sessions, access tokens bound to a live session (30 second cache) with realm, native-login-mode, user, lock and signing-key checks, MFA routes for native identities only, progressive per-account and per-(account, source) delays instead of hard lockout (burst audit), SSRF total deadline with negative cache, atomic bootstrap (`pending_delivery`), `DPE_TRUSTED_PROXIES` from Helm and install docs. Migration 0011.
     - _Requirements: 2_
+  - [x] 22.12 Wire contract routes and add contract conformance
+    - Serve the observability reads, delivery and security routes, the signed delivery webhook, the SRE routes and the agents routes; contract 1.12.0 documents the five served-but-missing operations; `tests/contract/test_contract_conformance.py` compares served and documented operations per method; generated client and docs regenerated
+    - _Requirements: 7, 20, 22_
 
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account

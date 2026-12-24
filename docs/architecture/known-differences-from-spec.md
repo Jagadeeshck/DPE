@@ -8,29 +8,17 @@ or the spec is amended.
 Status: **Gap** means the spec asks for it and the code does not do it yet. **Changed** means the code made a
 different choice on purpose.
 
-## API routes in the contract that `poc` does not serve
+## Contract and routes
+`docs/contracts/rest-api-v1.yaml` and the application serve the same operations. `tests/contract/test_contract_conformance.py`
+fails when one side has an operation the other lacks. The legacy unversioned routes (for example `/projects`,
+`/blueprints/validate`, `/health`) are also served for the default tenant, with `Deprecation` and `Sunset` headers, backed by
+an in-memory store. The spec replaced them with `/v1`.
 
-`docs/contracts/rest-api-v1.yaml` lists 140 operations. The application on `poc` serves 119 of them. The 21 operations
-below are in the contract but are not mounted. A call returns 404. The library code behind most of them exists in
-`dpe_obs` and `dpe_agents`.
-
-| Area | Operations | What exists instead |
-|---|---|---|
-| Observability data | `GET /v1/observability/resources`, `/health`, `/metrics`, `/logs`, `/traces`, `/lineage`, `/quality`, `/streams` | The gateway and query builder in `dpe_obs`. Only `GET /v1/observability/status` and `GET /v1/providers` are served |
-| SRE | `GET` and `PUT /v1/slos`, `GET` and `PUT /v1/alert-rules`, `GET` and `PUT /v1/anomaly-jobs`, `GET /v1/alerts/zero-metrics`, `PUT /v1/oncall/schedules`, `POST /v1/standing-approvals`, `GET /v1/nightshift/handovers` | `dpe_obs/sre` (SLOs, Alert_Zero, on-call, standing approvals, Night_Shift, handover). Its records use an in-memory store, with no migration |
-| Delivery and DevSecOps | `GET /v1/delivery/runs`, `GET /v1/delivery/dora`, `POST /v1/hooks/delivery/{source}`, `GET /v1/security/findings`, `POST /v1/security/findings/import` | `dpe_obs/delivery` (normalizers, importers, DORA, signed webhook) |
-| Agents | `POST /v1/agents/{type}`, `POST /v1/agents/workflow` | `dpe_agents` is used internally for incident analysis and remediation only |
-
-Gap: the console has Monitor, Delivery and SRE pages. The real API client requests some of these paths (for example
-`/v1/observability/resources`, `/v1/oncall/schedules` and `/v1/standing-approvals`), and those requests return 404
-until the routes are mounted. Mock mode (`VITE_DPE_USE_MOCK=true`) serves the pages from fixtures.
-
-## API routes served but not in the contract
-
-Four operations are served but missing from `rest-api-v1.yaml`: the list and read operations for connections, the list
-operation for accounts, and the operation that binds an account to an environment. The API reference generated from the contract does not list them. The legacy
-unversioned routes (for example `/projects`, `/blueprints/validate`, `/health`) are also still served for the default
-tenant, with `Deprecation` and `Sunset` headers, backed by an in-memory store. The spec replaced them with `/v1`.
+## Observability, SRE, delivery and agents routes
+Served by the control plane. SRE records (SLOs, alert rules, anomaly jobs, on-call schedules, standing approvals, handovers)
+are in memory until the PostgreSQL tables and a migration exist. Quality and lineage arrive with DataObs and answer
+`409 capability_unavailable` on the Elasticsearch backend. The seven deterministic agents run through
+`POST /v1/agents/{type}` and `POST /v1/agents/workflow`.
 
 ## Drift detection is not scheduled
 
@@ -53,8 +41,8 @@ Code: all three classes exist in `dpe_state`. The worker builds backends with an
 Spec (design, "Agent layer"): seven deterministic agents, plus an agent API, an LLM abstraction and incident agents.
 Code: the seven deterministic agents, the LLM abstraction with redaction and fallback, the registry, `AgentService`, and
 the `incident_analysis` and `remediation` agents exist. The two incident agents are reachable through
-`POST /v1/incidents/{id}/analyze` and `POST /v1/incidents/{id}/remediations`. The seven deterministic agents are not
-exposed through the API (see the Agents row above). Agents never apply in either place.
+`POST /v1/incidents/{id}/analyze` and `POST /v1/incidents/{id}/remediations`. The seven deterministic agents are also
+exposed through `POST /v1/agents/{type}`. Agents never apply in either place.
 
 ## Observability
 

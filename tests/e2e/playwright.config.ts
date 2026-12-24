@@ -11,9 +11,13 @@ import { defineConfig, devices } from "@playwright/test";
  */
 const mode = process.env.E2E_MODE ?? "all";
 const python = process.env.DPE_E2E_PYTHON ?? "python3";
-const MOCK_PORT = 5180;
-const REAL_PORT = 5181;
-const API_PORT = 8010;
+// Ports can be moved with E2E_MOCK_PORT, E2E_REAL_PORT and E2E_API_PORT (the tests read E2E_API_PORT too), so
+// checkouts can run side by side. A running server is reused only with E2E_REUSE_SERVER=1, so a run never
+// silently tests stale code from another checkout.
+const MOCK_PORT = Number(process.env.E2E_MOCK_PORT ?? 5180);
+const REAL_PORT = Number(process.env.E2E_REAL_PORT ?? 5181);
+const API_PORT = Number(process.env.E2E_API_PORT ?? 8010);
+const REUSE = process.env.E2E_REUSE_SERVER === "1";
 export const API_URL = `http://127.0.0.1:${API_PORT}`;
 /**
  * Builds the console once and serves the static bundle. A dev server compiles on demand and is much slower.
@@ -25,7 +29,7 @@ const serve = (name: string, port: number) => {
   const out = JSON.stringify(join(tmpdir(), "dpe-e2e-dist", name));
   return (
     `${VITE} build --configLoader runner --emptyOutDir --outDir ${out} && ` +
-    `${VITE} preview --configLoader runner --outDir ${out} --host 127.0.0.1 --port ${port} --strictPort`
+    `exec ${VITE} preview --configLoader runner --outDir ${out} --host 127.0.0.1 --port ${port} --strictPort`
   );
 };
 const viteEnv = { ...process.env, VITE_DPE_OIDC_AUTHORITY: "", VITE_DPE_OIDC_CLIENT_ID: "" } as Record<string, string>;
@@ -37,7 +41,7 @@ if (mode === "mock" || mode === "all") {
     command: serve("mock", MOCK_PORT),
     cwd: "../../frontend",
     url: `http://127.0.0.1:${MOCK_PORT}`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: REUSE,
     timeout: 300_000,
     env: { ...viteEnv, VITE_DPE_USE_MOCK: "true" },
   });
@@ -50,9 +54,9 @@ if (mode === "mock" || mode === "all") {
 if (mode === "real" || mode === "all") {
   servers.push(
     {
-      command: `${python} harness/server.py --port ${API_PORT}`,
+      command: `exec ${python} harness/server.py --port ${API_PORT}`,
       url: `${API_URL}/health`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE,
       timeout: 120_000,
       env: {
         ...process.env,
@@ -65,7 +69,7 @@ if (mode === "real" || mode === "all") {
       command: serve("real", REAL_PORT),
       cwd: "../../frontend",
       url: `http://127.0.0.1:${REAL_PORT}`,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: REUSE,
       timeout: 300_000,
       env: {
         ...viteEnv,

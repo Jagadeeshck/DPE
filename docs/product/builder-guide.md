@@ -54,8 +54,9 @@ revoke one (`POST /v1/access-requests/{id}/revoke`). Write access to production 
 environment's profile sets `allow_external_write`. The Snowflake connector is Preview.
 
 ## Delivery and SRE pages
-The Delivery and SRE pages exist, but their data routes (DORA, pipeline runs, security findings, SLOs, on-call) are not served
-by this release. Against a real API they show errors or empty views. See [known-limitations.md](known-limitations.md).
+The Delivery and SRE pages read pipeline runs, DORA metrics, security findings and SLOs from the control plane. Without a
+configured Elasticsearch endpoint they show "no data". You can import a scanner report with
+`POST /v1/security/findings/import`. See [known-limitations.md](known-limitations.md).
 
 ---
 *DPE (Data Platforms Engine). Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.*

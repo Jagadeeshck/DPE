@@ -46,9 +46,10 @@ audited.
 
 ## Standing approvals
 A standing approval is an advance approval for low-risk runbook actions, with an expiry and a maximum count. It is refused
-(`409 standing_approval_prohibited`) where the profile has `allow_standing_approvals` false. **The route and the console
-form are not served in this release** (`POST /v1/standing-approvals` is in the contract but not mounted), and Night_Shift is
-not running. Plan on approving each change individually.
+(`409 standing_approval_prohibited`) where the profile has `allow_standing_approvals` false. `POST /v1/standing-approvals` creates one. The
+scope needs environment ids, resource types and runbook ids, and the console form sends only environment ids, so create it
+through the API. Records are held in process memory in this release, and Night_Shift is not running. Plan on approving each
+change individually.
 
 ## Drift
 Drift detection code exists and never applies, but nothing schedules it in this release, and findings are not exposed.
