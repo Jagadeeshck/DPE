@@ -22,7 +22,7 @@ from dpe.tenancy import DEFAULT_TENANT_ID  # noqa: E402
 from dpe_api.auth_realms import passwords  # noqa: E402
 from dpe_api.auth_realms.realms import RealmChainAuthenticator  # noqa: E402
 from dpe_api.auth_realms.secret_store import SecretStore  # noqa: E402
-from dpe_api.auth_realms.services import RateLimiter, RealmServices  # noqa: E402
+from dpe_api.auth_realms.services import AccountThrottle, RateLimiter, RealmServices  # noqa: E402
 from dpe_api.auth_realms.tokens import SigningKeyManager, generate_rsa_pem  # noqa: E402
 from dpe_api.authn import ChainAuthenticator, LegacyEnvAuthenticator  # noqa: E402
 from dpe_api.dependencies import get_authenticator, get_realm_services  # noqa: E402
@@ -93,7 +93,8 @@ class AuthWorld(RepoWorld):
         self.signing_ref = ref
         signer = SigningKeyManager(repo.platform.signing_keys, self.store, self.clock, ref, dev_mode=True)
         self.services = RealmServices(repo=repo, signer=signer, secrets=self.store, fetcher=self.fetcher,
-                                      limiter=RateLimiter(limit=1000), clock=self.clock, issuer=ISSUER)
+                                      limiter=RateLimiter(limit=1000), clock=self.clock, issuer=ISSUER,
+                                      throttle=AccountThrottle(clock=lambda: self.clock().timestamp()))
         self.chain = RealmChainAuthenticator(repo, self.services)
         self.auth = ChainAuthenticator([self.tokens, LegacyEnvAuthenticator(repo), self.chain])
         app = self.client.app

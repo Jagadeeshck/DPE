@@ -18,6 +18,7 @@ from dpe_api.authn import (
     AuthenticationError,
     FailClosedError,
     JwtVerifier,
+    MfaRequiredError,
     PyJwtVerifier,
     _is_id_token,
     bearer_token,
@@ -255,19 +256,19 @@ class RealmChainAuthenticator:
         if lifetime > limit:
             raise ValueError("token lifetime is too long")
 
-    def _internal_facts(self, tenant: Any, claims: dict[str, Any]) -> dict[str, Any]:
-        """Facts for a DPE-issued token: the user and the session must still be live."""
+    def _internal_facts(self, tenant: Any, claims: dict[str, Any]) -> tuple[dict[str, Any], Any]:
+        """Facts for a DPE-issued token, and the live session: the session, user, realm and policy must still allow
+        it (see ``sessions.load_live_session``)."""
+        from .sessions import SessionInvalid, load_live_session
+
         if claims.get("token_use") != "access":
             raise ValueError("not an access token")
-        repo = self._repo.for_tenant(system_ctx(tenant))
-        user = repo.local_users.get(claims["sub"])
-        session = repo.auth_sessions.get(str(claims.get("sid", "")))
-        if user is None or user.status != "active" or session is None or session.status != "active":
-            raise ValueError("session is not active")
-        if session.user_id != user.id or session.expires_at <= self.services.clock():
-            raise ValueError("session is not active")
-        facts = local_facts(str(claims.get("realm", "")), session.realm_id, user)
-        return {**facts, "claims": claims}
+        try:
+            live = load_live_session(self.services, tenant, str(claims.get("sid", "")), str(claims["sub"]))
+        except SessionInvalid:
+            raise ValueError("session is not active") from None
+        facts = local_facts(str(claims.get("realm", "")), live.realm.id, live.user)
+        return {**facts, "claims": claims}, live
 
     # -- entry point ---------------------------------------------------------------------------------------------
     def authenticate(self, authorization: str | None) -> TenantContext:
@@ -285,8 +286,9 @@ class RealmChainAuthenticator:
             raise FailClosedError()
         try:
             verified = self._verify(handler, token)
+            live = None
             if handler.internal:
-                facts = self._internal_facts(tenant, verified)
+                facts, live = self._internal_facts(tenant, verified)
             else:
                 facts = external_facts(handler.name, handler.realm_id or "", verified)
             mappings = (
@@ -301,4 +303,10 @@ class RealmChainAuthenticator:
         role = resolve_roles(mappings, facts)
         if role is None:
             raise FailClosedError()
-        return TenantContext(tenant_id=tenant.id, user_id=str(verified["sub"]), role=role, tenant_status=tenant.status)
+        ctx = TenantContext(tenant_id=tenant.id, user_id=str(verified["sub"]), role=role, tenant_status=tenant.status)
+        if live is not None and not live.mfa_verified:
+            from .sessions import role_requires_mfa
+
+            if role_requires_mfa(tenant, role):
+                raise MfaRequiredError(ctx)
+        return ctx

@@ -405,6 +405,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.10 Pilot fixes from wave-3 reviews
     - Governance reconcile from the worker and the scheduled tick (queue mode), log scrubbing on every logger with scrubbed tracebacks, one `DPE_DEV_MODE` parser, governed state-backend replace route, verification session names with tenant and verification id, secret-namespace tests on the notification channel and DataObs routes, isolation tests on PostgreSQL, OTel review test gaps
     - _Requirements: 4, 8, 17, 18_
+  - [x] 22.11 Auth hardening
+    - MFA enforced on every request and refresh for roles that need it (401 `mfa_required`, bearer step-up), role changes revoke sessions, access tokens bound to a live session (30 second cache) with realm, native-login-mode, user, lock and signing-key checks, MFA routes for native identities only, progressive per-account and per-(account, source) delays instead of hard lockout (burst audit), SSRF total deadline with negative cache, atomic bootstrap (`pending_delivery`), `DPE_TRUSTED_PROXIES` from Helm and install docs. Migration 0011.
+    - _Requirements: 2_
 
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account

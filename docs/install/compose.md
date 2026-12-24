@@ -136,3 +136,19 @@ docker compose --env-file .env --env-file bundled-elastic.env --profile bundled-
 - **Kibana signal token (rotation):** run the command again with `--rotate`, recreate the `api` and `worker` containers, then run
   `python -m dpe_obs.setup_cli --tenant-id <id> --rules` (needs `DPE_PUBLIC_URL`). Until then Kibana sends the old token and DPE returns 401.
 - **License table:** the capability table (`alerting`, `slo` and `anomaly` need an active trial, platinum or enterprise license) is strict on purpose for the pilot. It is to be confirmed against Elastic's subscription matrix before production.
+
+## Trusted proxies and sign-in rate limits
+
+The sign-in endpoints are rate limited per client address, and each account also slows down after failed sign-ins
+(the delay does not depend on the address). The API sees the `dpe-frontend` container as its peer, so set
+`DPE_TRUSTED_PROXIES` in `.env` (the compose file passes `.env` to the API) to the addresses of the proxies in front of
+it. The API believes `X-Forwarded-For` only from those addresses.
+
+- Compose network only: `DPE_TRUSTED_PROXIES=172.16.0.0/12` (the default Docker bridge ranges; check
+  `docker network inspect` for your network).
+- With a TLS reverse proxy in front of `dpe-frontend` (Caddy, Traefik, Nginx on the host), add its address as seen by the
+  frontend container, for example the Docker gateway: `DPE_TRUSTED_PROXIES=172.16.0.0/12,192.168.0.0/16`. The proxy must
+  send `X-Forwarded-For` (all of them do by default).
+- Empty (the default): the socket peer is counted, so every client shares one bucket.
+
+Recreate the `api` container after changing `.env`.

@@ -6,20 +6,22 @@ one password verification in each case (the dummy verify for the cases without a
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 
 from dpe.tenancy import DEFAULT_TENANT_ID, Role
-from dpe_api.authn import PyJwtVerifier, hash_token
+from dpe_api.authn import MfaRequiredError, PyJwtVerifier, hash_token
 from dpe_store.models_ext import native_login_mode
 from dpe_store.memory import TenantSuspendedError
 
 from . import mfa as mfa_mod
 from . import passwords
 from .jwks import StaticKeys
-from .realms import NATIVE_REALM_NAME, ensure_tenant_realms, local_facts, system_ctx
+from .realms import NATIVE_REALM_NAME, _header_kid, ensure_tenant_realms, local_facts, system_ctx
 from .role_mapping import resolve_roles
 from .services import RealmServices
+from .sessions import SessionInvalid, load_live_session, revoke_user_sessions, role_requires_mfa
 from .tokens import (
     PENDING_TTL_SECONDS,
     PLATFORM_AUDIENCE,
@@ -30,11 +32,11 @@ from .tokens import (
     tenant_audience,
 )
 
-LOCKOUT_THRESHOLD = 5
-MAX_LOCK_MINUTES = 60
+BURST_FAILURES = 10  # failures of one account in a period that raise an auth.login_burst audit event, then every 50th
 PLATFORM_REALM_NAME = "platform-local"
 # A password someone else set (bootstrap, admin reset, host reset) must be changed within this time
 ONE_TIME_PASSWORD_TTL = timedelta(hours=24)
+log = logging.getLogger("dpe.auth")
 
 
 class AuthFailure(Exception):
@@ -139,6 +141,7 @@ class LoginService:
         return resolve_roles(mappings, local_facts(realm.name, realm.id, user))
 
     def is_locked(self, user: Any) -> bool:
+        """True while an administrator's lock holds. Failed sign-ins never set it."""
         return user.locked_until is not None and user.locked_until > self.now()
 
     def _fail(self, password: str, tenant: Any | None = None, reason: str = "denied", actor: str = "unknown") -> None:
@@ -148,31 +151,67 @@ class LoginService:
             self._audit(tenant, "auth-realm", "auth.login_failed", actor, {"reason": reason})
         raise AuthFailure()
 
-    def _count_failure(self, tenant: Any, user: Any, realm_name: str, reason: str) -> None:
+    @staticmethod
+    def account_key(tenant: Any, user: Any | None, identifier: str) -> str:
+        """The throttle key: the account, or the identifier when no account matches (same behaviour either way)."""
+        return f"{tenant.id}:{user.id if user is not None else identifier.strip().lower()[:320]}"
+
+    def _check_throttle(self, key: str, address: str, password: str | None = None) -> None:
+        wait = self.s.throttle.retry_after(key, address)
+        if wait is not None:
+            if password is not None:
+                passwords.verify_dummy(password)
+            raise RateLimited(wait)
+
+    def _note_failure(self, tenant: Any, key: str, address: str, user: Any | None) -> None:
+        """Count a failed attempt in the progressive delays and raise the alert on a burst."""
+        count = self.s.throttle.record_failure(key, address)
+        if count == BURST_FAILURES or (count > BURST_FAILURES and count % 50 == 0):
+            log.warning("auth: %d failed sign-ins for one account in a period (tenant %s)", count, tenant.id)
+            self._audit(tenant, "auth-realm", "auth.login_burst", user.id if user is not None else "unknown",
+                        {"failures": count})
+
+    def _count_persisted_failure(self, tenant: Any, user: Any, realm_name: str, reason: str) -> None:
         repo = self._tenant_repo(tenant, user.id)
         try:
-            updated = repo.local_users.record_failure(user.id)
-            if updated is not None and updated.failed_attempts >= LOCKOUT_THRESHOLD:
-                minutes = min(2 ** (updated.failed_attempts - LOCKOUT_THRESHOLD), MAX_LOCK_MINUTES)
-                repo.local_users.lock(user.id, self.now() + timedelta(minutes=minutes))
+            repo.local_users.record_failure(user.id)
             repo.audit.append("auth.login_failed", "local_user", user.id, {"realm": realm_name, "reason": reason})
         except TenantSuspendedError:
             pass
 
+    def _count_failure(self, tenant: Any, user: Any, realm_name: str, reason: str, address: str = "-") -> None:
+        """Record a failed second-factor or password-change check: the persisted counter and audit event, and the
+        progressive delays. It never locks the account."""
+        self._count_persisted_failure(tenant, user, realm_name, reason)
+        self._note_failure(tenant, self.account_key(tenant, user, ""), address, user)
+
     # -- password step -------------------------------------------------------------------------------------------
     def _check_password(
-        self, tenant: Any | None, identifier: str, password: str, platform: bool
+        self, tenant: Any | None, identifier: str, password: str, platform: bool, address: str = "-"
     ) -> tuple[Any, Any, Any]:
-        """Return ``(repo, user, realm)`` for a correct password, else fail. One verification in every path."""
+        """Return ``(repo, user, realm)`` for a correct password, else fail. One verification in every path.
+        Failures slow the account and the (account, address) pair down; they never lock the account."""
         if tenant is None or tenant.status.value != "active":
             self._fail(password)
         ensure_tenant_realms(self.s, tenant)
         repo = self._tenant_repo(tenant)
+        user = self.find_user(repo, identifier) if tenant is not None else None
+        key = self.account_key(tenant, user, identifier)
+        self._check_throttle(key, address, password)
+        try:
+            result = self._check_credentials(tenant, repo, user, identifier, password, platform, address)
+        except AuthFailure:
+            self._note_failure(tenant, key, address, user)
+            raise
+        self.s.throttle.record_success(key, address)
+        return result
+
+    def _check_credentials(self, tenant: Any, repo: Any, user: Any | None, identifier: str, password: str,
+                           platform: bool, address: str) -> tuple[Any, Any, Any]:
         realm = self.native_realm(tenant, platform)
         mode = "enabled" if platform else native_login_mode(tenant.settings)
         if realm is None or mode == "disabled":
             self._fail(password, tenant, "native_login_unavailable")
-        user = self.find_user(repo, identifier)
         if user is None or user.status != "active":
             self._fail(password, tenant, "unknown_or_disabled")
         names = realm.config.get("operators" if platform else "break_glass_users") or []
@@ -187,7 +226,7 @@ class LoginService:
                 and user.password_expires_at <= self.now()):
             self._fail(password, tenant, "one_time_password_expired", user.id)
         if not passwords.verify_password(user.password_hash, password):
-            self._count_failure(tenant, user, realm.name, "bad_password")
+            self._count_persisted_failure(tenant, user, realm.name, "bad_password")
             raise AuthFailure()
         return repo, user, realm
 
@@ -200,7 +239,7 @@ class LoginService:
         repo = self._tenant_repo(tenant, actor_id)
         expires = self.now() + ONE_TIME_PASSWORD_TTL if must_change else None
         repo.local_users.update_password(user.id, new_hash, must_change, expires)
-        repo.auth_sessions.revoke_user(user.id, "password_changed")
+        revoke_user_sessions(self.s, repo, user.id, "password_changed")
         if action:
             repo.audit.append(action, "local_user", user.id, {"by": actor_id})
 
@@ -214,7 +253,7 @@ class LoginService:
         else:
             tenant = self.find_tenant(identifier, tenant_slug)
         try:
-            repo, user, realm = self._check_password(tenant, identifier, password, platform)
+            repo, user, realm = self._check_password(tenant, identifier, password, platform, address)
         except TenantSuspendedError:
             raise AuthFailure() from None
         role = self.role_of(tenant, user, realm, platform)
@@ -229,10 +268,10 @@ class LoginService:
                     raise PolicyViolation("weak_password", "the new password must differ from the one-time password")
                 self.set_password(tenant, user, new_password, user.id)
                 user = repo.local_users.get(user.id)
-            if role == Role.admin or user.mfa.totp_enrolled:
+            if role_requires_mfa(tenant, role) or user.mfa.totp_enrolled:
                 step = "mfa_required" if user.mfa.totp_enrolled else "mfa_enrol"
                 return {"step": step, "mfa_token": self._pending_token(tenant, user, realm.name, platform)}
-            return self._complete(tenant, user, realm, platform)
+            return self._complete(tenant, user, realm, platform, mfa_verified=False)
         except TenantSuspendedError:
             raise AuthFailure() from None
 
@@ -269,15 +308,19 @@ class LoginService:
             raise AuthFailure()
         return tenant, user, str(claims.get("realm", NATIVE_REALM_NAME)), platform
 
-    def _complete(self, tenant: Any, user: Any, realm: Any, platform: bool) -> dict[str, Any]:
+    def _complete(self, tenant: Any, user: Any, realm: Any, platform: bool, mfa_verified: bool) -> dict[str, Any]:
         repo = self._tenant_repo(tenant, user.id)
         repo.local_users.record_success(user.id)
         refresh = new_refresh_token(tenant.id, platform)
         family = repo.auth_sessions.create_family(user.id, realm.id, hash_token(refresh),
-                                                  self.now() + timedelta(seconds=self.s.refresh_ttl))
+                                                  self.now() + timedelta(seconds=self.s.refresh_ttl),
+                                                  mfa_verified=mfa_verified)
         repo.audit.append("auth.login_succeeded", "local_user", user.id,
-                          {"realm": realm.name, "platform": platform, "session": family.id})
-        return self._token_body(tenant, user, realm.name, platform, family.id, refresh)
+                          {"realm": realm.name, "platform": platform, "session": family.id,
+                           "mfa": mfa_verified})
+        body = self._token_body(tenant, user, realm.name, platform, family.id, refresh)
+        repo.auth_sessions.set_meta(family.id, signing_kid=_header_kid(body["access_token"]))
+        return body
 
     def _token_body(self, tenant: Any, user: Any, realm_name: str, platform: bool, session_id: str,
                     refresh: str) -> dict[str, Any]:
@@ -321,12 +364,13 @@ class LoginService:
                 user.id, mfa_mod.hash_recovery_code(recovery_code))
         return False
 
-    def confirm_mfa(self, tenant: Any, user: Any, code: str) -> list[str]:
+    def confirm_mfa(self, tenant: Any, user: Any, code: str, address: str = "-") -> list[str]:
         """Finish enrolment: the first valid code turns MFA on and returns the recovery codes (shown once)."""
         if user.mfa.totp_enrolled or user.mfa.totp_ref is None:
             raise PolicyViolation("mfa_not_pending", "there is no MFA enrolment to confirm")
+        self._check_throttle(self.account_key(tenant, user, ""), address)
         if not self._check_second_factor(tenant, user, code, None):
-            self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_mfa_code")
+            self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_mfa_code", address)
             raise AuthFailure()
         codes = mfa_mod.new_recovery_codes()
         self._tenant_repo(tenant, user.id).local_users.set_mfa(
@@ -343,16 +387,41 @@ class LoginService:
         try:
             recovery_codes: list[str] | None = None
             if not user.mfa.totp_enrolled:
-                recovery_codes = self.confirm_mfa(tenant, user, code or "")
-            elif not self._check_second_factor(tenant, user, code, recovery_code):
-                self._count_failure(tenant, user, realm_name, "bad_mfa_code")
-                raise AuthFailure()
-            body = self._complete(tenant, self._tenant_repo(tenant).local_users.get(user.id), realm, platform)
+                recovery_codes = self.confirm_mfa(tenant, user, code or "", address)
+            else:
+                self._check_throttle(self.account_key(tenant, user, ""), address)
+                if not self._check_second_factor(tenant, user, code, recovery_code):
+                    self._count_failure(tenant, user, realm_name, "bad_mfa_code", address)
+                    raise AuthFailure()
+            body = self._complete(tenant, self._tenant_repo(tenant).local_users.get(user.id), realm, platform,
+                                  mfa_verified=True)
         except TenantSuspendedError:
             raise AuthFailure() from None
         if recovery_codes is not None:
             body["recovery_codes"] = recovery_codes
         return body
+
+    def step_up(self, address: str, tenant: Any, user: Any, session_id: str, code: str | None,
+                recovery_code: str | None) -> list[str] | None:
+        """A signed-in session passes the second factor (the session was refused with ``mfa_required``). Finishes
+        enrolment when it is pending (returns the recovery codes), else checks the code. Marks the session verified."""
+        self._throttle(address)
+        recovery_codes: list[str] | None = None
+        try:
+            if not user.mfa.totp_enrolled:
+                recovery_codes = self.confirm_mfa(tenant, user, code or "", address)
+            else:
+                self._check_throttle(self.account_key(tenant, user, ""), address)
+                if not self._check_second_factor(tenant, user, code, recovery_code):
+                    self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_mfa_code", address)
+                    raise AuthFailure()
+            repo = self._tenant_repo(tenant, user.id)
+            repo.auth_sessions.set_meta(session_id, mfa_verified=True)
+            repo.audit.append("auth.mfa_step_up", "local_user", user.id, {"session": session_id})
+        except TenantSuspendedError:
+            raise AuthFailure() from None
+        self.s.sessions.clear()
+        return recovery_codes
 
     # -- refresh, logout -----------------------------------------------------------------------------------------
     def refresh(self, address: str, refresh_token: str) -> dict[str, Any]:
@@ -366,8 +435,11 @@ class LoginService:
         if tenant is None or tenant.status.value != "active":
             raise AuthFailure()
         repo = self._tenant_repo(tenant)
-        replacement = new_refresh_token(tenant.id, platform)
         try:
+            current = repo.auth_sessions.get_by_hash(hash_token(refresh_token))
+            if current is not None and current.status == "active":
+                self._refresh_allowed(tenant, current, platform)  # before the token is rotated away
+            replacement = new_refresh_token(tenant.id, platform)
             result, session = repo.auth_sessions.rotate(hash_token(refresh_token), hash_token(replacement))
             if result != "ok" or session is None:
                 raise AuthFailure()  # "reuse" has already revoked the family and written the audit event
@@ -378,9 +450,30 @@ class LoginService:
                     self.role_of(tenant, user, realm, platform) is None):
                 repo.auth_sessions.revoke_family(session.family_id, "no_longer_allowed")
                 raise AuthFailure()
+            body = self._token_body(tenant, user, realm.name, platform, session.family_id, replacement)
+            kid = _header_kid(body["access_token"])
+            if kid != session.signing_kid:
+                repo.auth_sessions.set_meta(session.family_id, signing_kid=kid)
         except TenantSuspendedError:
             raise AuthFailure() from None
-        return self._token_body(tenant, user, realm.name, platform, session.family_id, replacement)
+        except AuthFailure:
+            self.s.sessions.clear()  # a reuse or a policy failure has revoked the family
+            raise
+        return body
+
+    def _refresh_allowed(self, tenant: Any, session: Any, platform: bool) -> None:
+        """Refresh re-checks what a request checks: realm enabled, native login mode, user status and lock, the
+        signing key, and MFA for a role that needs it. A failed policy revokes the family."""
+        try:
+            live = load_live_session(self.s, tenant, session.id, session.user_id, platform, use_cache=False)
+        except SessionInvalid:
+            raise AuthFailure() from None
+        role = self.role_of(tenant, live.user, live.realm, platform)
+        if role is None:
+            self._tenant_repo(tenant).auth_sessions.revoke_family(session.family_id, "no_longer_allowed")
+            raise AuthFailure()
+        if not live.mfa_verified and role_requires_mfa(tenant, role):
+            raise MfaRequiredError()
 
     def _realms_of(self, tenant: Any, platform: bool) -> list[Any]:
         return self.repo.platform.realms.list_platform() if platform else self._tenant_repo(tenant).realms.list()
@@ -399,12 +492,14 @@ class LoginService:
                 repo.auth_sessions.revoke_family(session.family_id, "logout")
             except TenantSuspendedError:
                 pass
+            self.s.sessions.clear()
 
     # -- password change by the signed-in user -------------------------------------------------------------------
-    def change_password(self, tenant: Any, user: Any, current: str, new_password: str) -> None:
+    def change_password(self, tenant: Any, user: Any, current: str, new_password: str, address: str = "-") -> None:
+        self._check_throttle(self.account_key(tenant, user, ""), address)
         if self.is_locked(user) or not passwords.verify_password(user.password_hash, current):
             if not self.is_locked(user):
-                self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_password")
+                self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_password", address)
             else:
                 passwords.verify_dummy(current)
             raise AuthFailure()

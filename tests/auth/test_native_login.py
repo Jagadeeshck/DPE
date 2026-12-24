@@ -60,32 +60,23 @@ def test_dummy_verify_is_used_for_unknown_user_and_denied_paths(aw, monkeypatch)
     assert len(calls) == 2  # a real account does not use the dummy
 
 
-def test_lockout_after_five_failures_then_unlock(aw):
+def test_failed_logins_never_hard_lock_an_account_and_an_admin_can_lock_and_unlock(aw):
     aw.new_tenant("ta")
     user, password = aw.make_user("ta")
     admin, admin_pw = aw.make_user("ta", role="admin")
+    admin_headers = aw.bearer(aw.full_login("ta", admin.username, admin_pw))
     for _ in range(5):
         assert aw.login("ta", user.username, "wrong-password-xyz").status_code == 401
-    # locked: even the right password gets the same 401
-    locked = aw.login("ta", user.username, password)
-    assert locked.status_code == 401 and locked.json() == {"detail": GENERIC}
-    assert "retry-after" not in locked.headers
-    listed = aw.client.post("/v1/auth/users/%s/unlock" % user.id, headers=aw.bearer(aw.full_login("ta", admin.username, admin_pw)))
-    assert listed.status_code == 200 and listed.json()["locked"] is False
+    assert aw.tctx("ta").local_users.get(user.id).locked_until is None  # failures only slow the account down
+    aw.clock.advance(5)
+    locked = aw.client.post("/v1/auth/users/%s/lock" % user.id, headers=admin_headers)
+    assert locked.status_code == 200 and locked.json()["locked"] is True
+    denied = aw.login("ta", user.username, password)  # a deliberate lock: even the right password gets the same 401
+    assert denied.status_code == 401 and denied.json() == {"detail": GENERIC}
+    unlocked = aw.client.post("/v1/auth/users/%s/unlock" % user.id, headers=admin_headers)
+    assert unlocked.status_code == 200 and unlocked.json()["locked"] is False
+    aw.clock.advance(1000)  # the progressive delay of the earlier failures is over
     assert aw.login("ta", user.username, password).status_code == 200
-
-
-def test_lock_minutes_escalate(aw):
-    aw.new_tenant("ta")
-    user, _ = aw.make_user("ta")
-    repo = aw.tctx("ta")
-    for _ in range(5):
-        aw.login("ta", user.username, "wrong-password-xyz")
-    first = repo.local_users.get(user.id).locked_until
-    aw.clock.advance(61)
-    aw.login("ta", user.username, "wrong-password-xyz")  # sixth failure after the first lock expired
-    second = repo.local_users.get(user.id).locked_until
-    assert (second - aw.clock()).total_seconds() > (first - (aw.clock() - __import__("datetime").timedelta(seconds=61))).total_seconds()
 
 
 def test_rate_limit_per_address_returns_429_with_retry_after(aw):

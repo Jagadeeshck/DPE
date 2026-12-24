@@ -84,10 +84,13 @@ elasticsearch:
 # Hosts a tenant may use as its ServiceNow instance_url, comma separated. Empty accepts *.service-now.com only.
 servicenowAllowedHosts: ""
 
+# Addresses or CIDR ranges (comma separated) of the proxies in front of the API: the frontend pods and the ingress
+# controller. The API believes X-Forwarded-For only when the connection comes from one of them, so the sign-in rate
+# limit counts each client instead of the proxy. The default is the private ranges, which cover the pod network of
+# most clusters; narrow it to your pod CIDR (and the load balancer range when it connects to the pods directly).
+# It is exported as DPE_TRUSTED_PROXIES. Empty: the socket peer is counted, so every client shares one bucket.
+trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 # Extra environment variables for every DPE container (name/value or valueFrom entries).
-# Behind the ingress, set DPE_TRUSTED_PROXIES to the ingress pod or load balancer range so that the sign-in rate
-# limit counts clients, not the proxy, for example:
-#   - {name: DPE_TRUSTED_PROXIES, value: "10.0.0.0/8"}
 # Bootstrap one-time passwords need a destination: DPE_BOOTSTRAP_ADMIN_SECRET_REF and
 # DPE_BOOTSTRAP_PLATFORM_SECRET_REF (secret references), or DPE_BOOTSTRAP_DIR on a volume.
 extraEnv: []

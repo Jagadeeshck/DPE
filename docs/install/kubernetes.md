@@ -119,3 +119,18 @@ helm install dpe helm/dpe -f helm/dpe/values-pilot.yaml --set database.existingS
 - **Kibana signal token (rotation):** run the same command to a new manifest, apply it, restart the pods, then run
   `python -m dpe_obs.setup_cli --tenant-id <id> --rules`. Until then DPE returns 401 to Kibana's alerts.
 - **License table:** the capability table (`alerting`, `slo` and `anomaly` need an active trial, platinum or enterprise license) is strict on purpose for the pilot. It is to be confirmed against Elastic's subscription matrix before production.
+
+## Trusted proxies and sign-in rate limits
+
+The sign-in endpoints are rate limited per client address, and each account also slows down after failed sign-ins
+(the delay does not depend on the address). Behind the ingress the API sees the frontend pod as its peer, so without
+help every client would share one bucket. The API therefore believes `X-Forwarded-For` only when the connection comes
+from an address in `DPE_TRUSTED_PROXIES`. The chart exports the value `trustedProxies` as that variable.
+
+- Default: `10.0.0.0/8,172.16.0.0/12,192.168.0.0/16` (the private ranges, which cover the pod network of most clusters).
+  The frontend pods and the ingress controller must be inside it.
+- Narrow it to your pod CIDR (and the load balancer range if the load balancer connects to pods directly):
+  `--set trustedProxies=10.42.0.0/16`.
+- Set it to the empty string to count the socket peer only. Then one noisy client can block sign-in for everyone.
+- A client cannot spoof its address: the header is ignored unless the peer is a trusted proxy, and the right-most
+  address that is not a trusted proxy is used.

@@ -73,6 +73,10 @@ capabilities:
   value: {{ .Values.observabilityBackend | quote }}
 - name: DPE_DEV_MODE
   value: "false"
+{{- if .Values.trustedProxies }}
+- name: DPE_TRUSTED_PROXIES
+  value: {{ .Values.trustedProxies | quote }}
+{{- end }}
 - name: DPE_SERVICENOW_ALLOWED_HOSTS
   value: {{ .Values.servicenowAllowedHosts | quote }}
 - name: DPE_ELASTICSEARCH_MODE

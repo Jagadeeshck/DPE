@@ -175,7 +175,7 @@ class WebhookThrottleWindow(TenantRecord):
 # Authentication realms (contract 1.9.0) ----------------------------------------------------------------------
 RealmType = Literal["native", "oidc", "jwt"]
 RealmRole = Literal["viewer", "builder", "approver", "admin"]
-LocalUserStatus = Literal["active", "disabled"]
+LocalUserStatus = Literal["active", "disabled", "pending_delivery"]
 AuthSessionStatus = Literal["active", "revoked"]
 SigningKeyStatus = Literal["active", "retiring", "retired"]
 REALM_TYPES = frozenset(get_args(RealmType))
@@ -251,6 +251,8 @@ class AuthSession(TenantRecord):
     realm_id: str
     current_token_hash: str
     previous_hashes: list[str] = Field(default_factory=list)
+    mfa_verified: bool = False  # the second factor was passed in this session (login step or step-up)
+    signing_kid: str | None = None  # kid of the key that signed the latest access token of this family
     status: AuthSessionStatus = "active"
     expires_at: datetime
     revoked_reason: str | None = None

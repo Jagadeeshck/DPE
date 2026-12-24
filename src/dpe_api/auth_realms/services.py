@@ -19,7 +19,7 @@ from dpe_store.models_ext import PLATFORM_SECRET_SCOPE
 from .jwks import KeyCache
 from .mfa import ReplayGuard
 from .secret_store import AwsSecretsManagerWriter, DevEnvSecretWriter, SecretStore, SecretWriter, parse_secret_ref
-from .ssrf import Fetcher, SafeFetcher
+from .ssrf import DEADLINE_SECONDS, Fetcher, SafeFetcher
 from .tokens import ACCESS_TTL_SECONDS, KEY_OVERLAP_SECONDS, REFRESH_TTL_SECONDS, SigningKeyManager
 
 DEV_DEFAULT_ISSUER = "http://localhost:8000"
@@ -62,6 +62,101 @@ class RateLimiter:
                     del self._hits[stale]
 
 
+class AccountThrottle:
+    """Progressive delays for failed sign-ins. Failures never hard-lock an account.
+
+    Two counters, both in this process (with several replicas each counts alone) and both forgotten after
+    ``QUIET_SECONDS`` without a failure:
+    - per (account, source address): from ``SOURCE_FREE`` failures on, the next attempt from that address waits
+      2^(n - SOURCE_FREE) seconds, up to ``MAX_SOURCE_DELAY``. A guessing client slows itself down.
+    - per account, any address: from ``ACCOUNT_FREE`` failures on, every attempt waits 2^(n - ACCOUNT_FREE) seconds,
+      up to ``MAX_ACCOUNT_DELAY``. This slows distributed guessing, and it is short on purpose: a stranger who
+      fails on purpose can delay the real owner by at most that much, never lock the account out.
+    The key is the account the identifier names, or the identifier itself when no account matches, so the answer
+    does not tell an existing account from a missing one."""
+
+    SOURCE_FREE = 5
+    ACCOUNT_FREE = 10
+    MAX_SOURCE_DELAY = 900
+    MAX_ACCOUNT_DELAY = 30
+    QUIET_SECONDS = 900.0
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._accounts: dict[str, tuple[int, float]] = {}
+        self._sources: dict[tuple[str, str], tuple[int, float]] = {}
+        self._lock = threading.Lock()
+
+    def _live(self, entry: tuple[int, float] | None, now: float) -> tuple[int, float] | None:
+        return entry if entry is not None and now - entry[1] < self.QUIET_SECONDS else None
+
+    @staticmethod
+    def _wait(entry: tuple[int, float] | None, free: int, cap: int, now: float) -> float:
+        if entry is None or entry[0] < free:
+            return 0.0
+        return max(0.0, min(2 ** (entry[0] - free), cap) - (now - entry[1]))
+
+    def retry_after(self, account: str, source: str) -> int | None:
+        with self._lock:
+            now = self._clock()
+            wait = max(
+                self._wait(self._live(self._sources.get((account, source)), now), self.SOURCE_FREE,
+                           self.MAX_SOURCE_DELAY, now),
+                self._wait(self._live(self._accounts.get(account), now), self.ACCOUNT_FREE,
+                           self.MAX_ACCOUNT_DELAY, now),
+            )
+        return None if wait <= 0 else max(1, int(wait) + 1)
+
+    def record_failure(self, account: str, source: str) -> int:
+        """Count one failure. Returns the failures of the account in the current period."""
+        with self._lock:
+            now = self._clock()
+            if len(self._accounts) > 10_000 or len(self._sources) > 10_000:
+                self._accounts = {k: v for k, v in self._accounts.items() if self._live(v, now)}
+                self._sources = {k: v for k, v in self._sources.items() if self._live(v, now)}
+            count = (self._live(self._accounts.get(account), now) or (0, now))[0] + 1
+            self._accounts[account] = (count, now)
+            per_source = (self._live(self._sources.get((account, source)), now) or (0, now))[0] + 1
+            self._sources[(account, source)] = (per_source, now)
+            return count
+
+    def record_success(self, account: str, source: str) -> None:
+        with self._lock:
+            self._sources.pop((account, source), None)
+            self._accounts.pop(account, None)
+
+
+class SessionCache:
+    """Remembers for at most ``ttl`` seconds that a session was found live, so an authenticated request does not read
+    the session, user and realm every time. Anything that ends sessions in this process calls ``clear``; another
+    process learns within ``ttl`` seconds."""
+
+    def __init__(self, ttl: float = 30.0) -> None:
+        self.ttl = ttl
+        self._items: dict[tuple[str, str], tuple[float, Any]] = {}
+        self._lock = threading.Lock()
+
+    def get(self, key: tuple[str, str], now: float) -> Any | None:
+        with self._lock:
+            hit = self._items.get(key)
+            if hit is None or not 0 <= now - hit[0] < self.ttl:
+                self._items.pop(key, None)
+                return None
+            return hit[1]
+
+    def put(self, key: tuple[str, str], now: float, value: Any) -> None:
+        if self.ttl <= 0:
+            return
+        with self._lock:
+            if len(self._items) > 10_000:
+                self._items.clear()
+            self._items[key] = (now, value)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -79,6 +174,8 @@ class RealmServices:
     refresh_ttl: int = REFRESH_TTL_SECONDS
     replay: ReplayGuard = field(default_factory=ReplayGuard)
     key_cache: KeyCache = field(default_factory=KeyCache)
+    throttle: AccountThrottle = field(default_factory=AccountThrottle)
+    sessions: SessionCache = field(default_factory=SessionCache)
     # reverse proxies whose X-Forwarded-For is believed (DPE_TRUSTED_PROXIES); empty means the socket peer is used
     trusted_proxies: tuple[Any, ...] = ()
 
@@ -150,10 +247,12 @@ def build_realm_services(repo: Any, resolver: SecretResolver, env: Mapping[str, 
         repo=repo,
         signer=signer,
         secrets=store,
-        fetcher=SafeFetcher(),
+        fetcher=SafeFetcher(deadline=float(_int_env(source, "DPE_AUTH_FETCH_DEADLINE_SECONDS",
+                                                    int(DEADLINE_SECONDS), 1, 120))),
         limiter=RateLimiter(),
         issuer=issuer,
         access_ttl=access_ttl,
+        sessions=SessionCache(float(_int_env(source, "DPE_AUTH_SESSION_CACHE_SECONDS", 30, 0, 30))),
         trusted_proxies=parse_trusted_proxies(source.get("DPE_TRUSTED_PROXIES")),
         refresh_ttl=_int_env(source, "DPE_AUTH_REFRESH_TTL_SECONDS", REFRESH_TTL_SECONDS, 300, 30 * 86400),
     )

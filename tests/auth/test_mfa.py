@@ -85,14 +85,18 @@ def test_recovery_code_works_once(aw):
     assert wrong.status_code == 401
 
 
-def test_wrong_codes_count_towards_the_lockout(aw):
+def test_wrong_codes_slow_the_account_down_without_locking_it(aw):
     aw.new_tenant("ta")
     admin, password = aw.make_user("ta", role="admin")
     _enrol(aw, "ta", admin, password)
     step = aw.login("ta", admin.username, password).json()
     for _ in range(5):
         assert aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": step["mfa_token"], "code": "000000"}).status_code == 401
-    assert aw.login("ta", admin.username, password).json() == {"detail": GENERIC}
+    assert aw.tctx("ta").local_users.get(admin.id).locked_until is None
+    slowed = aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": step["mfa_token"], "code": "000000"})
+    assert slowed.status_code == 429 and int(slowed.headers["retry-after"]) >= 1
+    aw.clock.advance(1000)
+    assert aw.login("ta", admin.username, password).json()["step"] == "mfa_required"
 
 
 def test_optional_mfa_for_a_non_admin_with_a_session(aw):

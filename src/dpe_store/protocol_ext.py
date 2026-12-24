@@ -169,7 +169,7 @@ class RoleMappingRepo(Protocol):
 class LocalUserRepo(Protocol):
     def create(
         self, username: str, email: str, password_hash: str, must_change_password: bool = False,
-        password_expires_at: datetime | None = None,
+        password_expires_at: datetime | None = None, status: str = "active",
     ) -> LocalUser: ...
     def get(self, user_id: str) -> LocalUser | None: ...
     def get_by_username(self, username: str) -> LocalUser | None: ...  # case-insensitive
@@ -193,7 +193,10 @@ class LocalUserRepo(Protocol):
 
 
 class SessionRepo(Protocol):
-    def create_family(self, user_id: str, realm_id: str, token_hash: str, expires_at: datetime) -> AuthSession: ...
+    def create_family(self, user_id: str, realm_id: str, token_hash: str, expires_at: datetime,
+                      mfa_verified: bool = False, signing_kid: str | None = None) -> AuthSession: ...
+    def set_meta(self, family_id: str, mfa_verified: bool | None = None,
+                 signing_kid: str | None = None) -> AuthSession | None: ...  # only an active family changes
     def get(self, family_id: str) -> AuthSession | None: ...  # the family id is the session id
     def get_by_hash(self, token_hash: str) -> AuthSession | None: ...  # current hash only
     def rotate(self, presented_hash: str, new_hash: str) -> tuple[str, AuthSession | None]:

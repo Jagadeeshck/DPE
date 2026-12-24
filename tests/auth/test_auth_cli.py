@@ -1,4 +1,5 @@
 from __future__ import annotations
+from datetime import timedelta
 
 import os
 import stat
@@ -22,8 +23,7 @@ def test_reset_password_sets_a_one_time_password_clears_the_lock_and_audits(mem,
     mem.new_tenant("ta")
     user, old = mem.make_user("ta", role="viewer")
     body = mem.login("ta", user.username, old).json()
-    for _ in range(5):
-        mem.login("ta", user.username, "wrong-password-xyz")
+    mem.tctx("ta").local_users.lock(user.id, mem.clock() + timedelta(days=1))
     assert mem.tctx("ta").local_users.get(user.id).locked_until is not None
     code = auth_cli.main(["reset-password", user.username, "--tenant", mem.slugs["ta"], "--output-dir", str(tmp_path)],
                          repo_factory=lambda: mem.repo)

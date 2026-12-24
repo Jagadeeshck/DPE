@@ -15,7 +15,7 @@ def _fetcher(resolved=(PUBLIC,), status=200, body=b'{"ok": true}', calls=None):
     def resolver(host, port):
         return list(resolved)
 
-    def transport(host, ip, port, path, timeout, max_bytes):
+    def transport(host, ip, port, path, timeout, max_bytes, deadline):
         if calls is not None:
             calls.append((host, ip, port, path))
         return status, body

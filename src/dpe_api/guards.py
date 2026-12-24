@@ -9,7 +9,7 @@ from fastapi import Depends, Header, HTTPException, Request, status
 from dpe.secrets import AWS_TENANT_PREFIX, name_in_tenant_namespace
 from dpe.telemetry import set_tenant as set_telemetry_tenant
 from dpe.tenancy import Role, TenantContext
-from dpe_api.authn import AuthenticationError, Authenticator
+from dpe_api.authn import AuthenticationError, Authenticator, MfaRequiredError
 from dpe_api.dependencies import get_authenticator, get_repository
 
 
@@ -46,11 +46,23 @@ def unauthorized() -> HTTPException:
                          headers={"WWW-Authenticate": "Bearer"})
 
 
+MFA_REQUIRED_BODY = {"code": "mfa_required", "message": "Multi-factor authentication is required"}
+
+
+def mfa_required() -> HTTPException:
+    """401 for a valid identity whose role needs MFA and whose session has not passed it: the console sends the
+    user to the MFA step."""
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=MFA_REQUIRED_BODY,
+                         headers={"WWW-Authenticate": "Bearer"})
+
+
 def tenant_ctx(request: Request, authorization: str | None = Header(default=None),
                authenticator: Authenticator = Depends(get_authenticator)) -> TenantContext:
     """The only source of tenant identity for /v1 routes."""
     try:
         ctx = authenticator.authenticate(authorization)
+    except MfaRequiredError:
+        raise mfa_required() from None
     except AuthenticationError:
         raise unauthorized() from None
     set_telemetry_tenant(ctx.tenant_id)

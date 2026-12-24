@@ -29,6 +29,15 @@ class FailClosedError(AuthenticationError):
     authenticator. Carries no detail, like its parent."""
 
 
+class MfaRequiredError(FailClosedError):
+    """The identity is valid but its role needs a second factor the session has not passed. ``context`` is the
+    identity (so the MFA step routes know who is stepping up); the routes answer 401 ``mfa_required``."""
+
+    def __init__(self, context: TenantContext | None = None) -> None:
+        super().__init__()
+        self.context = context
+
+
 class LegacyConfigError(Exception):
     """The legacy DPE_API_USERS setting is not valid."""
 
@@ -261,6 +270,7 @@ __all__ = [
     "JwtVerifier",
     "LegacyConfigError",
     "LegacyEnvAuthenticator",
+    "MfaRequiredError",
     "OidcAuthenticator",
     "PyJwtVerifier",
     "TokenAuthenticator",

@@ -169,3 +169,21 @@ same host before DPE. Production uses `external` (the default) with your own end
 - **Kibana signal token (rotation):** run the CLI with `--rotate` (same `--out`), `systemctl restart dpe-api dpe-worker`, then
   `python -m dpe_obs.setup_cli --tenant-id <id> --rules` as the DPE service user. Until then DPE returns 401 to Kibana's alerts.
 - **License table:** the capability table (`alerting`, `slo` and `anomaly` need an active trial, platinum or enterprise license) is strict on purpose for the pilot. It is to be confirmed against Elastic's subscription matrix before production.
+
+## Trusted proxies and sign-in rate limits
+
+The sign-in endpoints are rate limited per client address, and each account also slows down after failed sign-ins
+(the delay does not depend on the address). Nginx runs on the same host and sets `X-Forwarded-For`, so the API peer is
+`127.0.0.1`. Tell the API to believe that header from Nginx only, with a systemd drop-in that the Ansible role does not
+overwrite:
+
+```
+sudo systemctl edit dpe-api
+# add:
+[Service]
+Environment=DPE_TRUSTED_PROXIES=127.0.0.1,::1
+```
+
+then `sudo systemctl restart dpe-api`. If a load balancer sits in front of Nginx, add its address range too, so that the
+client address (the right-most address that is not a trusted proxy) is found. Without the setting the socket peer is
+counted and every client shares one bucket.

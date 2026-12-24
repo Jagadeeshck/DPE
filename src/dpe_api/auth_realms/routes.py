@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
@@ -15,9 +16,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from dpe.telemetry import scrub_text
 from dpe.tenancy import DEFAULT_TENANT_ID, TenantContext
-from dpe_api.authn import Authenticator, PyJwtVerifier, bearer_token
+from dpe_api.authn import AuthenticationError, Authenticator, MfaRequiredError, PyJwtVerifier, bearer_token
 from dpe_api.dependencies import get_authenticator, get_realm_services, get_repository
-from dpe_api.guards import Permission, check_body_tenant, check_secret_ref, not_found, require, tenant_ctx, unauthorized
+from dpe_api.guards import (
+    SAFE_METHODS,
+    Permission,
+    check_body_tenant,
+    check_secret_ref,
+    mfa_required,
+    not_found,
+    require,
+    unauthorized,
+)
 from dpe_api.governance.servicenow.hosts import address_blocked
 from dpe_store.memory import TenantSuspendedError
 from dpe_store.models import SecretRef
@@ -26,14 +36,16 @@ from dpe_store.protocol import ConflictError, StoreError
 from . import passwords
 from .jwks import StaticKeys, clean_keys, discover_jwks_uri, fetch_jwks, has_private_material
 from .login import ONE_TIME_PASSWORD_TTL, AuthFailure, LoginService, NotConfigured, PolicyViolation, RateLimited
-from .realms import is_internal, local_realm, system_ctx
+from .realms import is_internal, local_facts, local_realm, peek_claims, system_ctx
 from .role_mapping import evaluate_rules, local_user_rules, requires_realm, resolve_roles
 from .services import RealmServices
+from .sessions import load_live_session, revoke_tenant_native_sessions, revoke_user_sessions
 from .ssrf import SsrfError, check_url
 from .tokens import PLATFORM_AUDIENCE, SigningUnavailable
 
 router = APIRouter(prefix="/v1/auth", tags=["auth"])
 
+MANUAL_LOCK = timedelta(days=36500)  # "until an administrator unlocks it"
 CONFLICT_BODY = {"code": "conflict", "message": "The name or binding is already in use"}
 MAX_RULES_BYTES = 16_000
 ALLOWED_CONFIG: dict[str, frozenset[str]] = {
@@ -77,6 +89,8 @@ def _translate(exc: Exception) -> HTTPException:
 def _flow(call: Any) -> Any:
     try:
         return call()
+    except MfaRequiredError:
+        raise mfa_required() from None
     except (AuthFailure, RateLimited, NotConfigured, SigningUnavailable, PolicyViolation) as exc:
         raise _translate(exc) from None
     except TenantSuspendedError:
@@ -332,17 +346,31 @@ def update_realm(realm_id: str, payload: RealmUpdate, ctx: TenantContext = Depen
     updated = _guard(lambda: trepo.realms.update(realm_id, **fields))
     if updated is None:
         raise not_found()
+    if realm.type == "native" and (fields.get("enabled") is False or "config" in fields):
+        _end_native_sessions(services, repo, ctx, "realm_changed")
     return _realm_body(updated)
+
+
+def _end_native_sessions(services: RealmServices, repo: Any, ctx: TenantContext, reason: str) -> None:
+    """A native realm was disabled, deleted or reconfigured (its break-glass list changed): every local session of the
+    tenant ends. Users sign in again under the new policy."""
+    tenant = repo.platform.tenants.get(ctx.tenant_id)
+    if tenant is not None:
+        _guard(lambda: revoke_tenant_native_sessions(services, tenant, reason))
 
 
 @router.delete("/realms/{realm_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_realm(realm_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
-                 repo: Any = Depends(get_repository)) -> Response:
+                 repo: Any = Depends(get_repository),
+                 services: RealmServices = Depends(get_realm_services)) -> Response:
     trepo = repo.for_tenant(ctx)
-    if is_internal(_own_realm(trepo, realm_id)):
+    realm = _own_realm(trepo, realm_id)
+    if is_internal(realm):
         raise _conflict()
     if not _guard(lambda: trepo.realms.delete(realm_id)):
         raise not_found()
+    if realm.type == "native":
+        _end_native_sessions(services, repo, ctx, "realm_deleted")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -396,11 +424,15 @@ def list_mappings(ctx: TenantContext = Depends(require(Permission.admin)), repo:
 
 @router.post("/role-mappings", status_code=status.HTTP_201_CREATED)
 def create_mapping(payload: MappingIn, ctx: TenantContext = Depends(require(Permission.admin)),
-                   repo: Any = Depends(get_repository)):
+                   repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
     check_body_tenant(ctx, payload.tenant_id)
     _check_rules(payload.rules)
-    return _mapping_body(_guard(lambda: repo.for_tenant(ctx).role_mappings.create(
-        payload.name, list(payload.roles), payload.rules, payload.enabled)))
+    trepo = repo.for_tenant(ctx)
+    before = _local_roles(trepo)
+    created = _guard(lambda: trepo.role_mappings.create(payload.name, list(payload.roles), payload.rules,
+                                                        payload.enabled))
+    _revoke_role_changes(services, trepo, before, ctx.user_id)
+    return _mapping_body(created)
 
 
 @router.post("/role-mappings/preview")
@@ -417,22 +449,29 @@ def preview_mappings(payload: PreviewBody, ctx: TenantContext = Depends(require(
 
 @router.put("/role-mappings/{mapping_id}")
 def update_mapping(mapping_id: str, payload: MappingUpdate, ctx: TenantContext = Depends(require(Permission.admin)),
-                   repo: Any = Depends(get_repository)):
+                   repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
     check_body_tenant(ctx, payload.tenant_id)
     fields = payload.model_dump(exclude_none=True, exclude={"tenant_id"})
     if "rules" in fields:
         _check_rules(fields["rules"])
-    updated = _guard(lambda: repo.for_tenant(ctx).role_mappings.update(mapping_id, **fields))
+    trepo = repo.for_tenant(ctx)
+    before = _local_roles(trepo)
+    updated = _guard(lambda: trepo.role_mappings.update(mapping_id, **fields))
     if updated is None:
         raise not_found()
+    _revoke_role_changes(services, trepo, before, ctx.user_id)
     return _mapping_body(updated)
 
 
 @router.delete("/role-mappings/{mapping_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_mapping(mapping_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
-                   repo: Any = Depends(get_repository)) -> Response:
-    if not _guard(lambda: repo.for_tenant(ctx).role_mappings.delete(mapping_id)):
+                   repo: Any = Depends(get_repository),
+                   services: RealmServices = Depends(get_realm_services)) -> Response:
+    trepo = repo.for_tenant(ctx)
+    before = _local_roles(trepo)
+    if not _guard(lambda: trepo.role_mappings.delete(mapping_id)):
         raise not_found()
+    _revoke_role_changes(services, trepo, before, ctx.user_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -456,6 +495,25 @@ def _set_user_role(trepo: Any, user: Any, role: str | None) -> None:
         trepo.role_mappings.create(name, [role], rules)
     else:
         trepo.role_mappings.update(existing.id, roles=[role], rules=rules, enabled=True)
+
+
+def _local_roles(trepo: Any) -> dict[str, str | None]:
+    """The role every local user of the tenant resolves to now (user id -> role value or None)."""
+    realm = next((r for r in trepo.realms.list() if r.type == "native" and r.enabled), None)
+    if realm is None:
+        return {}
+    mappings = trepo.role_mappings.list()
+    roles = {u.id: resolve_roles(mappings, local_facts(realm.name, realm.id, u)) for u in trepo.local_users.list()}
+    return {uid: role.value if role is not None else None for uid, role in roles.items()}
+
+
+def _revoke_role_changes(services: RealmServices, trepo: Any, before: dict[str, str | None], actor: str) -> None:
+    """Any role change of a local user ends that user's sessions, so the new role starts with a fresh sign-in
+    (and MFA, when the new role needs it)."""
+    after = _local_roles(trepo)
+    for user_id in sorted(set(before) | set(after)):
+        if before.get(user_id) != after.get(user_id):
+            revoke_user_sessions(services, trepo, user_id, "role_changed")
 
 
 def _user_body(trepo: Any, user: Any, now: Any) -> dict[str, Any]:
@@ -527,9 +585,11 @@ def update_user(user_id: str, payload: UserUpdate, ctx: TenantContext = Depends(
     if payload.status is not None and payload.status != user.status:
         _guard(lambda: trepo.local_users.set_status(user.id, payload.status))
         if payload.status == "disabled":
-            trepo.auth_sessions.revoke_user(user.id, "user_disabled")
+            revoke_user_sessions(services, trepo, user.id, "user_disabled")
     if payload.role is not None:
+        before = _local_roles(trepo)
         _guard(lambda: _set_user_role(trepo, user, payload.role))
+        _revoke_role_changes(services, trepo, before, ctx.user_id)
     if payload.reset_password:
         one_time = passwords.generate_one_time_password()
         LoginService(services).set_password(
@@ -542,15 +602,28 @@ def update_user(user_id: str, payload: UserUpdate, ctx: TenantContext = Depends(
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(user_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
-                repo: Any = Depends(get_repository)) -> Response:
+                repo: Any = Depends(get_repository),
+                services: RealmServices = Depends(get_realm_services)) -> Response:
     """Users are never removed from the table (audit and sessions refer to them): the account is disabled, its
     sessions are revoked and its role mapping is deleted."""
     trepo = repo.for_tenant(ctx)
     user = _own_user(trepo, user_id, _hidden(repo, ctx))
     _guard(lambda: trepo.local_users.set_status(user.id, "disabled"))
-    trepo.auth_sessions.revoke_user(user.id, "user_deleted")
+    revoke_user_sessions(services, trepo, user.id, "user_deleted")
     _guard(lambda: _set_user_role(trepo, user, None))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/users/{user_id}/lock")
+def lock_user(user_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
+              repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
+    """An administrator locks an account on purpose (failed sign-ins never do): it cannot sign in and its sessions
+    end at once, until an administrator unlocks it."""
+    trepo = repo.for_tenant(ctx)
+    user = _own_user(trepo, user_id, _hidden(repo, ctx))
+    updated = _guard(lambda: trepo.local_users.lock(user.id, services.clock() + MANUAL_LOCK))
+    revoke_user_sessions(services, trepo, user.id, "user_locked")
+    return _user_body(trepo, updated, services.clock())
 
 
 @router.post("/users/{user_id}/unlock")
@@ -602,26 +675,51 @@ def logout_route(payload: RefreshBody, login: LoginService = Depends(_service)) 
 
 
 def _mfa_actor(request: Request, body: MfaBody, authorization: str | None, authenticator: Authenticator,
-               login: LoginService) -> tuple[Any, Any]:
-    """The tenant and local user for an MFA step: from the step token, or from a signed-in session."""
+               login: LoginService) -> tuple[Any, Any, str | None]:
+    """``(tenant, local user, session id)`` for an MFA step: from the step token (no session yet), or from a
+    signed-in session that was refused with ``mfa_required``. Only a session that DPE itself issued to a local user
+    of a native realm of this tenant counts: an external OIDC or JWT identity gets 404, even when its ``sub`` equals
+    a local user id."""
     if body.mfa_token:
         tenant, user, _, _ = _flow(lambda: login.read_pending(body.mfa_token))
-        return tenant, user
+        return tenant, user, None
     if authorization is None:
         raise unauthorized()
-    ctx = tenant_ctx(request, authorization, authenticator)
-    tenant = login.repo.platform.tenants.get(ctx.tenant_id)
-    user = login.repo.for_tenant(ctx).local_users.get(ctx.user_id)
-    if tenant is None or user is None:
+    try:
+        ctx = authenticator.authenticate(authorization)
+    except MfaRequiredError as exc:
+        if exc.context is None:
+            raise unauthorized() from None
+        ctx = exc.context
+    except AuthenticationError:
+        raise unauthorized() from None
+    query_tenant = request.query_params.get("tenant_id")
+    if query_tenant is not None and query_tenant != ctx.tenant_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_mismatch")
+    if ctx.is_suspended and request.method not in SAFE_METHODS:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_suspended")
+    try:
+        claims = peek_claims(bearer_token(authorization))
+    except AuthenticationError:
+        raise unauthorized() from None
+    if claims.get("iss") != login.s.issuer or claims.get("token_use") != "access":
         raise not_found()
-    return tenant, user
+    tenant = login.repo.platform.tenants.get(ctx.tenant_id)
+    trepo = login.repo.for_tenant(ctx)
+    user = trepo.local_users.get(ctx.user_id)
+    session = trepo.auth_sessions.get(str(claims.get("sid", "")))
+    realm = trepo.realms.get(session.realm_id) if session is not None else None
+    if (tenant is None or user is None or session is None or session.status != "active"
+            or session.user_id != user.id or realm is None or realm.type != "native"):
+        raise not_found()
+    return tenant, user, session.id
 
 
 @router.post("/mfa/enroll")
 def mfa_enroll(payload: MfaBody, request: Request, authorization: str | None = Header(default=None),
                authenticator: Authenticator = Depends(get_authenticator), login: LoginService = Depends(_service)):
     _flow(lambda: login._throttle(_address(request, login.s)))
-    tenant, user = _mfa_actor(request, payload, authorization, authenticator, login)
+    tenant, user, _ = _mfa_actor(request, payload, authorization, authenticator, login)
     return _flow(lambda: login.enroll_mfa(tenant, user))
 
 
@@ -631,20 +729,22 @@ def mfa_verify(payload: MfaBody, request: Request, authorization: str | None = H
     if payload.mfa_token:
         return _flow(lambda: login.verify_mfa(_address(request, login.s), payload.mfa_token, payload.code,
                                               payload.recovery_code))
-    _flow(lambda: login._throttle(_address(request, login.s)))
-    tenant, user = _mfa_actor(request, payload, authorization, authenticator, login)
-    codes = _flow(lambda: login.confirm_mfa(tenant, user, payload.code or ""))
-    return {"step": "enrolled", "recovery_codes": codes}
+    tenant, user, session_id = _mfa_actor(request, payload, authorization, authenticator, login)
+    codes = _flow(lambda: login.step_up(_address(request, login.s), tenant, user, str(session_id), payload.code,
+                                        payload.recovery_code))
+    return {"step": "enrolled", "recovery_codes": codes} if codes is not None else {"step": "verified"}
 
 
 @router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)
-def change_password(payload: PasswordChangeBody, ctx: TenantContext = Depends(require(Permission.read)),
+def change_password(payload: PasswordChangeBody, request: Request,
+                    ctx: TenantContext = Depends(require(Permission.read)),
                     repo: Any = Depends(get_repository), login: LoginService = Depends(_service)) -> Response:
     tenant = repo.platform.tenants.get(ctx.tenant_id)
     user = repo.for_tenant(ctx).local_users.get(ctx.user_id)
     if tenant is None or user is None:
         raise not_found()
-    _flow(lambda: login.change_password(tenant, user, payload.current_password, payload.new_password))
+    _flow(lambda: login.change_password(tenant, user, payload.current_password, payload.new_password,
+                                        _address(request, login.s)))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -658,8 +758,8 @@ class PlatformContext:
 
 def platform_ctx(authorization: str | None = Header(default=None),
                  services: RealmServices = Depends(get_realm_services)) -> PlatformContext:
-    """Accepts only a DPE-signed token with audience ``dpe-platform`` for a listed operator. A platform token is
-    never accepted by ``tenant_ctx``, and a tenant token is never accepted here."""
+    """Accepts only a DPE-signed token with audience ``dpe-platform`` for a listed operator whose session is live
+    and passed MFA. A platform token is never accepted by ``tenant_ctx``, and a tenant token is never accepted here."""
     try:
         token = bearer_token(authorization)
         claims = PyJwtVerifier(StaticKeys(services.signer.verification_keys)).verify(  # type: ignore[arg-type]
@@ -667,19 +767,12 @@ def platform_ctx(authorization: str | None = Header(default=None),
         if claims.get("token_use") != "access":
             raise ValueError("not an access token")
         tenant = services.repo.platform.tenants.get(DEFAULT_TENANT_ID)
-        repo = services.repo.for_tenant(system_ctx(tenant))
-        user = repo.local_users.get(claims["sub"])
-        session = repo.auth_sessions.get(str(claims.get("sid", "")))
-        realm = next((r for r in services.repo.platform.realms.list_platform() if r.type == "native" and r.enabled),
-                     None)
-        operators = [str(n).lower() for n in (realm.config.get("operators") or [])] if realm else []
-        if (user is None or user.status != "active" or session is None or session.status != "active"
-                or session.user_id != user.id or session.expires_at <= services.clock()
-                or user.username.lower() not in operators):
-            raise ValueError("not an operator session")
-        return PlatformContext(user_id=user.id)
+        live = load_live_session(services, tenant, str(claims.get("sid", "")), str(claims["sub"]), platform=True)
     except Exception:
         raise unauthorized() from None
+    if not live.mfa_verified:
+        raise mfa_required()  # operators are admins: the session must have passed the second factor
+    return PlatformContext(user_id=live.user.id)
 
 
 @router.post("/platform/login")
@@ -753,7 +846,7 @@ def update_platform_user(user_id: str, payload: PlatformUserUpdate, who: Platfor
     if payload.status is not None and payload.status != user.status:
         _guard(lambda: trepo.local_users.set_status(user.id, payload.status))
         if payload.status == "disabled":
-            trepo.auth_sessions.revoke_user(user.id, "user_disabled")
+            revoke_user_sessions(services, trepo, user.id, "user_disabled")
     if payload.reset_password:
         one_time = passwords.generate_one_time_password()
         LoginService(services).set_password(default, user, one_time, who.user_id, True, "auth.password_reset")

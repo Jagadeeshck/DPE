@@ -226,7 +226,7 @@ class _LocalUserRepo:
         self.s = scope
 
     def create(self, username: str, email: str, password_hash: str, must_change_password: bool = False,
-               password_expires_at: datetime | None = None) -> LocalUser:
+               password_expires_at: datetime | None = None, status: str = "active") -> LocalUser:
         if not isinstance(username, str) or not username.strip() or not password_hash:
             raise ValueError("a local user needs a username and a password hash")
         user = LocalUser(
@@ -238,6 +238,7 @@ class _LocalUserRepo:
             password_hash=password_hash,
             must_change_password=must_change_password,
             password_expires_at=password_expires_at if must_change_password else None,
+            status=status,
         )
         with _conflicts(), self.s.write() as conn:
             self.s.insert(conn, self.T, user.model_dump())
@@ -319,8 +320,8 @@ class _LocalUserRepo:
         )
 
     def set_status(self, user_id: str, status: str) -> LocalUser | None:
-        if status not in ("active", "disabled"):
-            raise ValueError("status must be active or disabled")
+        if status not in ("active", "disabled", "pending_delivery"):
+            raise ValueError("status must be active, disabled or pending_delivery")
         return self._change(user_id, "local_user.status_changed", {"status": status}, {"status": status})
 
     def consume_recovery_code(self, user_id: str, code_hash: str) -> bool:
@@ -348,7 +349,8 @@ class _SessionRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
-    def create_family(self, user_id: str, realm_id: str, token_hash: str, expires_at: datetime) -> AuthSession:
+    def create_family(self, user_id: str, realm_id: str, token_hash: str, expires_at: datetime,
+                      mfa_verified: bool = False, signing_kid: str | None = None) -> AuthSession:
         sid = _new_id()
         session = AuthSession(
             id=sid,
@@ -358,6 +360,8 @@ class _SessionRepo:
             user_id=user_id,
             realm_id=realm_id,
             current_token_hash=token_hash,
+            mfa_verified=mfa_verified,
+            signing_kid=signing_kid,
             expires_at=expires_at,
         )
         with self.s.write() as conn:
@@ -408,6 +412,21 @@ class _SessionRepo:
             )
             self.s.audit(conn, "auth_session.reuse_detected", "auth_session", stale.id, {"user_id": stale.user_id})
             return "reuse", revoked
+
+    def set_meta(self, family_id: str, mfa_verified: bool | None = None,
+                 signing_kid: str | None = None) -> AuthSession | None:
+        changes: dict[str, Any] = {}
+        if mfa_verified is not None:
+            changes["mfa_verified"] = mfa_verified
+        if signing_kid is not None:
+            changes["signing_kid"] = signing_kid
+        if not changes:
+            return None
+        with self.s.write() as conn:
+            session = self.s.get(conn, self.T, family_id, AuthSession)
+            if session is None or session.status != "active":
+                return None
+            return self.s.update(conn, self.T, session.id, {**changes, "updated_at": _now()}, AuthSession)
 
     def revoke_family(self, family_id: str, reason: str = "logout") -> bool:
         with self.s.write() as conn:
