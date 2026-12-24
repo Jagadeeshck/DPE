@@ -57,6 +57,14 @@ from dpe_store.models import (
     User,
     Workspace,
 )
+from dpe_store.memory_auth import (
+    _LocalUserRepo,
+    _PlatformRealmRepo,
+    _RealmRepo,
+    _RoleMappingRepo,
+    _SessionRepo,
+    _SigningKeyRepo,
+)
 from dpe_store.memory_ext import (
     _AccessGrantRepo,
     _AccessNoticeRepo,
@@ -1253,6 +1261,10 @@ class InMemoryTenantRepository:
         self.triage = _TriageRepo(scope)
         self.access_notices = _AccessNoticeRepo(scope)
         self.webhook_throttle = _WebhookThrottleRepo(scope)
+        self.realms = _RealmRepo(scope)
+        self.role_mappings = _RoleMappingRepo(scope)
+        self.local_users = _LocalUserRepo(scope)
+        self.auth_sessions = _SessionRepo(scope)
 
 
 class _TenantAdminRepo:
@@ -1322,6 +1334,8 @@ class InMemoryPlatformRepository:
         self.tenants = _TenantAdminRepo(data)
         self.users = _UserAdminRepo(data)
         self.dataobs_registrations = _PlatformDataObsRegistrations(data)
+        self.realms = _PlatformRealmRepo(data)
+        self.signing_keys = _SigningKeyRepo(data)
 
 
 class InMemoryRepository:

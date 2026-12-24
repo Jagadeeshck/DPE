@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
-from dpe_store.models import SecretRef, TenantRecord
+from dpe_store.models import SecretRef, TenantRecord, _Record
 AccessModeName = Literal["read", "write"]
 ApprovalKind = Literal["tenant_approver", "data_owner"]
 AccessRequestState = Literal["submitted", "policy_checked", "pending_approval", "approved", "rejected", "granting",
@@ -170,3 +170,97 @@ class WebhookThrottleWindow(TenantRecord):
     registration_id: str
     window_start: datetime
     count: int = Field(ge=0)
+
+
+# Authentication realms (contract 1.9.0) ----------------------------------------------------------------------
+RealmType = Literal["native", "oidc", "jwt"]
+RealmRole = Literal["viewer", "builder", "approver", "admin"]
+LocalUserStatus = Literal["active", "disabled"]
+AuthSessionStatus = Literal["active", "revoked"]
+SigningKeyStatus = Literal["active", "retiring", "retired"]
+REALM_TYPES = frozenset(get_args(RealmType))
+REALM_ROLES = frozenset(get_args(RealmRole))
+NATIVE_LOGIN_MODES = ("enabled", "break_glass_only", "disabled")
+# Config keys that must never hold a raw value. A secret goes in as a SecretRef (``{backend, name, scope}``).
+RAW_SECRET_KEYS = frozenset({"client_secret", "password", "secret", "token", "private_key", "api_key"})
+PLATFORM_SECRET_SCOPE = "platform"
+
+
+def validate_native_login(value: Any) -> str:
+    """Return the tenant setting ``native_login`` (enabled, break_glass_only or disabled). Raises ValueError."""
+    if value not in NATIVE_LOGIN_MODES:
+        raise ValueError("native_login must be enabled, break_glass_only or disabled")
+    return str(value)
+
+
+def native_login_mode(settings: dict[str, Any] | None) -> str:
+    """The tenant's native login policy. Missing means ``enabled``; an invalid stored value fails closed."""
+    value = (settings or {}).get("native_login", "enabled")
+    return value if value in NATIVE_LOGIN_MODES else "disabled"
+
+
+class AuthRealm(TenantRecord):
+    """One realm of an ordered authentication chain. ``tenant_id`` is None for a platform realm (operators).
+    ``config`` holds non-secret settings and ``SecretRef`` dicts only."""
+
+    tenant_id: str | None = None
+    type: RealmType
+    name: str = Field(min_length=1, max_length=128)
+    order: int = Field(default=0, ge=0)
+    enabled: bool = True
+    config: dict[str, Any] = Field(default_factory=dict)
+    updated_at: datetime | None = None
+
+
+class RoleMapping(TenantRecord):
+    name: str = Field(min_length=1, max_length=128)
+    enabled: bool = True
+    roles: list[RealmRole] = Field(min_length=1)
+    rules: dict[str, Any] = Field(default_factory=dict)
+    updated_at: datetime | None = None
+
+
+class LocalUserMfa(BaseModel):
+    """TOTP state. The TOTP secret is a ``SecretRef``; recovery codes are stored only as hashes."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    totp_ref: SecretRef | None = None
+    totp_enrolled: bool = False
+    recovery_hashes: list[str] = Field(default_factory=list)
+
+
+class LocalUser(TenantRecord):
+    username: str = Field(min_length=1, max_length=128)
+    email: str = ""
+    password_hash: str
+    mfa: LocalUserMfa = Field(default_factory=LocalUserMfa)
+    status: LocalUserStatus = "active"
+    failed_attempts: int = Field(default=0, ge=0)
+    locked_until: datetime | None = None
+    must_change_password: bool = False
+    last_login_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class AuthSession(TenantRecord):
+    """A refresh-token family. Only token hashes are stored. ``previous_hashes`` detects reuse after rotation."""
+
+    family_id: str
+    user_id: str
+    realm_id: str
+    current_token_hash: str
+    previous_hashes: list[str] = Field(default_factory=list)
+    status: AuthSessionStatus = "active"
+    expires_at: datetime
+    revoked_reason: str | None = None
+    updated_at: datetime | None = None
+
+
+class SigningKey(_Record):
+    """Platform-level key used to sign DPE-issued tokens. The key material sits behind ``secret_ref``."""
+
+    kid: str = Field(min_length=1, max_length=128)
+    secret_ref: SecretRef
+    status: SigningKeyStatus = "active"
+    not_before: datetime
+    retire_after: datetime | None = None

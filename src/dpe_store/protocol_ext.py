@@ -9,12 +9,17 @@ from dpe_store.models_ext import (
     AccessGrantRecord,
     AccessNotice,
     AccessRequestRecord,
+    AuthRealm,
+    AuthSession,
     ConnectorIntegration,
     ConnectorPluginRecord,
     DataObsRegistration,
+    LocalUser,
     NotificationChannel,
     PlatformResource,
     Remediation,
+    RoleMapping,
+    SigningKey,
     TriageEntry,
 )
 
@@ -140,3 +145,73 @@ class AccessNoticeRepo(Protocol):
 class WebhookThrottleRepo(Protocol):
     def hit(self, registration_id: str, window_start: datetime) -> int | None: ...
     def prune(self, before: datetime) -> int: ...
+
+
+class RealmRepo(Protocol):
+    def create(
+        self, type: str, name: str, config: dict[str, Any] | None = None, enabled: bool = True, order: int | None = None
+    ) -> AuthRealm: ...
+    def get(self, realm_id: str) -> AuthRealm | None: ...
+    def list(self) -> list[AuthRealm]: ...  # by (order, created_at, id)
+    def update(self, realm_id: str, **fields: Any) -> AuthRealm | None: ...  # name, enabled, config, order
+    def delete(self, realm_id: str) -> bool: ...
+    def reorder(self, ids: list[str]) -> bool: ...  # False and no change when an id is not ours
+
+
+class RoleMappingRepo(Protocol):
+    def create(self, name: str, roles: list[str], rules: dict[str, Any], enabled: bool = True) -> RoleMapping: ...
+    def get(self, mapping_id: str) -> RoleMapping | None: ...
+    def list(self) -> list[RoleMapping]: ...
+    def update(self, mapping_id: str, **fields: Any) -> RoleMapping | None: ...  # name, enabled, roles, rules
+    def delete(self, mapping_id: str) -> bool: ...
+
+
+class LocalUserRepo(Protocol):
+    def create(
+        self, username: str, email: str, password_hash: str, must_change_password: bool = False
+    ) -> LocalUser: ...
+    def get(self, user_id: str) -> LocalUser | None: ...
+    def get_by_username(self, username: str) -> LocalUser | None: ...  # case-insensitive
+    def list(self) -> list[LocalUser]: ...
+    def update_password(
+        self, user_id: str, password_hash: str, must_change_password: bool = False
+    ) -> LocalUser | None: ...  # also clears failures and lock
+    def record_failure(self, user_id: str) -> LocalUser | None: ...  # failed_attempts + 1
+    def record_success(self, user_id: str) -> LocalUser | None: ...  # resets failures and lock, sets last_login_at
+    def lock(self, user_id: str, until: datetime) -> LocalUser | None: ...
+    def set_mfa(
+        self, user_id: str, totp_ref: SecretRef | None, totp_enrolled: bool, recovery_hashes: list[str]
+    ) -> LocalUser | None: ...
+    def set_status(self, user_id: str, status: str) -> LocalUser | None: ...
+
+
+class SessionRepo(Protocol):
+    def create_family(self, user_id: str, realm_id: str, token_hash: str, expires_at: datetime) -> AuthSession: ...
+    def get_by_hash(self, token_hash: str) -> AuthSession | None: ...  # current hash only
+    def rotate(self, presented_hash: str, new_hash: str) -> tuple[str, AuthSession | None]:
+        """Result ``ok`` (rotated, session returned), ``reuse`` (an old hash of an active family: the family is
+        revoked, session returned) or ``unknown`` (no active, unexpired family has this hash)."""
+        ...
+
+    def revoke_family(self, family_id: str, reason: str = "logout") -> bool: ...
+    def revoke_user(self, user_id: str, reason: str = "password_changed") -> int: ...
+
+
+class PlatformRealmRepo(Protocol):
+    """Cross-tenant realm access through the platform role. The caller derives the tenant from the record."""
+
+    def find_by_binding(self, issuer: str, audience: str) -> AuthRealm | None: ...  # oidc and jwt realms
+    def list_for_tenant(self, tenant_id: str) -> list[AuthRealm]: ...  # ordered, tenant realms only
+    def list_platform(self) -> list[AuthRealm]: ...
+    def create_platform(
+        self, type: str, name: str, config: dict[str, Any] | None = None, enabled: bool = True, order: int | None = None
+    ) -> AuthRealm: ...
+
+
+class SigningKeyRepo(Protocol):
+    def create(
+        self, kid: str, secret_ref: SecretRef, not_before: datetime, retire_after: datetime | None = None
+    ) -> SigningKey: ...
+    def get_by_kid(self, kid: str) -> SigningKey | None: ...
+    def list(self) -> list[SigningKey]: ...
+    def set_status(self, kid: str, status: str, retire_after: datetime | None = None) -> SigningKey | None: ...

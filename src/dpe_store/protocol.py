@@ -63,10 +63,16 @@ from dpe_store.protocol_ext import (
     ConnectorIntegrationRepo,
     ConnectorPluginRepo,
     DataObsRegistrationRepo,
+    LocalUserRepo,
     NotificationChannelRepo,
     PlatformDataObsRegistrationRepo,
+    PlatformRealmRepo,
     PlatformResourceRepo,
+    RealmRepo,
     RemediationRepo,
+    RoleMappingRepo,
+    SessionRepo,
+    SigningKeyRepo,
     TriageRepo,
     WebhookThrottleRepo,
 )
@@ -129,6 +135,8 @@ class PlatformRepository(Protocol):
     tenants: TenantRepo
     users: UserRepo
     dataobs_registrations: PlatformDataObsRegistrationRepo   # added in 1.5.0
+    realms: PlatformRealmRepo                                # added in 1.9.0
+    signing_keys: SigningKeyRepo                             # added in 1.9.0
 
 
 class WorkspaceRepo(Protocol):
@@ -430,6 +438,10 @@ class TenantRepository(Protocol):
     triage: TriageRepo
     access_notices: AccessNoticeRepo
     webhook_throttle: WebhookThrottleRepo
+    realms: RealmRepo                    # added in 1.9.0
+    role_mappings: RoleMappingRepo
+    local_users: LocalUserRepo
+    auth_sessions: SessionRepo
 
 
 class Repository(Protocol):

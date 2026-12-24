@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.8.0
+- **Version:** 1.9.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -185,6 +185,36 @@ class WebhookThrottleRepo(Protocol):
 ```
 Migration 0008 adds `triage_records` (unique `(tenant_id, incident_id)`, state `reserved|done`), `access_notices`, `webhook_audit_throttle` (unique `(tenant_id, registration_id, window_start)`), the nullable column `access_grants.revoke_requested_at` and the partial unique index `incidents (tenant_id, source_ref) WHERE source_ref IS NOT NULL`. Each new table has `tenant_id NOT NULL`, an index on it and forced RLS. `dpe_app` gets SELECT, INSERT and UPDATE on all three, plus DELETE on `triage_records` (release a reservation) and `webhook_audit_throttle` (prune). The migration fails on a database that already holds two incidents of one tenant with the same `source_ref`; resolve them first.
 Rules: `create_or_get` returns the existing incident with `created=False` when the tenant already has that `source_ref`, and appends `incident.opened` only when it creates. The unique index decides races on PostgreSQL. `claim_selected` returns `None` for a missing, other-tenant or non-`proposed` remediation and appends `remediation.claimed`. `finalize_selected` (audit `remediation.selected`) needs a claimed remediation without a run and raises `InvalidTransitionError` otherwise; `release_claim` (audit `remediation.claim_released`) needs the same state. `mark_selected` is unchanged. `request_revoke` appends `access_grant.revoke_requested` once, returns the grant unchanged when already requested, and raises `InvalidTransitionError` for an `expired` or `revoked` grant; `set_state` also accepts the field `revoke_requested_at`. `triage`, `webhook_throttle` append no audit event and do not check suspension, because they are system bookkeeping (the throttle exists to bound audit writes). `access_notices` writes append no audit event and follow the suspension rule. A missing or other-tenant incident, request, registration or notice returns `None`.
+Added in 1.9.0 (additive, migration 0009): authentication realms. Protocols in `protocol_ext.py`.
+```python
+class TenantRepository(Protocol):
+    realms: RealmRepo; role_mappings: RoleMappingRepo; local_users: LocalUserRepo; auth_sessions: SessionRepo
+class PlatformRepository(Protocol):
+    realms: PlatformRealmRepo; signing_keys: SigningKeyRepo
+class RealmRepo(Protocol):
+    def create(self, type, name, config=None, enabled=True, order=None) -> AuthRealm: ...   # type native|oidc|jwt
+    def get(self, realm_id) -> AuthRealm | None: ...
+    def list(self) -> list[AuthRealm]: ...                      # by (order, created_at, id)
+    def update(self, realm_id, **fields) -> AuthRealm | None: ...   # name, enabled, config, order
+    def delete(self, realm_id) -> bool: ...
+    def reorder(self, ids: list[str]) -> bool: ...              # False and no change when any id is not the tenant's
+class RoleMappingRepo(Protocol):   # create(name, roles, rules, enabled=True), get, list, update(**fields), delete
+class LocalUserRepo(Protocol):     # create, get, get_by_username, list, update_password, record_failure, record_success, lock, set_mfa, set_status
+class SessionRepo(Protocol):
+    def create_family(self, user_id, realm_id, token_hash, expires_at) -> AuthSession: ...
+    def get_by_hash(self, token_hash) -> AuthSession | None: ...            # current hash only
+    def rotate(self, presented_hash, new_hash) -> tuple[str, AuthSession | None]: ...   # "ok" | "reuse" | "unknown"
+    def revoke_family(self, family_id, reason="logout") -> bool: ...
+    def revoke_user(self, user_id, reason="password_changed") -> int: ...
+class PlatformRealmRepo(Protocol):
+    def find_by_binding(self, issuer, audience) -> AuthRealm | None: ...    # oidc and jwt realms of any tenant
+    def list_for_tenant(self, tenant_id) -> list[AuthRealm]: ...
+    def list_platform(self) -> list[AuthRealm]: ...
+    def create_platform(self, type, name, config=None, enabled=True, order=None) -> AuthRealm: ...
+class SigningKeyRepo(Protocol):    # create(kid, secret_ref, not_before, retire_after=None), get_by_kid, list, set_status(kid, status, retire_after=None)
+```
+Migration 0009 adds `auth_realms` (`tenant_id` NULL for a platform realm), `role_mappings`, `local_users`, `auth_sessions` and `auth_signing_keys` (platform only, no `tenant_id`). Tables with `tenant_id` have an index, forced RLS and `tenant_isolation`. `dpe_app` has SELECT, INSERT, UPDATE, DELETE on `auth_realms` and `role_mappings`, and SELECT, INSERT, UPDATE on `local_users` and `auth_sessions`. `dpe_platform` has the `platform_access` policy on `auth_realms` and `auth_signing_keys`. Unique: realm name per tenant and per platform (case-insensitive), `(lower(config->>'issuer'), config->>'audience')` across all oidc and jwt realms, role mapping name per tenant, username per tenant (case-insensitive), session `family_id`, signing `kid`. The migration copies tenant settings `oidc_issuer`, `oidc_audience`, `idp_groups_claim` and `idp_group_roles` into an `oidc-migrated` realm and `oidc-migrated-<role>` mappings (skipped when the binding is already taken).
+Rules: a missing or other-tenant id returns `None` or `False`, `reorder` included. A second oidc or jwt realm with a bound `(issuer, audience)` (issuer compared case-insensitively) raises `ConflictError("realm binding already in use")`, which names no tenant. A duplicate realm, mapping or username raises `ConflictError`. Realm `config` holds `SecretRef` dicts only: a key such as `client_secret` with a non-reference value raises `ValueError`, and a reference whose scope is not the tenant (`platform` for platform realms and signing keys) raises `StoreError`. `roles` must be a non-empty list of viewer, builder, approver or admin (`ValueError`). Audit events: `auth_realm.created|updated|deleted|reordered`, `role_mapping.created|updated|deleted`, `local_user.created|password_changed|login_failed|login_succeeded|locked|mfa_changed|status_changed`, `auth_session.created|revoked|user_revoked|reuse_detected`. Metadata never holds hashes, passwords or recovery codes. `rotate` appends no event on success (routine); on `reuse` it revokes the whole family (`revoked_reason` `reuse`) and appends one. Platform realm and signing key writes append no event (no tenant chain). Writes of a suspended tenant raise `TenantSuspendedError`. The tenant setting `native_login` (`enabled`, `break_glass_only`, `disabled`; default `enabled`) is validated by `validate_native_login` and read by `native_login_mode` in `models_ext.py`.
 ## Invariants
 
 1. Every row of every tenant-scoped table carries `tenant_id`. Every query made through `TenantRepository` filters by `ctx.tenant_id`.
@@ -226,3 +256,4 @@ See `README.md` common rules. Additionally:
 - 1.7.0: add `triage`, `access_notices` and `webhook_throttle`; `IncidentRepo.get_by_source_ref` and `create_or_get`; `RemediationRepo.claim_selected`, `finalize_selected` and `release_claim`; `AccessGrantRepo.request_revoke` and `AccessGrantRecord.revoke_requested_at`; migration 0008 (unique `(tenant_id, source_ref)` on incidents).
 - 1.7.1: `UserRepo.get_by_subject(idp_subject)` returns the first user with that IdP subject (platform access only, used by `GET /v1/me` to find the memberships of an OIDC caller). No schema change.
 - 1.8.0: `StateBackendRepo.replace(environment_id, strategy, config)` changes the one backend of an environment in place (status back to `pending`, `verified_at` cleared, audit `state_backend.replaced`), returns `None` for a missing or other-tenant environment and raises `ConflictError` when there is no backend. No schema change.
+- 1.9.0: add authentication realms: `realms`, `role_mappings`, `local_users`, `auth_sessions` on the tenant repository, `realms` and `signing_keys` on the platform repository, and migration 0009.

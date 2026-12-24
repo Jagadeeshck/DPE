@@ -68,6 +68,14 @@ from dpe_store.models import (
     User,
     Workspace,
 )
+from dpe_store.postgres_auth import (
+    _LocalUserRepo,
+    _PlatformRealmRepo,
+    _RealmRepo,
+    _RoleMappingRepo,
+    _SessionRepo,
+    _SigningKeyRepo,
+)
 from dpe_store.postgres_ext import (
     _AccessGrantRepo,
     _AccessNoticeRepo,
@@ -97,7 +105,8 @@ _JSON_COLUMNS = frozenset({"settings", "labels", "components", "constraints", "o
                            "input", "output", "scope", "policy_results", "plan_preview", "approvals", "granted_scope",
                            "statements", "manifest", "config", "events", "blueprint_diff", "admin_ref", "fields",
                            "allowed_windows", "ordered_environment_ids", "environment_ids", "details", "content",
-                           "cause_kinds", "actions", "pending_decisions"})
+                           "cause_kinds", "actions", "pending_decisions", "roles", "rules", "mfa",
+                           "previous_hashes"})
 # Column names that are jsonb only in some tables. ``summary`` is jsonb in drift_findings but text in remediations.
 _TABLE_JSON_COLUMNS: dict[str, frozenset[str]] = {"drift_findings": frozenset({"summary"})}
 
@@ -1466,6 +1475,10 @@ class PostgresTenantRepository:
         self.triage = _TriageRepo(scope)
         self.access_notices = _AccessNoticeRepo(scope)
         self.webhook_throttle = _WebhookThrottleRepo(scope)
+        self.realms = _RealmRepo(scope)
+        self.role_mappings = _RoleMappingRepo(scope)
+        self.local_users = _LocalUserRepo(scope)
+        self.auth_sessions = _SessionRepo(scope)
 
 
 class _TenantAdminRepo:
@@ -1563,3 +1576,5 @@ class PostgresPlatformRepository:
         self.tenants = _TenantAdminRepo(repo)
         self.users = _UserAdminRepo(repo)
         self.dataobs_registrations = _PlatformDataObsRegistrations(repo)
+        self.realms = _PlatformRealmRepo(repo)
+        self.signing_keys = _SigningKeyRepo(repo)

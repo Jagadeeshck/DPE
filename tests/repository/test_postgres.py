@@ -266,3 +266,63 @@ def test_database_rejects_duplicate_incident_source_ref_per_tenant(pg):
     with pytest.raises(DBAPIError, match="ux_incidents_tenant_source_ref"):
         t.incidents.create("low", "two", source_ref="same")
     assert len(t.incidents.list()) == 1
+
+
+def test_migration_0009_copies_tenant_oidc_settings_into_realms(postgres_url):
+    """0009 upgrades from 0008: a tenant with oidc settings gets a realm and role mappings, a duplicate binding is
+    skipped, a tenant without settings gets nothing, and the new tables have forced RLS."""
+    import json
+    from dpe_store.migrate import downgrade, upgrade
+
+    url = make_url(postgres_url)
+    name = f"dpe_mig_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(url.set(drivername="postgresql+pg8000"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    try:
+        target = url.set(database=name).render_as_string(hide_password=False)
+        upgrade(target, "0008")
+        engine = create_engine(url.set(drivername="postgresql+pg8000", database=name))
+        settings = {
+            "oidc_issuer": "https://Idp.Example.test",
+            "oidc_audience": "dpe-api",
+            "idp_groups_claim": "grp",
+            "idp_group_roles": {"ops": "builder", "admins": "admin", "more-admins": "admin", "x": "bogus"},
+        }
+        tenants = [
+            (str(uuid.uuid4()), "with-oidc", settings),
+            (str(uuid.uuid4()), "duplicate", settings),
+            (str(uuid.uuid4()), "plain", {}),
+        ]
+        with engine.begin() as conn:
+            for position, (tid, tname, tsettings) in enumerate(tenants):
+                conn.execute(
+                    text(
+                        "INSERT INTO tenants (id, name, status, settings, created_at) VALUES "
+                        "(:i, :n, 'active', CAST(:s AS jsonb), now() + (:o || ' seconds')::interval)"
+                    ),
+                    {"i": tid, "n": tname, "s": json.dumps(tsettings), "o": str(position)},
+                )
+        upgrade(target)
+        with engine.connect() as conn:
+            realms = conn.execute(text("SELECT tenant_id::text, type, name, config FROM auth_realms")).all()
+            mappings = conn.execute(
+                text("SELECT tenant_id::text, name, roles, rules FROM role_mappings " "ORDER BY name")
+            ).all()
+            rls = {r[0] for r in conn.execute(text("SELECT relname FROM pg_class WHERE relforcerowsecurity"))}
+            heads = conn.execute(text("SELECT version_num FROM alembic_version")).all()
+        engine.dispose()
+        assert [(r[0], r[1], r[2]) for r in realms] == [(tenants[0][0], "oidc", "oidc-migrated")]
+        assert realms[0][3] == {"issuer": "https://Idp.Example.test", "audience": "dpe-api", "groups_claim": "grp"}
+        assert [(m[0], m[1], m[2]) for m in mappings] == [
+            (tenants[0][0], "oidc-migrated-admin", ["admin"]),
+            (tenants[0][0], "oidc-migrated-builder", ["builder"]),
+        ]
+        assert mappings[0][3] == {"field": {"name": "claims.grp", "any_of": ["admins", "more-admins"]}}
+        assert {"auth_realms", "role_mappings", "local_users", "auth_sessions", "auth_signing_keys"} <= rls
+        assert [h[0] for h in heads] == ["0009"]
+        downgrade(target, "0008")
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
