@@ -1,5 +1,4 @@
 from __future__ import annotations
-import pytest
 from dpe_api.routes_observability import get_version_status
 from dpe_obs.version import evaluate_versions
 from dpe_providers import default_registry
