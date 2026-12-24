@@ -85,6 +85,20 @@ variables, which you keep in your own version control without secret values.
 To restore: stop the API and workers, restore the dump into the database, run migrations to head, start the workers,
 then start the API. Check runs that were `running` at the time of the backup and treat them as `needs_review`.
 
+## Bundled Elasticsearch and Kibana (pilot only)
+Applies only when the pilot bundled cluster is installed. A customer-supplied cluster is backed up by its owner.
+### Backup and snapshot
+1. Register a snapshot repository on a mounted volume (`path.repo`) or object storage, then take a snapshot on a schedule
+   (at least daily) with a snapshot lifecycle policy. Use the DPE API key's owner or the `elastic` user from your password manager.
+2. Also back up the data volume (`dpe-es-data` in compose, the Elasticsearch PersistentVolumeClaim in Kubernetes, `/var/lib/elasticsearch` on a VM) while the node is stopped.
+3. Restore test once before the pilot: restore the latest snapshot into a scratch cluster and check that `dataobs-<tenant>-*` data streams and the Kibana saved objects are there.
+### Trial expiry
+After 30 days the license falls back to Basic. Alerting, SLO and anomaly detection turn off, `GET /v1/observability/status` shows `license_expired` or `license_basic` in `capability_reasons`, and the console shows a banner. Data and dashboards stay. Move to a cluster with a subscription (external mode) or accept the reduced features. Do not try to restart the trial.
+### Credential rotation
+Rotate the bundled `elastic` and `kibana_system` passwords and the DPE API key by deleting the generated credentials and re-running the install step (compose: remove the `dpe-es-secrets` and `dpe-elastic-creds` volumes and run the profile again; Helm: delete the credential Secrets and upgrade; VM: delete the `.cred` files and re-run the play). Check `GET /v1/observability/status` is `ok`.
+Kibana signal token (per tenant): write a new value behind the tenant's `kibana-signal-token` secret, then run `python -m dpe_obs.setup_cli --tenant-id <id> --rules`. Until then Kibana sends the old token and DPE returns 401.
+### Recovering a bundled node
+If the node does not start, check disk space, `vm.max_map_count` and the heap setting first. If the data is damaged, stop Elasticsearch, restore the data volume or the latest snapshot, start it, then run `python -m dpe_obs.setup_cli --tenant-id <id> --rules` for each tenant. Telemetry sent while the node was down is lost unless the collector queue held it.
 ## Log locations
 
 DPE processes log to standard output and standard error. Where that ends up depends on the mode.
@@ -166,6 +180,7 @@ After each rotation, run the check named in the last column.
 | DPE database password | Change the role's password in PostgreSQL, update the secret that supplies `DPE_DATABASE_URL`, restart API and workers | `GET /readyz` |
 | Static API tokens (`DPE_API_USERS`) | Issue new tokens (stored hashed), update the setting, restart the API, remove old tokens | Old token returns 401 |
 | OIDC client settings | Rotate in the identity provider. The console client is public, so no client secret exists. If you change the audience, update the tenant's `oidc_audience` | Sign in, `GET /v1/me` |
+| Bundled Elasticsearch passwords, DPE API key and Kibana signal token | See "Bundled Elasticsearch and Kibana (pilot only)" | `GET /v1/observability/status` is `ok` |
 | Elasticsearch service credential | Create a new key, update the `SecretRef` target, delete the old key | `GET /v1/observability/status` is `ok` |
 | Webhook HMAC secret (per tenant) | Update the secret behind the tenant's `SecretRef` and the sender's configuration in the same window | Send a signed test event. A bad signature must return 401 |
 | ServiceNow, Snowflake and notification credentials | Update the secret behind each `SecretRef` | Use the integration's test action |

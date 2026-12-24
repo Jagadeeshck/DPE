@@ -393,6 +393,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.6 AWS pilot enablement code
     - AWS Secrets Manager backend, role-assumption credential issuer, account identity verification in preflight and worker-side verification, state-backend routes, queue-backed plan to apply path and `python -m dpe_worker`
     - _Requirements: 4, 8, 17_
+  - [x] 22.7 Bundled Elasticsearch and Kibana for the pilot (trial license)
+    - Single-node Elasticsearch and Kibana 9.6.0 (official images and packages pinned by digest or sha512) in Helm (`values-pilot.yaml`), compose (`bundled-elastic` profile) and Ansible (`dpe_elastic` role) with TLS and authentication, explicit trial start, license detection in `GET /v1/observability/status`, license-aware capabilities and console notice, post-apply resource registration and default rules, separate Kibana signal token, install, pilot and runbook docs. Production uses customer endpoints.
+    - _Requirements: 9.14 to 9.20_
   - [x] 22.10 Pilot fixes from wave-3 reviews
     - Governance reconcile from the worker and the scheduled tick (queue mode), log scrubbing on every logger with scrubbed tracebacks, one `DPE_DEV_MODE` parser, governed state-backend replace route, verification session names with tenant and verification id, secret-namespace tests on the notification channel and DataObs routes, isolation tests on PostgreSQL, OTel review test gaps
     - _Requirements: 4, 8, 17, 18_

@@ -114,3 +114,16 @@ docker compose --env-file .env --env-file bundled-elastic.env --profile bundled-
   Memory limits: `DPE_ES_MEM_LIMIT` (2g), `DPE_ES_HEAP` (1g), `DPE_KIBANA_MEM_LIMIT` (1536m).
 - The Linux host needs `vm.max_map_count >= 1048576` (`sysctl -w vm.max_map_count=1048576`, persist it in `/etc/sysctl.d`).
 - Check it with `deploy/compose/smoke-elastic.sh` (pulls the images, needs about 4 GB of free memory).
+- **Credentials:** the elastic password and API key live in the `dpe-es-secrets` and `dpe-elastic-creds` volumes. Read the elastic password
+  without logging it: `docker run --rm -v <project>_dpe-es-secrets:/s:ro busybox cat /s/elastic-password`, piped straight into your
+  password manager. Never `echo` it, paste it into a ticket or keep it in shell history. The volume name carries the compose project prefix.
+- **TLS CA:** the generated CA is `ca.crt` in the `dpe-elastic-creds` volume. DPE reads it through `DPE_ELASTICSEARCH_CA_BUNDLE`.
+  For your own CA in external mode, mount it and set the same variable.
+- **External mode (production):** do not use the profile or `bundled-elastic.env`. Set `DPE_ELASTICSEARCH_MODE=external`,
+  `DPE_ELASTICSEARCH_URL`, `DPE_KIBANA_URL`, `DPE_ELASTICSEARCH_CA_BUNDLE` (if private CA) and the API key file or env var. The DPE
+  settings are the same as in bundled mode.
+- **License renewal:** the trial runs 30 days and cannot be restarted on the same cluster. To continue, connect a production
+  cluster that has a subscription (external mode), or let the cluster fall back to the free Basic license. On Basic, alerting,
+  SLO and anomaly detection turn off and `GET /v1/observability/status` shows why in `capability_reasons`. Stored data stays.
+- **Kibana signal token:** to rotate it, write a new value into the tenant's `kibana-signal-token` secret, then run
+  `python -m dpe_obs.setup_cli --tenant-id <id> --rules` (needs `DPE_PUBLIC_URL`). Until then Kibana sends the old token and DPE returns 401.

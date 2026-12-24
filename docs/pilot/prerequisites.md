@@ -68,10 +68,13 @@ pilot:
 
 ## 4. Elasticsearch and Kibana 9.6
 
-- [ ] An Elasticsearch cluster and Kibana at version **9.6 or later** that the DPE host can reach. A version below 9.6
-      is reported as `unsupported_version`.
-- [ ] A service credential for DPE with the least privilege needed to manage `dataobs-<tenant>-*` style tenant indices
-      and read them. Store it as a `SecretRef`, not in a file.
+- [ ] Either the **bundled pilot cluster** (no cluster needed: Helm `values-pilot.yaml`, compose profile `bundled-elastic`, or
+      Ansible `dpe_elasticsearch_mode: bundled`; see the install guides) or, as the alternative, your own Elasticsearch and
+      Kibana at version **9.6 or later** that the DPE host can reach (external mode). A version below 9.6 is reported as
+      `unsupported_version`.
+- [ ] Bundled only: you accept Elastic's trial terms and set the trial flag yourself. The bundled cluster is for the pilot only.
+- [ ] External only: a service credential for DPE with the least privilege needed to manage `dataobs-<tenant>-*` style tenant
+      indices and read them. Store it as a `SecretRef`, not in a file.
 - [ ] A second, separate tenant (or the validation tenant) to prove isolation in
       [validation-checklist.md](validation-checklist.md).
 - [ ] `DPE_OBSERVABILITY_BACKEND=elasticsearch` (the default).

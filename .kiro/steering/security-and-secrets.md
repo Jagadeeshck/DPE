@@ -30,4 +30,5 @@ inclusion: always
 - Validate input at API boundaries. Use parameterized queries. No string-built SQL or Elasticsearch queries from user input.
 - Cloud networking defaults to private access.
 - Webhooks verify an HMAC signature using a per-tenant secret reference. Invalid signature returns 401 and writes a security audit event.
+- **Accepted exception (Kibana alert signal):** Kibana connectors cannot sign each request, so `POST /v1/hooks/kibana/alerts` uses a per-tenant static token over TLS, from its own SecretRef (separate from the HMAC registration secret), compared in constant time, throttled and audited. The payload is never trusted: DPE pulls the alerts through the tenant-scoped gateway. All other webhooks keep HMAC signatures.
 - Do not run `terraform apply` or `destroy` against real accounts from an agent session.

@@ -10,7 +10,9 @@ THIRD_PARTY_LICENSES.md.
 
 DPE integrates with, but does not include, the following products, which are
 governed by their own terms:
-- Elasticsearch and Kibana (Elastic N.V.)
+- Elasticsearch and Kibana (Elastic N.V.). For the pilot, DPE can start the
+  official, unmodified Elastic 9.6.0 images or packages by reference. See
+  THIRD_PARTY_LICENSES.md. DPE does not rebuild or re-host them.
 - Terraform (HashiCorp) and OpenTofu (Linux Foundation)
 - Snowflake (Snowflake Inc.)
 - ServiceNow (ServiceNow, Inc.)

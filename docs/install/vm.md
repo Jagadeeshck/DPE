@@ -150,3 +150,15 @@ same host before DPE. Production uses `external` (the default) with your own end
   terms). The play prints `STARTING 30-DAY ELASTIC TRIAL LICENSE`. The default is `false`.
 - In bundled mode do not set `DPE_ELASTICSEARCH_MODE`, `DPE_ELASTICSEARCH_URL`, `DPE_KIBANA_URL` or `DPE_ELASTICSEARCH_CA_BUNDLE` in `dpe_settings`.
   Set `DPE_PUBLIC_URL` (https) there for the Kibana alert webhook.
+- **Sizing:** one node on the same host: 4 GB of memory and 20 GB free under `/var/lib` at least, heap `dpe_elastic_heap` (1g by default, at most half of the Elasticsearch memory), `vm.max_map_count=1048576` (set by the role). No replicas and no high availability.
+- **TLS CA:** the generated CA is stored encrypted at `/etc/dpe/credentials/dpe-es-ca.cred`. For your own CA in external mode
+  set `DPE_ELASTICSEARCH_CA_BUNDLE` in `dpe_settings` to a file path.
+- **Reading credentials:** the `.cred` files are decrypted only by systemd for the DPE units. Use `systemd-creds decrypt <file> -`
+  piped into your password manager, never into a log.
+- **External mode (production):** leave `dpe_elasticsearch_mode: external` and set `DPE_ELASTICSEARCH_URL`, `DPE_KIBANA_URL`,
+  `DPE_ELASTICSEARCH_CA_BUNDLE` and the API key file in `dpe_settings`.
+- **License renewal:** the trial runs 30 days and cannot be restarted on the same cluster. Connect a production cluster with a
+  subscription (external mode), or let the cluster fall back to the free Basic license. On Basic, alerting, SLO and anomaly
+  detection turn off (see `capability_reasons` in `GET /v1/observability/status`). Data stays.
+- **Kibana signal token:** write a new value into the tenant's `kibana-signal-token` secret, then run
+  `python -m dpe_obs.setup_cli --tenant-id <id> --rules` as the DPE service user. Until then DPE returns 401 to Kibana's alerts.

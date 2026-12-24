@@ -73,3 +73,11 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | Puppet | Apache-2.0 |
 | OpenTelemetry Collector | Apache-2.0 |
 | Gitleaks | MIT |
+## Bundled pilot observability stack (by reference)
+DPE does not contain, rebuild or re-host these components. The install modes pull Elastic's official, unmodified artifacts, pinned by version and digest or sha512, only when the pilot bundled mode is turned on. Production uses customer-supplied endpoints. The default distribution is licensed under the Elastic License 2.0 (ELv2) and Elastic's subscription terms. The pilot starts Elastic's 30-day trial license, once per cluster, when the operator sets the trial flag; afterwards the cluster needs a subscription or falls back to the free Basic license. Nothing in DPE grants rights to these products.
+| Component | Version | Pinned artifact | License |
+|---|---|---|---|
+| Elasticsearch (container) | 9.6.0 | `docker.elastic.co/elasticsearch/elasticsearch:9.6.0@sha256:af6b869f3145a0f58406a780a6a212e50f54ab52f7eee94b402790d45858cb17` | Elastic License 2.0 (trial license while active) |
+| Kibana (container) | 9.6.0 | `docker.elastic.co/kibana/kibana:9.6.0@sha256:3f5058edf5156bd99aa0c0fb0dac50a662f46e87b56fbbc64a98aa4b21a1e3d4` | Elastic License 2.0 (trial license while active) |
+| Elasticsearch (`.deb`, `.rpm`) | 9.6.0 | `https://artifacts.elastic.co/downloads/elasticsearch/` packages, sha512 pinned in `ansible/roles/dpe_elastic/defaults/main.yml` | Elastic License 2.0 |
+| Kibana (`.deb`, `.rpm`) | 9.6.0 | `https://artifacts.elastic.co/downloads/kibana/` packages, sha512 pinned in `ansible/roles/dpe_elastic/defaults/main.yml` | Elastic License 2.0 |

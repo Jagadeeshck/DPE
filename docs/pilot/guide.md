@@ -157,7 +157,9 @@ Confirm in the AWS console (read only) that the resources exist and carry the ta
 
 - Console: open the Observability pages. Resource health, metrics, logs and traces appear for the environment. With the
   Elasticsearch backend, data quality, lineage and pipeline views are hidden with a note. They arrive with DataObs.
-- API: `GET /v1/observability/status` should show `backend: elasticsearch`, your cluster version and `status: ok`.
+- API: `GET /v1/observability/status` should show `backend: elasticsearch`, your cluster version and `status: ok`. With the
+  bundled cluster it also shows `mode: bundled`, `pilot_only: true` and the license (`trial`, `active`, expiry date).
+  After an apply, DPE registers the resources and creates the default alert rules for the tenant.
 - Kibana: open the tenant's Kibana space. Confirm the tenant index pattern shows data and that you see no other
   tenant's indices. Confirm a Kibana alert rule exists and points at the signed DPE incident webhook.
 

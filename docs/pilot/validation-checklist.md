@@ -67,6 +67,9 @@ Date: ____  Tester: ____  DPE build: `0.1.0-pilot` / commit ____  AWS account (l
 | 5.5 | A Kibana alert rule fires and creates an incident through the signed webhook | [ ] | [ ] | |
 | 5.6 | A webhook with a bad signature returns 401 and writes a security audit event | [ ] | [ ] | |
 | 5.7 | Data quality, lineage and pipeline views are hidden with a note | [ ] | [ ] | |
+| 5.8 | `GET /v1/observability/status` shows the license: `type`, `status` and `expires_at` (bundled: `trial`, `active`) | [ ] | [ ] | |
+| 5.9 | After an apply, the tenant's default alert rules exist in its Kibana space (or run `python -m dpe_obs.setup_cli --tenant-id <id> --rules`) | [ ] | [ ] | |
+| 5.10 | On a Basic or expired license, `capability_reasons` names `license_basic` or `license_expired` and the console shows the notice | [ ] | [ ] | |
 
 ## 6. Drift
 

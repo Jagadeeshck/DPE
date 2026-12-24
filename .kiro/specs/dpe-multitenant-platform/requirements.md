@@ -212,6 +212,13 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 11. THE Observability_Integration SHALL support Elasticsearch and Kibana 9.6 used directly as the Observability_Backend, and SHALL use it for the Pilot_Release.
 12. WHEN DataObs is added, THE Observability_Integration SHALL place it behind the same Observability_Gateway and tenant-scoped index patterns, so no telemetry migration and no Frontend change is needed.
 13. WHILE the Observability_Backend is Elasticsearch used directly, THE Frontend SHALL hide the data quality, lineage and pipeline views and SHALL state that they arrive with DataObs.
+14. WHERE bundled mode is selected for the Pilot_Release, THE Platform SHALL provide a single-node Elasticsearch and Kibana 9.6 in each of the Kubernetes, single-host and VM install modes, with TLS and authentication enabled and no anonymous access.
+15. THE Platform SHALL start the Elastic trial license only on explicit operator action, and SHALL NOT start it by default.
+16. THE Observability_Gateway status SHALL report the license type, status and expiry date.
+17. THE Observability_Gateway SHALL enable alerting, SLO and anomaly capabilities only when both the Elasticsearch version and the license allow them, and SHALL report the reason for each disabled capability.
+18. IF the license expires or is Basic, THEN THE Platform SHALL degrade gracefully: disable the dependent capabilities, show a notice in the Frontend, keep stored data and not fail Deployment_Runs.
+19. THE Platform SHALL use customer-supplied Elasticsearch and Kibana endpoints in production, and SHALL mark the bundled cluster as pilot only.
+20. THE Platform SHALL use only official Elastic images and packages, pinned by version and digest or checksum, and SHALL NOT rebuild or re-host them.
 
 ### Requirement 10: Agent Layer
 

@@ -17,7 +17,7 @@ Example files are in `examples/pilot/aws/`:
 - `bootstrap.tfvars.example`: variables for the state bootstrap module.
 - `iam/trust-policy.json` and `iam/permissions-policy.json`: the role DPE assumes.
 
-Scope of the pilot: AWS is the pilot cloud. Observability uses Elasticsearch and Kibana 9.6 directly (DataObs comes
+Scope of the pilot: AWS is the pilot cloud. Observability uses Elasticsearch and Kibana 9.6 directly, bundled for the pilot or your own cluster (DataObs comes
 later). Use a sandbox account, never production. Azure, GCP, VMware, IBM Cloud and Oracle Cloud follow after the pilot
 in that order. See [../release/0.1.0-pilot.md](../release/0.1.0-pilot.md).
 

@@ -98,3 +98,14 @@ helm install dpe helm/dpe -f helm/dpe/values-pilot.yaml --set database.existingS
 - NetworkPolicies allow only DPE pods to reach Elasticsearch 9200 and Kibana 5601. Kibana may also call HTTPS (for the alert webhook to `publicUrl`).
   Open Kibana with `kubectl port-forward svc/<release>-kibana 5601:5601`.
 - `publicUrl` (default `https://<ingress.host>` when ingress is on) is the console URL that Kibana alerts call. It must be https.
+- **TLS CA:** the generated CA is in the `<release>-es-certs` Secret and in `<release>-es-api-key`. DPE reads it through
+  `DPE_ELASTICSEARCH_CA_BUNDLE`. In external mode set `elasticsearch.external.caSecret` (and `caSecretKey`) to a Secret holding your own CA.
+- **Sizing:** one node, 2 GiB memory limit and 1 GiB heap for Elasticsearch, 1.5 GiB limit for Kibana, and a data volume of `elasticsearch.bundled.persistence.size` (30Gi). No replicas and no high availability.
+- **Credentials without logging:** pipe the `kubectl get secret ... | base64 -d` output into your password manager. Do not run it in a shared terminal log.
+- **External mode (production):** `elasticsearch.mode: external` with `elasticsearch.external.url`, `kibanaUrl`, `caSecret` and `apiKeySecret`.
+  DPE settings are the same as in bundled mode.
+- **License renewal:** the trial runs 30 days and cannot be restarted on the same cluster. Connect a production cluster with a
+  subscription (external mode), or let the cluster fall back to the free Basic license. On Basic, alerting, SLO and anomaly
+  detection turn off (see `capability_reasons` in `GET /v1/observability/status`). Data stays.
+- **Kibana signal token:** write a new value into the tenant's `kibana-signal-token` secret, then run
+  `python -m dpe_obs.setup_cli --tenant-id <id> --rules` from the API pod. Until then DPE returns 401 to Kibana's alerts.
