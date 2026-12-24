@@ -203,7 +203,6 @@ class LoginService:
         except AuthFailure:
             self._note_failure(tenant, key, address, user)
             raise
-        self.s.throttle.record_success(key, address)
         return result
 
     def _check_credentials(self, tenant: Any, repo: Any, user: Any | None, identifier: str, password: str,
@@ -271,7 +270,7 @@ class LoginService:
             if role_requires_mfa(tenant, role) or user.mfa.totp_enrolled:
                 step = "mfa_required" if user.mfa.totp_enrolled else "mfa_enrol"
                 return {"step": step, "mfa_token": self._pending_token(tenant, user, realm.name, platform)}
-            return self._complete(tenant, user, realm, platform, mfa_verified=False)
+            return self._complete(tenant, user, realm, platform, mfa_verified=False, address=address)
         except TenantSuspendedError:
             raise AuthFailure() from None
 
@@ -308,7 +307,10 @@ class LoginService:
             raise AuthFailure()
         return tenant, user, str(claims.get("realm", NATIVE_REALM_NAME)), platform
 
-    def _complete(self, tenant: Any, user: Any, realm: Any, platform: bool, mfa_verified: bool) -> dict[str, Any]:
+    def _complete(self, tenant: Any, user: Any, realm: Any, platform: bool, mfa_verified: bool,
+                  address: str = "-") -> dict[str, Any]:
+        # Counters reset only after the full sign-in, so a correct password never clears second-factor failures.
+        self.s.throttle.record_success(self.account_key(tenant, user, ""), address)
         repo = self._tenant_repo(tenant, user.id)
         repo.local_users.record_success(user.id)
         refresh = new_refresh_token(tenant.id, platform)
@@ -394,7 +396,7 @@ class LoginService:
                     self._count_failure(tenant, user, realm_name, "bad_mfa_code", address)
                     raise AuthFailure()
             body = self._complete(tenant, self._tenant_repo(tenant).local_users.get(user.id), realm, platform,
-                                  mfa_verified=True)
+                                  mfa_verified=True, address=address)
         except TenantSuspendedError:
             raise AuthFailure() from None
         if recovery_codes is not None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 import pyotp
 from auth_world import aw  # noqa: F401
 
@@ -110,3 +111,17 @@ def test_optional_mfa_for_a_non_admin_with_a_session(aw):
     assert aw.client.post("/v1/auth/mfa/enroll", json={}, headers=aw.bearer(body)).status_code == 409
     assert aw.login("ta", user.username, password).json()["step"] == "mfa_required"
     assert aw.client.post("/v1/auth/mfa/enroll", json={}).status_code == 401
+def test_a_correct_password_does_not_reset_second_factor_failures(aw):
+    aw.new_tenant("ta")
+    admin, password = aw.make_user("ta", role="admin")
+    _enrol(aw, "ta", admin, password)
+    step = aw.login("ta", admin.username, password).json()
+    for _ in range(5):
+        assert aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": step["mfa_token"], "code": "000000"}).status_code == 401
+    # wait out the 1 s delay in real time (moving the test clock would make the new step token "not yet valid")
+    time.sleep(1.2)
+    again = aw.login("ta", admin.username, password).json()  # correct password, new login
+    assert again["step"] == "mfa_required"
+    assert aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": again["mfa_token"], "code": "000000"}).status_code == 401
+    slowed = aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": again["mfa_token"], "code": "000000"})
+    assert slowed.status_code == 429

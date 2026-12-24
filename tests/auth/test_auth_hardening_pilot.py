@@ -306,6 +306,7 @@ def test_a_throttled_attempt_answers_429_the_same_for_known_and_unknown_accounts
     mem.new_tenant("ta")
     user, _ = mem.make_user("ta", role="viewer")
     mem.services.limiter.limit = 10_000
+    mem.services.throttle = AccountThrottle(clock=lambda: 0.0)  # frozen: a slow host cannot let the delay expire
     for name in (user.username, "no-such-user"):
         for _ in range(AccountThrottle.SOURCE_FREE):
             assert mem.login("ta", name, "wrong-password-xyz").status_code == 401
