@@ -26,7 +26,7 @@ from dpe_api.incidents.notify import NotificationService, get_notification_servi
 from dpe_api.incidents.webhook import (
     INVALID_SIGNATURE_WINDOW_SECONDS, REGISTRATION_HEADER, _audit_invalid_signature, _read_body,
 )
-from dpe_obs.alerts import DegradedAlertSource, KibanaAlert, valid_rule_id
+from dpe_obs.alerts import DegradedAlertSource, KibanaAlert, alert_source_from_environment, valid_rule_id
 from dpe_obs.models import GatewayResult
 from dpe_store import StoreError
 from dpe_store.models import IncidentState
@@ -45,9 +45,13 @@ class AlertSource(Protocol):
     def alerts(self, ctx: TenantContext, rule_id: str | None, since: datetime) -> GatewayResult[list[KibanaAlert]]:
         ...
 _default_source = DegradedAlertSource()
+_environment_source: dict[str, AlertSource | None] = {}
 def get_alert_source() -> AlertSource:
-    """Tests and deployments override this with a ``KibanaAlertSource`` on a real or fake Elasticsearch client."""
-    return _default_source
+    """A ``KibanaAlertSource`` on the Elasticsearch named by ``DPE_ELASTICSEARCH_URL`` when the backend is
+    ``elasticsearch``; otherwise the degraded source, which never invents alerts. Tests override this dependency."""
+    if "source" not in _environment_source:
+        _environment_source["source"] = alert_source_from_environment()
+    return _environment_source["source"] or _default_source
 class AlertSignal(BaseModel):
     model_config = ConfigDict(extra="ignore")
     rule_id: str = Field(min_length=1, max_length=128)

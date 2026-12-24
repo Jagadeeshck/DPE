@@ -5,9 +5,11 @@ gateway (``dataobs``) and writes to the same ``dataobs-{tenant}-*`` indices.
 """
 from __future__ import annotations
 import os
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 from dpe.tenancy import TenantContext
-from dpe_obs.registration import RegistrationResult, ResourceRegistration
+from dpe_obs.registration import (
+    DataObsRegistrationClient, RegistrationResult, RegistrationTransport, ResourceRegistration,
+)
 from dpe_obs.version import VersionStatus
 BACKENDS = ("elasticsearch", "dataobs")
 DEFAULT_BACKEND = "elasticsearch"
@@ -23,6 +25,20 @@ def observability_backend(environ: Mapping[str, str] | None = None) -> str:
     if value not in BACKENDS:
         raise ValueError(f"{SETTING} must be one of {', '.join(BACKENDS)}")
     return value
+def build_backend(environ: Mapping[str, str] | None = None, resources_for: Callable[[TenantContext], Any] | None = None,
+                  dataobs_transport: RegistrationTransport | None = None) -> ObservabilityBackend | None:
+    """The backend chosen by ``DPE_OBSERVABILITY_BACKEND``. ``elasticsearch`` needs ``resources_for`` (the tenant's
+    Platform_Resource repository) and https URLs for Elasticsearch and Kibana; ``dataobs`` needs a transport.
+    Returns ``None`` when the chosen backend is not configured."""
+    env = environ if environ is not None else os.environ
+    if observability_backend(env) == "dataobs":
+        return DataObsRegistrationClient(dataobs_transport) if dataobs_transport is not None else None
+    from dpe_obs.es_backend import ElasticsearchBackend
+    from dpe_obs.es_http import build_clients
+    clients = build_clients(env)
+    if clients is None or resources_for is None:
+        return None
+    return ElasticsearchBackend(clients[0], clients[1], resources_for)
 def status_document(backend: str, versions: VersionStatus) -> dict[str, Any]:
     """The ``ObservabilityStatus`` body. Quality, lineage and pipelines need DataObs; with the direct
     Elasticsearch backend they are always false. Nothing is enabled unless the 9.6 gate is ``ok``."""

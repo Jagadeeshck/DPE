@@ -7,12 +7,15 @@ against the space and the prefix before it is used.
 """
 from __future__ import annotations
 import logging
+import os
 import re
 from datetime import datetime
-from typing import Any, Callable, Literal
+from typing import Any, Callable, Literal, Mapping
 from pydantic import BaseModel, Field
 from dpe.tenancy import TenantContext
 from dpe_obs.gateway import CircuitBreaker, SearchClient, _get
+from dpe_obs.backend import observability_backend
+from dpe_obs.es_http import build_clients, cached_version_status
 from dpe_obs.models import GatewayResult
 from dpe_obs.query import kibana_space_id, safe_tenant_id
 from dpe_obs.redact import redact_text
@@ -122,3 +125,11 @@ class DegradedAlertSource:
     """Default until an Elasticsearch client is wired in: never invents alerts."""
     def alerts(self, ctx: TenantContext, rule_id: str | None, since: datetime) -> GatewayResult[list[KibanaAlert]]:
         return GatewayResult(data=None, observability_status="degraded")
+def alert_source_from_environment(environ: Mapping[str, str] | None = None) -> KibanaAlertSource | None:
+    """A ``KibanaAlertSource`` on the Elasticsearch named by the environment, or ``None`` when the backend is not
+    ``elasticsearch`` or the URLs are unset or not https (outside dev mode)."""
+    env = environ if environ is not None else os.environ
+    if observability_backend(env) != "elasticsearch":
+        return None
+    clients = build_clients(env)
+    return KibanaAlertSource(clients[0], cached_version_status(env)) if clients is not None else None

@@ -17,6 +17,7 @@ from dpe.telemetry import init_telemetry
 from dpe_api.access.connectors import ConnectorProvider, default_provider
 from dpe_api.access.policy import DenyExternalWrite, ExternalWritePolicy
 from dpe_api.access.service import AccessService
+from dpe_obs.alerts import alert_source_from_environment
 from dpe_api.incidents.notify import NoopSender, NotificationSender, NotificationService
 from dpe_worker.queue import Clock, utcnow
 from dpe_worker.scheduled import DEFAULT_ALERT_POLL_INTERVAL, DEFAULT_INTERVAL, ScheduledTasks
@@ -34,6 +35,8 @@ def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = Non
     notifier = NotificationService(repository, resolver, redactor, sender or NoopSender())
     service = AccessService(repository, provider or default_provider(), resolver, redactor,
                             write_policy or DenyExternalWrite(), notifier, clock)
+    if alert_source is None:
+        alert_source = alert_source_from_environment()
     return ScheduledTasks(repository, service, observation, clock=clock, interval=interval, alert_source=alert_source,
                           alert_poll_interval=alert_poll_interval())
 def alert_poll_interval(environ: Any = None) -> timedelta:
