@@ -309,6 +309,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 15.7, 15.8, 15.9_
   - [x] 16.6 Self-managed VM install mode without containers
     - Ansible role `ansible/roles/dpe`: versioned release directories, Python virtual environments, systemd units for API, worker and scheduled worker, Nginx for the frontend, external PostgreSQL, `current` symlink switch for upgrade and rollback; CI smoke test (Molecule or a systemd container)
+    - User approved on review: `src/dpe/db_settings.py` and its callers outside the VM-install paths, `requires-python >=3.11` with the tech.md update, Ubuntu 22.04 unsupported for the pilot (Ubuntu 24.04 LTS and RHEL 9 supported), `ansible/requirements.yml` at the shared Ansible level
     - _Requirements: 15.7, 15.8, 15.9_
   - [x] 16.2 Add control plane OpenTelemetry metrics, traces and logs
     - Structured logs with redaction; traces and metrics for the API and worker
