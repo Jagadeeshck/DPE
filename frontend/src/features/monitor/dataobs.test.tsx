@@ -1,5 +1,6 @@
 import { screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { mockBasicStatus, mockExpiredStatus, mockTrialStatus } from "../../api/mockClient";
 import { expectNoAxeViolations } from "../../test/axe";
 import { renderApp } from "../../test/render";
 const VIEWS = [
@@ -44,5 +45,46 @@ describe("observability backend dataobs", () => {
     renderApp(path, { signedIn: true, observabilityBackend: "dataobs" });
     expect((await screen.findAllByText(content)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/arrives with DataObs/)).not.toBeInTheDocument();
+  });
+});
+
+describe("license banner", () => {
+  const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+  it("shows an active trial with days left and the pilot notice", async () => {
+    const { container } = renderApp("/monitor", { signedIn: true }, { getObservabilityStatus: async () => mockTrialStatus(inDays(10)) });
+    const text = await screen.findByText(/trial license active until/);
+    expect(text).toHaveTextContent(`until ${inDays(10).slice(0, 10)} (10 days left). Pilot only, not for production.`);
+    expect(text).toHaveAttribute("role", "status");
+    await expectNoAxeViolations(container);
+  });
+  it("shows an alert with the expiry date and reasons when the trial expired, and keeps data visible", async () => {
+    const { container } = renderApp("/monitor", { signedIn: true }, { getObservabilityStatus: async () => mockExpiredStatus("2026-01-01T00:00:00Z") });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("license expired on 2026-01-01");
+    expect(alert).toHaveTextContent("alerting: the Elasticsearch license has expired");
+    expect(await screen.findByRole("link", { name: "lake-raw" })).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+  it("shows an alert with the reasons for a basic license", async () => {
+    renderApp("/monitor", { signedIn: true }, { getObservabilityStatus: async () => mockBasicStatus() });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("license is basic");
+    expect(alert).toHaveTextContent("slo: the Elasticsearch license is basic");
+  });
+  it("shows no banner for external mode with a platinum license or for an old API status", async () => {
+    const platinum = {
+      ...mockTrialStatus(inDays(300)),
+      mode: "external" as const,
+      pilot_only: false,
+      license: { type: "platinum" as const, status: "active" as const, expires_at: inDays(300) },
+    };
+    const first = renderApp("/monitor", { signedIn: true }, { getObservabilityStatus: async () => platinum });
+    await screen.findByRole("link", { name: "lake-raw" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/license/i)).not.toBeInTheDocument();
+    first.unmount();
+    renderApp("/monitor");
+    await screen.findByRole("link", { name: "lake-raw" });
+    expect(screen.queryByText(/license/i)).not.toBeInTheDocument();
   });
 });

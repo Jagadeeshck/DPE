@@ -192,6 +192,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/environments/{id}/state-backend/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the state backend of an environment (admin only, audited)
+         * @description Refused with 409 `runs_in_progress` while a run of the environment is queued or running. The record keeps its id and goes back to `pending`; plan, apply and destroy return 409 `state_backend_not_active` until it is verified. Terraform state is not moved.
+         */
+        post: operations["replaceStateBackend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -1580,6 +1602,21 @@ export interface components {
         };
         ObservabilityStatus: {
             /** @enum {string} */
+            mode?: "bundled" | "external";
+            pilot_only?: boolean;
+            license?: {
+                /** @enum {string} */
+                type: "trial" | "basic" | "gold" | "platinum" | "enterprise" | "unknown";
+                /** @enum {string} */
+                status: "active" | "expired" | "invalid" | "unknown";
+                /** Format: date-time */
+                expires_at: string | null;
+            } | null;
+            capability_reasons?: {
+                [key: string]: "version_unsupported" | "license_basic" | "license_expired" | "license_unknown";
+            };
+            reason?: string | null;
+            /** @enum {string} */
             backend: "elasticsearch" | "dataobs";
             version: string | null;
             /** @enum {string} */
@@ -2733,6 +2770,36 @@ export interface operations {
         };
         responses: {
             /** @description Bound (status pending until verified) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateBackend"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Unprocessable"];
+        };
+    };
+    replaceStateBackend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateBackendInput"];
+            };
+        };
+        responses: {
+            /** @description Replaced (status pending until verified), or the unchanged record when nothing differs */
             200: {
                 headers: {
                     [name: string]: unknown;

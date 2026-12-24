@@ -108,6 +108,29 @@ export function mockObservabilityStatus(backend: ObservabilityStatus["backend"])
     capabilities: { quality: dataobs, lineage: dataobs, pipelines: dataobs, slo: true, alerting: true, anomaly: true },
   };
 }
+type LicenseStatus = NonNullable<ObservabilityStatus["license"]>;
+/** Bundled Elasticsearch status with the given license. A basic or expired license turns alerting, slo and anomaly off. */
+export function mockBundledStatus(license: LicenseStatus): ObservabilityStatus {
+  const reason = license.status === "expired" ? "license_expired" : license.type === "basic" ? "license_basic" : null;
+  const paid = reason === null;
+  return {
+    ...mockObservabilityStatus("elasticsearch"),
+    mode: "bundled",
+    pilot_only: true,
+    license,
+    capabilities: { quality: false, lineage: false, pipelines: false, slo: paid, alerting: paid, anomaly: paid },
+    capability_reasons: reason ? { slo: reason, alerting: reason, anomaly: reason } : {},
+  };
+}
+/** Bundled status with an active trial that ends at `expiresAt`. */
+export const mockTrialStatus = (expiresAt: string): ObservabilityStatus =>
+  mockBundledStatus({ type: "trial", status: "active", expires_at: expiresAt });
+/** Bundled status after the trial ended. */
+export const mockExpiredStatus = (expiresAt: string): ObservabilityStatus =>
+  mockBundledStatus({ type: "trial", status: "expired", expires_at: expiresAt });
+/** Bundled status after the license fell back to basic. */
+export const mockBasicStatus = (): ObservabilityStatus =>
+  mockBundledStatus({ type: "basic", status: "active", expires_at: null });
 const OBSERVED_AT = "2026-01-15T10:00:00Z";
 const ev = (source: string, metric: string) => [{ source, observed_at: OBSERVED_AT, metric }];
 

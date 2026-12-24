@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { notice } from "../design";
 import { setPrefersDark } from "../test/matchMedia";
+import { mockTrialStatus } from "../api/mockClient";
 import { renderApp } from "../test/render";
 
 describe("shell", () => {
@@ -35,6 +36,31 @@ describe("shell", () => {
     expect(await within(dialog).findByText("Observability backend: elasticsearch 9.6.0")).toBeInTheDocument();
   });
 
+  it("shows mode, pilot notice and license in About for the bundled trial", async () => {
+    renderApp("/", { signedIn: true }, { getObservabilityStatus: async () => mockTrialStatus("2030-03-04T00:00:00Z") });
+    await userEvent.click(await screen.findByRole("button", { name: "About" }));
+    const dialog = screen.getByRole("dialog", { name: "About DPE" });
+    expect(await within(dialog).findByText("Pilot only, not for production.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Elasticsearch mode: bundled")).toBeInTheDocument();
+    expect(within(dialog).getByText("License type: trial")).toBeInTheDocument();
+    expect(within(dialog).getByText("License status: active")).toBeInTheDocument();
+    expect(within(dialog).getByText("License expires: 2030-03-04")).toBeInTheDocument();
+  });
+  it("shows no pilot notice in About for external mode and renders an old API status as before", async () => {
+    const external = { ...mockTrialStatus("2030-03-04T00:00:00Z"), mode: "external" as const, pilot_only: false };
+    const first = renderApp("/", { signedIn: true }, { getObservabilityStatus: async () => external });
+    await userEvent.click(await screen.findByRole("button", { name: "About" }));
+    const dialog = screen.getByRole("dialog", { name: "About DPE" });
+    expect(await within(dialog).findByText("Elasticsearch mode: external")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Pilot only/)).not.toBeInTheDocument();
+    first.unmount();
+    renderApp("/");
+    await userEvent.click(await screen.findByRole("button", { name: "About" }));
+    const old = screen.getByRole("dialog", { name: "About DPE" });
+    expect(await within(old).findByText("Observability backend: elasticsearch 9.6.0")).toBeInTheDocument();
+    expect(within(old).queryByText(/License/)).not.toBeInTheDocument();
+    expect(within(old).queryByText(/Pilot only/)).not.toBeInTheDocument();
+  });
   it("shows unknown in About when the observability status is unavailable", async () => {
     renderApp("/", { signedIn: true }, { getObservabilityStatus: async () => Promise.reject(new Error("down")) });
     await userEvent.click(await screen.findByRole("button", { name: "About" }));

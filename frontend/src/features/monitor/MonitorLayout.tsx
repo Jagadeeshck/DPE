@@ -1,4 +1,5 @@
 import { NavLink, Outlet } from "react-router";
+import { LicenseBanner } from "./LicenseBanner";
 import { TimeRangeProvider, TimeRangeSelect } from "./TimeRangeProvider";
 import { useObservabilityStatus } from "./useObservabilityStatus";
 import type { DataObsView } from "./useObservabilityStatus";
@@ -21,6 +22,7 @@ export default function MonitorLayout() {
           </NavLink>
         ))}
       </nav>
+      <LicenseBanner status={obs.status} />
       <TimeRangeSelect />
       <Outlet />
     </TimeRangeProvider>
