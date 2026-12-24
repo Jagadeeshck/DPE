@@ -23,7 +23,7 @@ def _deliver(world, tenant: str, spec_id: str = "cpu-high"):
     kibana = _Kibana()
     repo = world.repo
     backend = ElasticsearchBackend(_Es(), kibana, lambda c: repo.for_tenant(c).platform_resources)
-    ref = SecretRef(backend=BACKEND, name=f"dpe/{tenant}/dataobs-hook", scope=world.tenant_ids[tenant])
+    ref = SecretRef(backend=BACKEND, name=f"dpe/tenants/{world.tenant_ids[tenant]}/dataobs-hook", scope=world.tenant_ids[tenant])
     ctx = admin_ctx(world, tenant)
     spec = AlertRuleSpec(id=spec_id, name="CPU saturation", metric="cpu", threshold=90, severity="high")
     backend.ensure_incident_rule(ctx, spec, "http://testserver", reg, ref, SecretResolver({BACKEND: world.backend}))
