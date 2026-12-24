@@ -59,4 +59,5 @@ affect you in [known-limitations.md](known-limitations.md).
 [../architecture/overview.md](../architecture/overview.md).
 
 ---
+
 *DPE (Data Platforms Engine). Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.*

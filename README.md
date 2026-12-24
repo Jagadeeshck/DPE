@@ -28,6 +28,10 @@ the pilot uses **Elasticsearch and Kibana 9.6 or later** directly. DataObs plugs
 | Self-managed VMs without containers (Ansible and systemd) | `docs/install/vm.md` |
 
 ### Pilot and release documents
+- Documentation index and reading order: [`docs/README.md`](docs/README.md)
+- Product guides: [`docs/product/overview.md`](docs/product/overview.md)
+- Architecture: [`docs/architecture/overview.md`](docs/architecture/overview.md)
+- API reference: [`docs/api/README.md`](docs/api/README.md)
 - AWS pilot kit: `docs/pilot/README.md` (prerequisites, state bootstrap, guide, rollback and teardown, validation checklist)
 - Release notes: `docs/release/0.1.0-pilot.md`
 - Security model: `docs/security-model.md`
@@ -103,7 +107,7 @@ the pilot uses **Elasticsearch and Kibana 9.6 or later** directly. DataObs plugs
 
 ## Product architecture
 
-See `docs/product-architecture.md` for the target DPE product architecture, including the frontend, API control plane, execution workers and agent orchestration model.
+See `docs/architecture/overview.md` for the v0.1.0-pilot architecture and `docs/product-architecture.md` for the target DPE product architecture, including the frontend, API control plane, execution workers and agent orchestration model.
 
 See `docs/agent-architecture.md` for the deterministic MVP agent orchestration layer and guardrails.
 

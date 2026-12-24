@@ -115,4 +115,5 @@ AWS adapter, Snowflake, ServiceNow, Azure and GCP are not validated against real
 pilot: Azure, GCP, VMware, IBM Cloud, Oracle Cloud ([decisions/0006-cloud-order.md](decisions/0006-cloud-order.md)).
 
 ---
+
 *DPE (Data Platforms Engine). Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.*

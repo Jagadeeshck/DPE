@@ -28,3 +28,7 @@ These rules apply to every contract unless the contract states a stricter rule.
 6. The producing workstream owner and every consuming workstream owner must approve a contract change (enforced through `.github/CODEOWNERS`).
 7. Every contract change adds an entry to the contract's "Change log" section.
 8. Invariants marked MUST are backed by a test in the suite named by the contract. A change that weakens an invariant is a major change.
+
+---
+
+*DPE (Data Platforms Engine). Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.*

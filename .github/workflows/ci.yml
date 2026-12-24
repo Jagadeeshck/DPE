@@ -321,3 +321,28 @@ jobs:
       - name: Molecule smoke test (Ubuntu 24.04 and Rocky 9 systemd containers, readyz, upgrade, rollback)
         working-directory: ansible/roles/dpe
         run: molecule test
+  docs-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Check route paths, settings and copyright footers named in the docs
+        run: python scripts/docs_tools.py check
+      - name: Check that docs/api is up to date with rest-api-v1.yaml
+        run: python scripts/docs_tools.py check-api

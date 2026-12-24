@@ -23,3 +23,7 @@ in that order. See [../release/0.1.0-pilot.md](../release/0.1.0-pilot.md).
 
 Placeholders in angle brackets (`<TENANT_ID>`, `<AWS_ACCOUNT_ID>`) are yours to fill in. Never commit real account ids,
 keys or secret values.
+
+---
+
+*DPE (Data Platforms Engine). Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.*

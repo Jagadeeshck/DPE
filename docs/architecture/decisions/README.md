@@ -17,4 +17,5 @@ Each record states the context, the decision and the consequences of a choice al
 Back to the [architecture overview](../overview.md).
 
 ---
+
 *DPE (Data Platforms Engine). Copyright (c) 2026 KJC InfoTech Limited. All rights reserved. Proprietary software.*
