@@ -1,0 +1,19 @@
+{
+  "name": "dpe-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "author": "KJC InfoTech Limited",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:mock": "playwright test --project=mock",
+    "test:real": "playwright test --project=real"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@playwright/test": "^1.49.0",
+    "@types/node": "^20.14.0",
+    "typescript": "^5.5.4"
+  }
+}

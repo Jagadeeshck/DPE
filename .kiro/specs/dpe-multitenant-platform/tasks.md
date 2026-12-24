@@ -320,6 +320,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [ ] 16.4 Write end-to-end tests
     - Plan, approve, apply on a mock provider; promotion to production with ServiceNow gate; incident to remediation; tenant isolation across two tenants; night shift with standing approval; Snowflake access request through approval, grant, use and revoke on a fake Snowflake
     - _Requirements: 8.2, 13.3, 18.3, 18.15, 20.9, 22.7, 22.9_
+    - Note: Playwright suite in `tests/e2e` (mock and real modes, axe on every main page, CI job `e2e`). Skipped: Night_Shift against the real API (standing-approval, handover, SLO and on-call routes are not mounted in `dpe_api`; covered in mock mode). Fixme: console submission of an access request (form scope fields do not match the API `AccessScope`); the real flow submits through the API. See `tests/e2e/README.md`.
 
 - [ ] 17. External platform connectors [WS11]
   - [x] 17.1 Implement `Connector` contract, registry and plugin loader
