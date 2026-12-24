@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import time
 from typing import Any, Callable, Iterable, Mapping, Protocol, runtime_checkable
 
@@ -273,8 +274,85 @@ class AwsSecretsManagerBackend:
         if not isinstance(value, str) or not value:
             raise SecretBackendUnavailable("aws-secretsmanager secret has no string value")
         return value
+PLATFORM_SECRETS_DIR_ENV = "DPE_PLATFORM_SECRETS_DIR"
+PLATFORM_SECRETS_LAYOUT_ENV = "DPE_PLATFORM_SECRETS_LAYOUT"
+PLATFORM_FILE_BACKEND = "platform-file"
+PLATFORM_FILE_MAX_BYTES = 4096
+_PLATFORM_SEGMENT = re.compile(r"[A-Za-z0-9_+=@-][A-Za-z0-9_+=.@-]{0,127}\Z")
+_PLATFORM_TENANT = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
+class PlatformFileSecretBackend:
+    """Reads a tenant's platform secret from a file under ``DPE_PLATFORM_SECRETS_DIR`` (a mounted Kubernetes Secret,
+    a Docker secret or a systemd credentials directory). It is for secrets DPE itself provisions, such as the Kibana
+    signal token, never for cloud credentials.
+    The name ``dpe/tenants/<tenant>/<name>`` maps to ``<root>/tenants/<tenant>/<name>`` (layout ``tree``) or, for
+    systemd credentials that cannot hold a ``/``, to ``<root>/tenants.<tenant>.<name>`` (layout ``flat``). A name with
+    ``..``, an absolute path, a NUL or a backslash is refused. The real path of the file, after symlinks, must stay
+    inside the real root. The file must be a regular file with no group or world permission bits, at most 4 KiB.
+    Every failure raises ``SecretBackendUnavailable`` or ``SecretScopeError`` with fixed, value-free text."""
+    def __init__(self, root: str | None = None, layout: str = "tree") -> None:
+        self._root = root or None
+        self._layout = layout
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> "PlatformFileSecretBackend":
+        env = os.environ if environ is None else environ
+        return cls(env.get(PLATFORM_SECRETS_DIR_ENV, "").strip() or None,
+                   env.get(PLATFORM_SECRETS_LAYOUT_ENV, "").strip() or "tree")
+    def fetch(self, name: str) -> str:
+        raise SecretBackendUnavailable("platform-file reads need a tenant binding")
+    def _path(self, name: object, tenant_id: str) -> str:
+        if not self._root or not os.path.isabs(self._root):
+            raise SecretBackendUnavailable(f"{PLATFORM_SECRETS_DIR_ENV} must be an absolute directory path")
+        prefix = AWS_TENANT_PREFIX.format(tenant_id=tenant_id)
+        if (not isinstance(name, str) or "\x00" in name or "\\" in name or not name.startswith(prefix)
+                or not _PLATFORM_TENANT.match(tenant_id)):
+            raise SecretScopeError("secret reference name is outside the tenant namespace")
+        parts = name[len(prefix):].split("/")
+        if not parts or any(not _PLATFORM_SEGMENT.match(p) or p in (".", "..") for p in parts):
+            raise SecretScopeError("secret reference name is outside the tenant namespace")
+        if self._layout == "flat":
+            if len(parts) != 1 or "." in tenant_id:
+                raise SecretScopeError("secret reference name is outside the tenant namespace")
+            return os.path.join(self._root, f"tenants.{tenant_id}.{parts[0]}")
+        if self._layout != "tree":
+            raise SecretBackendUnavailable(f"{PLATFORM_SECRETS_LAYOUT_ENV} must be tree or flat")
+        return os.path.join(self._root, "tenants", tenant_id, *parts)
+    def fetch_for_tenant(self, name: str, tenant_id: str) -> str:
+        path = self._path(name, tenant_id)
+        real_root = os.path.realpath(self._root)
+        real = os.path.realpath(path)
+        if os.path.commonpath([real_root, real]) != real_root or real == real_root:
+            raise SecretScopeError("secret reference name is outside the tenant namespace")
+        try:
+            fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0))
+        except OSError:
+            raise SecretBackendUnavailable("platform-file secret could not be read") from None
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise SecretBackendUnavailable("platform-file secret is not a regular file")
+            if info.st_mode & 0o077:
+                raise SecretBackendUnavailable("platform-file secret must not be readable by group or others")
+            if info.st_size > PLATFORM_FILE_MAX_BYTES:
+                raise SecretBackendUnavailable("platform-file secret is too large")
+            data = os.read(fd, PLATFORM_FILE_MAX_BYTES + 1)
+        except SecretBackendUnavailable:
+            raise
+        except OSError:
+            raise SecretBackendUnavailable("platform-file secret could not be read") from None
+        finally:
+            os.close(fd)
+        if len(data) > PLATFORM_FILE_MAX_BYTES:
+            raise SecretBackendUnavailable("platform-file secret is too large")
+        try:
+            value = data.decode("utf-8").rstrip("\r\n")
+        except UnicodeDecodeError:
+            raise SecretBackendUnavailable("platform-file secret is not text") from None
+        if not value:
+            raise SecretBackendUnavailable("platform-file secret is empty")
+        return value
 # Name namespace per tenant for backends that read with a platform identity. See docs/install/aws-secrets-reader.md.
-TENANT_NAME_PREFIXES: Mapping[str, str] = {"aws-secretsmanager": AWS_TENANT_PREFIX}
+TENANT_NAME_PREFIXES: Mapping[str, str] = {"aws-secretsmanager": AWS_TENANT_PREFIX,
+                                           PLATFORM_FILE_BACKEND: AWS_TENANT_PREFIX}
 
 
 class SecretResolver:

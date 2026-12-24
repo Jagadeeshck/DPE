@@ -11,6 +11,11 @@ Group={{ dpe_group }}
 EnvironmentFile={{ dpe_config_dir }}/dpe.env
 LoadCredentialEncrypted=dpe-db-password:{{ dpe_db_credential }}
 Environment=DPE_DATABASE_PASSWORD_FILE=%d/dpe-db-password
+{% if dpe_signal_token_enabled | string | lower == 'true' %}
+LoadCredentialEncrypted=tenants.{{ dpe_signal_token_tenant_id }}.kibana-signal-token:{{ dpe_signal_token_credential }}
+Environment=DPE_PLATFORM_SECRETS_DIR=%d
+Environment=DPE_PLATFORM_SECRETS_LAYOUT=flat
+{% endif %}
 {% if dpe_elasticsearch_mode == 'bundled' %}
 LoadCredentialEncrypted=dpe-es-api-key:{{ dpe_es_api_key_credential }}
 LoadCredentialEncrypted=dpe-es-ca:{{ dpe_es_ca_credential }}

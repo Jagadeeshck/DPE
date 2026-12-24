@@ -17,7 +17,6 @@ from dpe_obs.query import KINDS, index_pattern, kibana_space_id, safe_tenant_id,
 from dpe_obs.redact import redact_text
 from dpe_obs.registration import RegistrationResult, ResourceRegistration
 from dpe_obs.sre.management import AlertRuleSpec, SreManager
-from dpe_store.models import SecretRef
 logger = logging.getLogger(__name__)
 PROVIDER_ID = "elasticsearch"
 COMPONENT_TYPE = "observability"
@@ -49,12 +48,13 @@ class KibanaSetupApi(Protocol):
 class PlatformResourceSink(Protocol):
     def register(self, component_type: str, provider_id: str, external_id: str, name: str,
                  environment_id: str | None = None) -> Any: ...
-def check_secret_ref_scope(ref: SecretRef, tenant_id: str) -> None:
+def check_secret_ref_scope(ref: Any, tenant_id: str) -> None:
     """A SecretRef given to the Elasticsearch backend must be scoped to the tenant and, for AWS Secrets Manager,
     must name a secret under ``dpe/tenants/<tenant>/`` (the same rule as the API)."""
     if ref.scope != tenant_id:
         raise ValueError("secret reference is scoped to another tenant")
-    if ref.backend == "aws-secretsmanager" and not name_in_tenant_namespace(ref.name, AWS_TENANT_PREFIX, tenant_id):
+    namespaced = ref.backend in ("aws-secretsmanager", "platform-file")
+    if namespaced and not name_in_tenant_namespace(ref.name, AWS_TENANT_PREFIX, tenant_id):
         raise ValueError("secret name must be under dpe/tenants/<tenant>/")
 def _check_tenant_ctx(ctx: TenantContext) -> str:
     if ctx.is_suspended:
@@ -159,7 +159,7 @@ class ElasticsearchBackend:
         return RegistrationResult(registered=[r.resource_id for r in resources])
     # -- incident source --------------------------------------------------------------------------------------
     def ensure_incident_rule(self, ctx: TenantContext, spec: AlertRuleSpec, dpe_base_url: str, registration_id: str,
-                             secret_ref: SecretRef, resolver: SecretResolver,
+                             secret_ref: Any, resolver: SecretResolver,
                              environment_id: str | None = None) -> str:
         """Create or replace a Kibana alert rule in the tenant's space and a webhook connector that sends a signal
         to ``POST /v1/hooks/kibana/alerts``: the rule id in the body, the registration id and the per-tenant token

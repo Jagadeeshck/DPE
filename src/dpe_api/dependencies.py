@@ -8,7 +8,9 @@ from fastapi import Depends
 
 from dpe import runner as dpe_runner
 from dpe.db_settings import database_configured, resolve_database_url
-from dpe.secrets import Redactor, SecretResolver, parse_dev_mode
+from dpe.secrets import (
+    AWS_TENANT_PREFIX, PLATFORM_FILE_BACKEND, PlatformFileSecretBackend, Redactor, SecretResolver, parse_dev_mode,
+)
 from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
     Authenticator,
@@ -92,10 +94,14 @@ def get_redactor() -> Redactor:
 
 
 def get_secret_resolver() -> SecretResolver:
-    """Cloud backends are injected by deployment; none are configured here. Env backend is dev mode only."""
+    """Cloud backends are injected by deployment; none are configured here. Env backend is dev mode only. The
+    ``platform-file`` backend reads DPE's own per-tenant secrets (the Kibana signal token) from
+    DPE_PLATFORM_SECRETS_DIR."""
     global _secret_resolver
     if _secret_resolver is None:
-        _secret_resolver = SecretResolver({}, dev_mode=parse_dev_mode())
+        _secret_resolver = SecretResolver({PLATFORM_FILE_BACKEND: PlatformFileSecretBackend.from_env()},
+                                          dev_mode=parse_dev_mode(),
+                                          name_prefixes={PLATFORM_FILE_BACKEND: AWS_TENANT_PREFIX})
     return _secret_resolver
 
 

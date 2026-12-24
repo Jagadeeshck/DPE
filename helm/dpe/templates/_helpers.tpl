@@ -95,6 +95,12 @@ capabilities:
 - name: DPE_ELASTICSEARCH_API_KEY_FILE
   value: /etc/dpe/elastic/api-key/{{ include "dpe.elastic.apiKeyKey" . }}
 {{- end }}
+{{- if .Values.platformSecrets.existingSecret }}
+- name: DPE_PLATFORM_SECRETS_DIR
+  value: /etc/dpe/platform-secrets
+- name: DPE_PLATFORM_SECRETS_LAYOUT
+  value: flat
+{{- end }}
 {{- $public := default (ternary (printf "https://%s" .Values.ingress.host) "" .Values.ingress.enabled) .Values.publicUrl }}
 {{- if $public }}
 - name: DPE_PUBLIC_URL
@@ -170,4 +176,50 @@ true
 {{/* Image reference pinned by tag and digest: call with .Values.elasticsearch.bundled.image */}}
 {{- define "dpe.elastic.image" -}}
 {{- printf "%s:%s@%s" .repository .tag (required "elasticsearch.bundled image digest is required (sha256:...)" .digest) -}}
+{{- end -}}
+{{/* Platform secrets (the per-tenant Kibana signal token) as files. The Secret has keys tenants.<tenant>.<name>. Kubernetes
+mounts Secret files owned by root, so an init container running as the service user copies them into a memory-backed
+emptyDir as 0400 files it owns; DPE refuses a secret file with group or world permission bits. Rotate the Secret and
+restart the pods to pick up the new value. Call the init container with (dict "ctx" . "image" <image values>). */}}
+{{- define "dpe.platformSecrets.initContainers" -}}
+{{- if .ctx.Values.platformSecrets.existingSecret }}
+initContainers:
+  - name: platform-secrets
+    image: {{ include "dpe.image" (dict "ctx" .ctx "image" .image) | quote }}
+    imagePullPolicy: {{ .ctx.Values.images.pullPolicy }}
+    command:
+      - python
+      - -c
+      - |
+        import os
+        src, dst = "/platform-secrets-src", "/etc/dpe/platform-secrets"
+        for name in os.listdir(src):
+            path = os.path.join(src, name)
+            if name.startswith(".") or not os.path.isfile(path):
+                continue
+            fd = os.open(os.path.join(dst, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o400)
+            with os.fdopen(fd, "wb") as out, open(path, "rb") as source:
+                out.write(source.read())
+    securityContext:
+      {{- include "dpe.containerSecurityContext" .ctx | nindent 6 }}
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 64Mi}
+    volumeMounts:
+      - {name: platform-secrets-src, mountPath: /platform-secrets-src, readOnly: true}
+      - {name: platform-secrets, mountPath: /etc/dpe/platform-secrets}
+{{- end }}
+{{- end -}}
+{{- define "dpe.platformSecrets.volumeMounts" -}}
+{{- if .Values.platformSecrets.existingSecret }}
+- {name: platform-secrets, mountPath: /etc/dpe/platform-secrets, readOnly: true}
+{{- end }}
+{{- end -}}
+{{- define "dpe.platformSecrets.volumes" -}}
+{{- if .Values.platformSecrets.existingSecret }}
+- name: platform-secrets-src
+  secret: {secretName: {{ .Values.platformSecrets.existingSecret | quote }}, defaultMode: 0444}
+- name: platform-secrets
+  emptyDir: {medium: Memory, sizeLimit: 1Mi}
+{{- end }}
 {{- end -}}

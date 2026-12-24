@@ -37,6 +37,12 @@ observabilityBackend: elasticsearch
 publicUrl: ""
 # Elasticsearch and Kibana used by the observability gateway. Production uses `external` (customer-supplied endpoints).
 # `bundled` runs a single-node Elasticsearch and Kibana 9.6 next to DPE for the PILOT ONLY (see values-pilot.yaml).
+# DPE's own per-tenant platform secrets as files (the Kibana signal token that lets Kibana alert rules raise incidents).
+# existingSecret names a Secret with keys tenants.<tenant_id>.kibana-signal-token. Create it with
+#   python -m dpe_obs.signal_token_cli create --tenant <tenant_id> --target k8s-secret --namespace <ns> | kubectl apply -f -
+# The chart never holds the value. See docs/install/kubernetes.md. Empty: no signal token, so Kibana alert rules are skipped.
+platformSecrets:
+  existingSecret: ""
 elasticsearch:
   mode: external
   external:

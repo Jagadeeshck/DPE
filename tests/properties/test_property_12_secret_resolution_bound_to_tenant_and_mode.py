@@ -115,3 +115,81 @@ def test_connection_verification_follows_the_same_rules(pair, secret, var, backe
         assert verifier.verify_connection(conn, ctx_owner) is (backend != "env" or dev_mode)
     # The resolved value is not kept on any process-wide state, so it cannot affect another tenant's output.
     assert process_redactor.redact_text(f"text {secret} text") == f"text {secret} text"
+# --- platform-file backend (the Kibana signal token) ---------------------------------------------------------------
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+from dpe.secrets import PLATFORM_FILE_BACKEND, TENANT_NAME_PREFIXES, PlatformFileSecretBackend  # noqa: E402
+from dpe_obs.signal_token import PlatformSecretRef  # noqa: E402
+file_tenants = st.from_regex(r"[a-z0-9][a-z0-9-]{3,20}", fullmatch=True)
+def _write(root: Path, tenant: str, value: str, mode: int = 0o400) -> None:
+    target = root / "tenants" / tenant / "kibana-signal-token"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(value + "\n")
+    target.chmod(mode)
+def _platform_resolver(root: Path, dev_mode: bool) -> SecretResolver:
+    return SecretResolver({PLATFORM_FILE_BACKEND: PlatformFileSecretBackend(str(root))}, dev_mode=dev_mode,
+                          name_prefixes=TENANT_NAME_PREFIXES)
+# Feature: dpe-multitenant-platform, Property 12: Secret resolution is bound to tenant and mode
+@PROPERTY_SETTINGS
+@given(pair=tenant_pairs, secret=secret_values, dev_mode=st.booleans())
+def test_platform_file_reference_is_bound_to_its_tenant(pair, secret, dev_mode):
+    owner, other = pair
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        _write(root, owner, secret)
+        _write(root, other, "unit-test-other")
+        resolver = _platform_resolver(root, dev_mode)
+        ref = PlatformSecretRef(PLATFORM_FILE_BACKEND, f"dpe/tenants/{owner}/kibana-signal-token", owner)
+        assert resolver.resolve(ref, owner).reveal() == secret
+        with pytest.raises(SecretScopeError) as refused:
+            resolver.resolve(ref, other)
+        _no_value(refused.value, secret)
+        # A name under another tenant's namespace is refused even when the scope matches the caller.
+        cross = PlatformSecretRef(PLATFORM_FILE_BACKEND, f"dpe/tenants/{other}/kibana-signal-token", owner)
+        with pytest.raises(SecretScopeError):
+            resolver.resolve(cross, owner)
+# Feature: dpe-multitenant-platform, Property 12: Secret resolution is bound to tenant and mode
+@PROPERTY_SETTINGS
+@given(tenant=tenants, secret=secret_values,
+       mode=st.sampled_from([0o440, 0o444, 0o640, 0o644, 0o604, 0o660, 0o777]))
+def test_platform_file_refuses_group_or_world_access_without_leaking(tenant, secret, mode):
+    with tempfile.TemporaryDirectory() as raw:
+        root = Path(raw)
+        _write(root, tenant, secret, mode)
+        ref = PlatformSecretRef(PLATFORM_FILE_BACKEND, f"dpe/tenants/{tenant}/kibana-signal-token", tenant)
+        with pytest.raises(SecretBackendUnavailable) as refused:
+            _platform_resolver(root, False).resolve(ref, tenant)
+        _no_value(refused.value, secret)
+def test_platform_file_path_rules(tmp_path):
+    root = tmp_path / "root"
+    _write(root, "acme", "unit-test-token-1")
+    outside = tmp_path / "outside"
+    outside.write_text("unit-test-outside\n")
+    outside.chmod(0o400)
+    (root / "tenants" / "acme" / "link").symlink_to(outside)
+    (root / "tenants" / "acme" / "inner").symlink_to(root / "tenants" / "acme" / "kibana-signal-token")
+    big = root / "tenants" / "acme" / "big"
+    big.write_text("x" * 5000)
+    big.chmod(0o400)
+    (root / "tenants" / "acme" / "adir").mkdir()
+    resolver = _platform_resolver(root, False)
+    def ref(name: str) -> PlatformSecretRef:
+        return PlatformSecretRef(PLATFORM_FILE_BACKEND, f"dpe/tenants/acme/{name}", "acme")
+    assert resolver.resolve(ref("kibana-signal-token"), "acme").reveal() == "unit-test-token-1"
+    assert resolver.resolve(ref("inner"), "acme").reveal() == "unit-test-token-1"  # symlink that stays inside the root
+    for bad in ("link", "../acme/kibana-signal-token", "a/../kibana-signal-token", "/etc/passwd", "kibana\x00x",
+                "adir", "missing", "big", ""):
+        with pytest.raises((SecretScopeError, SecretBackendUnavailable)):
+            resolver.resolve(ref(bad), "acme")
+    unset = SecretResolver({PLATFORM_FILE_BACKEND: PlatformFileSecretBackend(None)}, name_prefixes=TENANT_NAME_PREFIXES)
+    with pytest.raises(SecretBackendUnavailable):
+        unset.resolve(ref("kibana-signal-token"), "acme")
+def test_platform_file_flat_layout_and_trailing_newlines(tmp_path):
+    (tmp_path / "tenants.acme.kibana-signal-token").write_text("unit-test-flat\n\n")
+    (tmp_path / "tenants.acme.kibana-signal-token").chmod(0o400)
+    resolver = SecretResolver({PLATFORM_FILE_BACKEND: PlatformFileSecretBackend(str(tmp_path), "flat")},
+                              name_prefixes=TENANT_NAME_PREFIXES)
+    ref = PlatformSecretRef(PLATFORM_FILE_BACKEND, "dpe/tenants/acme/kibana-signal-token", "acme")
+    assert resolver.resolve(ref, "acme").reveal() == "unit-test-flat"
+    with pytest.raises(SecretBackendUnavailable):  # flat layout holds no sub-paths
+        resolver.resolve(PlatformSecretRef(PLATFORM_FILE_BACKEND, "dpe/tenants/acme/a/b", "acme"), "acme")

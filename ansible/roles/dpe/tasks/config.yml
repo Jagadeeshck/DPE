@@ -41,3 +41,13 @@
     owner: root
     group: root
     mode: "0600"
+- name: Create the tenant's Kibana signal token credential once
+  ansible.builtin.command:
+    cmd: >-
+      {{ dpe_release_dir }}/venv/bin/python -m dpe_obs.signal_token_cli create
+      --tenant {{ dpe_signal_token_tenant_id }} --target systemd-creds --out {{ dpe_signal_token_credential }}
+    creates: "{{ dpe_signal_token_credential }}"
+  environment:
+    PYTHONPATH: "{{ dpe_release_dir }}/src"
+  when: dpe_signal_token_enabled | bool
+  no_log: true

@@ -160,5 +160,12 @@ same host before DPE. Production uses `external` (the default) with your own end
 - **License renewal:** the trial runs 30 days and cannot be restarted on the same cluster. Connect a production cluster with a
   subscription (external mode), or let the cluster fall back to the free Basic license. On Basic, alerting, SLO and anomaly
   detection turn off (see `capability_reasons` in `GET /v1/observability/status`). Data stays.
-- **Kibana signal token:** write a new value into the tenant's `kibana-signal-token` secret, then run
+- **Kibana signal token (initial creation):** in bundled mode the play creates it once for the tenant in
+  `dpe_signal_token_tenant_id` (default tenant by default) with `python -m dpe_obs.signal_token_cli create --target systemd-creds`.
+  The token is generated on the host, encrypted with `systemd-creds` into `<config dir>/credentials/tenants.<id>.kibana-signal-token.cred`,
+  and loaded by `dpe-api` and `dpe-worker` with `LoadCredentialEncrypted` (`DPE_PLATFORM_SECRETS_DIR` is the unit's credentials
+  directory, layout `flat`). It is never an Ansible variable and never in a log. For another tenant run the CLI by hand with
+  `--tenant <id> --out <config dir>/credentials/tenants.<id>.kibana-signal-token.cred` and add a matching `LoadCredentialEncrypted` line.
+- **Kibana signal token (rotation):** run the CLI with `--rotate` (same `--out`), `systemctl restart dpe-api dpe-worker`, then
   `python -m dpe_obs.setup_cli --tenant-id <id> --rules` as the DPE service user. Until then DPE returns 401 to Kibana's alerts.
+- **License table:** the capability table (`alerting`, `slo` and `anomaly` need an active trial, platinum or enterprise license) is strict on purpose for the pilot. It is to be confirmed against Elastic's subscription matrix before production.

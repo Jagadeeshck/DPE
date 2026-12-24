@@ -100,13 +100,23 @@ def test_units_pass_the_key_and_ca_as_encrypted_credentials(unit: str) -> None:
         dpe_scheduled_module="dpe_worker.scheduled_main",
         dpe_es_api_key_credential="/etc/dpe/credentials/dpe-es-api-key.cred",
         dpe_es_ca_credential="/etc/dpe/credentials/dpe-es-ca.cred",
+        dpe_signal_token_tenant_id="tenant-1",
+        dpe_signal_token_credential="/etc/dpe/credentials/tenants.tenant-1.kibana-signal-token.cred",
     )
-    bundled = _render("dpe", f"{unit}.service.j2", dpe_elasticsearch_mode="bundled", **common)
+    bundled = _render("dpe", f"{unit}.service.j2", dpe_elasticsearch_mode="bundled", dpe_signal_token_enabled=True,
+                      **common)
+    if unit != "dpe-scheduled-worker":  # the API and the worker resolve the signal token; the scheduled worker does not
+        assert ("LoadCredentialEncrypted=tenants.tenant-1.kibana-signal-token:"
+                "/etc/dpe/credentials/tenants.tenant-1.kibana-signal-token.cred") in bundled
+        assert "Environment=DPE_PLATFORM_SECRETS_DIR=%d" in bundled
+        assert "Environment=DPE_PLATFORM_SECRETS_LAYOUT=flat" in bundled
     assert "LoadCredentialEncrypted=dpe-es-api-key:/etc/dpe/credentials/dpe-es-api-key.cred" in bundled
     assert "Environment=DPE_ELASTICSEARCH_API_KEY_FILE=%d/dpe-es-api-key" in bundled
     assert "Environment=DPE_ELASTICSEARCH_CA_BUNDLE=%d/dpe-es-ca" in bundled
-    external = _render("dpe", f"{unit}.service.j2", dpe_elasticsearch_mode="external", **common)
+    external = _render("dpe", f"{unit}.service.j2", dpe_elasticsearch_mode="external", dpe_signal_token_enabled=False,
+                       **common)
     assert "dpe-es-" not in external
+    assert "kibana-signal-token" not in external and "PLATFORM_SECRETS" not in external
 
 
 def test_packages_are_pinned_to_one_96_version_with_sha512() -> None:

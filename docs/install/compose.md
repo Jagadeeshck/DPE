@@ -125,5 +125,14 @@ docker compose --env-file .env --env-file bundled-elastic.env --profile bundled-
 - **License renewal:** the trial runs 30 days and cannot be restarted on the same cluster. To continue, connect a production
   cluster that has a subscription (external mode), or let the cluster fall back to the free Basic license. On Basic, alerting,
   SLO and anomaly detection turn off and `GET /v1/observability/status` shows why in `capability_reasons`. Stored data stays.
-- **Kibana signal token:** to rotate it, write a new value into the tenant's `kibana-signal-token` secret, then run
+- **Kibana signal token (initial creation):** each tenant needs a token that Kibana's alert webhook sends to DPE. With bundled
+  Elasticsearch DPE reads it from a Docker secret file (backend `platform-file`, `DPE_PLATFORM_SECRETS_DIR=/run/secrets`).
+  Create the source file once, owned by the container user and `0400` (Docker file secrets keep the host file's permissions,
+  and DPE refuses a file readable by group or others):
+  `sudo python -m dpe_obs.signal_token_cli create --tenant <id> --target file --root ./secrets --layout flat --uid 10001`
+  Then set `DPE_KIBANA_SIGNAL_TOKEN_FILE=./secrets/tenants.<id>.kibana-signal-token` (and `DPE_SIGNAL_TOKEN_TENANT_ID=<id>` when it
+  is not the default tenant) in `.env` and recreate the stack. The compose file has one such secret, for one tenant. Without
+  it, default alert rules are skipped.
+- **Kibana signal token (rotation):** run the command again with `--rotate`, recreate the `api` and `worker` containers, then run
   `python -m dpe_obs.setup_cli --tenant-id <id> --rules` (needs `DPE_PUBLIC_URL`). Until then Kibana sends the old token and DPE returns 401.
+- **License table:** the capability table (`alerting`, `slo` and `anomaly` need an active trial, platinum or enterprise license) is strict on purpose for the pilot. It is to be confirmed against Elastic's subscription matrix before production.

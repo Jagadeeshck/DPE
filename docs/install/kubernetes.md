@@ -107,5 +107,15 @@ helm install dpe helm/dpe -f helm/dpe/values-pilot.yaml --set database.existingS
 - **License renewal:** the trial runs 30 days and cannot be restarted on the same cluster. Connect a production cluster with a
   subscription (external mode), or let the cluster fall back to the free Basic license. On Basic, alerting, SLO and anomaly
   detection turn off (see `capability_reasons` in `GET /v1/observability/status`). Data stays.
-- **Kibana signal token:** write a new value into the tenant's `kibana-signal-token` secret, then run
-  `python -m dpe_obs.setup_cli --tenant-id <id> --rules` from the API pod. Until then DPE returns 401 to Kibana's alerts.
+- **Kibana signal token (initial creation):** each tenant needs a token that Kibana's alert webhook sends to DPE. With bundled
+  Elasticsearch DPE reads it from a file (backend `platform-file`), not from AWS. Create the Secret before or after install:
+  `python -m dpe_obs.signal_token_cli create --tenant <id> --target k8s-secret --namespace <ns> | kubectl apply -f -`
+  (run it from any DPE image or checkout; the manifest on stdout is the only place the token appears; for a second tenant
+  add its key to the same Secret with `kubectl edit`, or use another `--secret-name`). Then set
+  `platformSecrets.existingSecret=dpe-platform-secrets`. The chart mounts it through an init container that copies the file
+  into a memory volume as `0400`, owned by the service user, because DPE refuses a secret file readable by group or others.
+  Restart the API and worker pods after changing the Secret, then run `python -m dpe_obs.setup_cli --tenant-id <id> --rules`
+  from the API pod. Without the Secret, default alert rules are skipped and DPE returns 401 to Kibana's alerts.
+- **Kibana signal token (rotation):** run the same command to a new manifest, apply it, restart the pods, then run
+  `python -m dpe_obs.setup_cli --tenant-id <id> --rules`. Until then DPE returns 401 to Kibana's alerts.
+- **License table:** the capability table (`alerting`, `slo` and `anomaly` need an active trial, platinum or enterprise license) is strict on purpose for the pilot. It is to be confirmed against Elastic's subscription matrix before production.

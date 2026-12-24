@@ -25,6 +25,7 @@ spec:
       {{- include "dpe.imagePullSecrets" . | nindent 6 }}
       securityContext:
         {{- include "dpe.podSecurityContext" (dict "uid" 10001) | nindent 8 }}
+      {{- include "dpe.platformSecrets.initContainers" (dict "ctx" . "image" .Values.images.api) | nindent 6 }}
       containers:
         - name: api
           image: {{ include "dpe.image" (dict "ctx" . "image" .Values.images.api) | quote }}
@@ -63,10 +64,12 @@ spec:
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
             {{- include "dpe.elastic.volumeMounts" . | nindent 12 }}
+            {{- include "dpe.platformSecrets.volumeMounts" . | nindent 12 }}
       volumes:
         - name: tmp
           emptyDir: {sizeLimit: 128Mi}
         {{- include "dpe.elastic.volumes" . | nindent 8 }}
+        {{- include "dpe.platformSecrets.volumes" . | nindent 8 }}
       {{- with .Values.api.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

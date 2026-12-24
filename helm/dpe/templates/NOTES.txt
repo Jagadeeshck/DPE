@@ -19,6 +19,9 @@ TRIAL LICENSE: the bootstrap Job starts Elastic's 30-day trial license (once per
 {{- else }}
 Trial license: not requested. Set elasticsearch.bundled.trial.start=true to start Elastic's 30-day trial.
 {{- end }}
+{{- if not .Values.platformSecrets.existingSecret }}
+Kibana alert rules: platformSecrets.existingSecret is not set, so the per-tenant Kibana signal token is missing and default alert rules are skipped. Create it with python -m dpe_obs.signal_token_cli (docs/install/kubernetes.md).
+{{- end }}
 Credentials are generated into Secrets and never printed by the chart. Read the elastic user's password with:
   kubectl -n {{ .Release.Namespace }} get secret {{ include "dpe.elastic.credsSecret" . }} -o jsonpath='{.data.elastic-password}' | base64 -d
 Kibana (port-forward): kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "dpe.elastic.kibanaName" . }} 5601:5601   then https://localhost:5601 (CA: Secret {{ include "dpe.elastic.certsSecret" . }}, key ca.crt)

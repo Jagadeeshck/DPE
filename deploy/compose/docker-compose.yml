@@ -27,6 +27,12 @@ x-settings: &settings
   DPE_ELASTICSEARCH_CA_BUNDLE: ${DPE_ELASTICSEARCH_CA_BUNDLE:-}
   DPE_ELASTICSEARCH_API_KEY_FILE: ${DPE_ELASTICSEARCH_API_KEY_FILE:-}
   DPE_PUBLIC_URL: ${DPE_PUBLIC_URL:-}
+  # The tenant's Kibana signal token is a Docker secret (a file under /run/secrets), never a value here.
+  DPE_PLATFORM_SECRETS_DIR: /run/secrets
+  DPE_PLATFORM_SECRETS_LAYOUT: flat
+x-signal-token: &signal-token
+  - source: kibana-signal-token
+    target: tenants.${DPE_SIGNAL_TOKEN_TENANT_ID:-00000000-0000-4000-8000-000000000001}.kibana-signal-token
 x-elastic-creds: &elastic-creds
   - dpe-elastic-creds:/etc/dpe/elastic:ro
 
@@ -59,6 +65,7 @@ services:
     ports:
       - "${DPE_API_BIND:-127.0.0.1}:${DPE_API_PORT:-8000}:8000"
     volumes: *elastic-creds
+    secrets: *signal-token
     depends_on:
       migrations:
         condition: service_completed_successfully
@@ -94,6 +101,7 @@ services:
     volumes:
       - dpe-work:/work
       - dpe-elastic-creds:/etc/dpe/elastic:ro
+    secrets: *signal-token
     depends_on:
       migrations:
         condition: service_completed_successfully
@@ -314,6 +322,13 @@ services:
       timeout: 10s
       retries: 30
       start_period: 60s
+# Source of the tenant's Kibana signal token. Create it with
+#   python -m dpe_obs.signal_token_cli create --tenant <id> --target file --root <dir> --layout flat --uid 10001
+# and set DPE_KIBANA_SIGNAL_TOKEN_FILE to that file (0400, owned by uid 10001). Unset: /dev/null, which DPE refuses as
+# a secret, so Kibana alert rules are skipped. docs/install/compose.md.
+secrets:
+  kibana-signal-token:
+    file: ${DPE_KIBANA_SIGNAL_TOKEN_FILE:-/dev/null}
 volumes:
   dpe-work:
   dpe-pgdata:

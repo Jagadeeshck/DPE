@@ -16,7 +16,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Callable, Mapping, Sequence
 
-from dpe.secrets import TENANT_NAME_PREFIXES, AwsSecretsManagerBackend, SecretResolver
+from dpe.secrets import (
+    PLATFORM_FILE_BACKEND, TENANT_NAME_PREFIXES, AwsSecretsManagerBackend, PlatformFileSecretBackend, SecretResolver,
+)
 from dpe.tenancy import ActorType, Role, TenantContext
 from dpe_obs.backend import validate_observability_settings
 from dpe_providers import default_registry
@@ -69,7 +71,8 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
         {"aws-secretsmanager": AwsSecretsManagerBackend(
             region=settings.aws_secrets_region, client_factory=secrets_client_factory,
             reader_role_arn=settings.aws_secrets_reader_role_arn, sts_factory=secrets_sts_factory,
-            allow_ambient=settings.dev_mode)},
+            allow_ambient=settings.dev_mode),
+         PLATFORM_FILE_BACKEND: PlatformFileSecretBackend.from_env()},
         dev_mode=settings.dev_mode, name_prefixes=TENANT_NAME_PREFIXES)
     issuer = ConnectionModeIssuer({
         "aws_assume_role": AwsAssumeRoleCredentialIssuer(

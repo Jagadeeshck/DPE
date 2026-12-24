@@ -69,5 +69,11 @@ dpe_elasticsearch_mode: external
 dpe_es_api_key_credential: "{{ dpe_config_dir }}/credentials/dpe-es-api-key.cred"
 dpe_es_ca_credential: "{{ dpe_config_dir }}/credentials/dpe-es-ca.cred"
 
+# The tenant's Kibana signal token, an encrypted systemd credential the units load (DPE_PLATFORM_SECRETS_DIR=%d). The
+# role creates it once with dpe_obs.signal_token_cli when missing (never an Ansible variable) and keeps it on rerun.
+# To rotate: run the CLI with --rotate on the host, then `python -m dpe_obs.setup_cli --rules`. docs/install/vm.md.
+dpe_signal_token_enabled: "{{ dpe_elasticsearch_mode == 'bundled' }}"
+dpe_signal_token_tenant_id: "00000000-0000-4000-8000-000000000001"
+dpe_signal_token_credential: "{{ dpe_config_dir }}/credentials/tenants.{{ dpe_signal_token_tenant_id }}.kibana-signal-token.cred"
 dpe_db_credential: "{{ dpe_config_dir }}/credentials/dpe-db-password.cred"
 dpe_services: [dpe-api, dpe-worker, dpe-scheduled-worker]

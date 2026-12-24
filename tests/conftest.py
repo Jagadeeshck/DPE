@@ -12,6 +12,23 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 
+def _isolate_ambient_database_settings() -> None:
+    """Tests never read a developer's shell database settings. ``DPE_DATABASE_URL`` (and its password file) would put
+    the API into queue mode and break the in-memory API tests; tests that need it set it themselves with monkeypatch.
+    ``DPE_TEST_DATABASE_URL`` is kept only when its server answers, so a stale value left in the shell skips the
+    PostgreSQL tests instead of failing them. ``make test-pg`` sets it to a running container."""
+    for name in ("DPE_DATABASE_URL", "DPE_DATABASE_PASSWORD_FILE"):
+        os.environ.pop(name, None)
+    url = os.environ.get("DPE_TEST_DATABASE_URL")
+    if not url:
+        return
+    import socket
+    from sqlalchemy.engine import make_url
+    try:
+        parsed = make_url(url)
+        socket.create_connection((parsed.host or "127.0.0.1", parsed.port or 5432), timeout=2).close()
+    except Exception:  # noqa: BLE001 - any failure means the server is not reachable
+        os.environ.pop("DPE_TEST_DATABASE_URL", None)
 def _use_worker_database() -> None:
     """Under pytest-xdist, point DPE_TEST_DATABASE_URL at a database owned by this worker (``<name>_gw0``).
 
@@ -45,6 +62,7 @@ def _use_worker_database() -> None:
     os.environ["DPE_TEST_DATABASE_URL"] = url.set(database=name).render_as_string(hide_password=False)
 
 
+_isolate_ambient_database_settings()
 _use_worker_database()
 
 # Wall-clock deadlines make property tests flaky on a loaded or parallel runner. max_examples stays at the

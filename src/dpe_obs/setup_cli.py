@@ -82,12 +82,15 @@ def _create_rules(repository: Any, backend: ElasticsearchBackend, tenant: Any, c
 
 
 def _secret_resolver() -> Any:
-    from dpe.secrets import TENANT_NAME_PREFIXES, AwsSecretsManagerBackend, SecretResolver, parse_dev_mode
+    from dpe.secrets import (
+        PLATFORM_FILE_BACKEND, TENANT_NAME_PREFIXES, AwsSecretsManagerBackend, PlatformFileSecretBackend,
+        SecretResolver, parse_dev_mode,
+    )
     dev_mode = parse_dev_mode()
     aws = AwsSecretsManagerBackend(region=os.environ.get("DPE_AWS_SECRETS_REGION") or os.environ.get("AWS_REGION"),
                                    reader_role_arn=os.environ.get("DPE_AWS_SECRETS_READER_ROLE_ARN") or None,
                                    allow_ambient=dev_mode)
-    return SecretResolver({"aws-secretsmanager": aws},
+    return SecretResolver({"aws-secretsmanager": aws, PLATFORM_FILE_BACKEND: PlatformFileSecretBackend.from_env()},
                           dev_mode=dev_mode, name_prefixes=TENANT_NAME_PREFIXES)
 if __name__ == "__main__":
     raise SystemExit(main())
