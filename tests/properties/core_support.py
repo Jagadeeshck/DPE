@@ -236,6 +236,9 @@ PUBLIC_AUTH_ROUTES = frozenset({
     ("GET", "/v1/auth/discover"), ("GET", "/v1/auth/jwks"),
     ("POST", "/v1/auth/mfa/enroll"), ("POST", "/v1/auth/mfa/verify"),
     ("POST", "/v1/auth/platform/login"), ("GET", "/v1/auth/platform/realms"), ("POST", "/v1/auth/platform/realms"),
+    # platform operator routes: guarded by platform_ctx (a platform token), not by a tenant permission
+    ("GET", "/v1/auth/platform/users"), ("PUT", "/v1/auth/platform/users/{user_id}"),
+    ("POST", "/v1/auth/platform/users/{user_id}/unlock"),
 })
 
 

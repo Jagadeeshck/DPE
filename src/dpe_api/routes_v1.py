@@ -103,6 +103,16 @@ def _memberships(ctx: TenantContext, repo: Any) -> list[dict[str, Any]]:
 @router.post("/tenants", status_code=status.HTTP_201_CREATED)
 def create_tenant(payload: TenantCreate, _: TenantContext = Depends(_require_platform_operator),
                   repo=Depends(get_repository)) -> dict[str, Any]:
+    settings = payload.settings or {}
+    issuer, audience = settings.get("oidc_issuer"), settings.get("oidc_audience")
+    if isinstance(issuer, str) and issuer and isinstance(audience, str) and audience:
+        # an (issuer, audience) pair routes tokens to one tenant only: refuse a pair already bound anywhere
+        taken = repo.platform.realms.find_by_binding(issuer, audience) is not None or any(
+            (t.settings or {}).get("oidc_issuer") == issuer and (t.settings or {}).get("oidc_audience") == audience
+            for t in repo.platform.tenants.list())
+        if taken:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail={"code": "conflict", "message": "The name or binding is already in use"})
     return _tenant_body(repo.platform.tenants.create(payload.name, payload.settings))
 
 

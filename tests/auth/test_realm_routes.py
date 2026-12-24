@@ -37,13 +37,14 @@ def test_role_mapping_crud_and_preview(aw):
         "name": "ops", "roles": ["builder"], "rules": {"field": {"name": "claims.groups", "any_of": ["ops"]}}})
     assert made.status_code == 201
     c.post("/v1/auth/role-mappings", headers=h, json={
-        "name": "admins", "roles": ["admin"], "rules": {"all": [{"field": {"name": "email", "glob": "*@corp.test"}},
+        "name": "admins", "roles": ["admin"], "rules": {"all": [{"field": {"name": "realm", "equals": "corp"}},
+                                                               {"field": {"name": "email", "glob": "*@corp.test"}},
                                                                {"except": {"field": {"name": "username", "equals": "bob"}}}]}})
     both = c.post("/v1/auth/role-mappings/preview", headers=h, json={
-        "email": "al@corp.test", "username": "al", "claims": {"groups": ["ops"]}}).json()
+        "realm": "corp", "email": "al@corp.test", "username": "al", "claims": {"groups": ["ops"]}}).json()
     assert both == {"role": "admin", "matched": ["ops", "admins"]}
     excluded = c.post("/v1/auth/role-mappings/preview", headers=h, json={
-        "email": "bob@corp.test", "username": "bob", "claims": {"groups": ["ops"]}}).json()
+        "realm": "corp", "email": "bob@corp.test", "username": "bob", "claims": {"groups": ["ops"]}}).json()
     assert excluded == {"role": "builder", "matched": ["ops"]}
     assert c.post("/v1/auth/role-mappings/preview", headers=h, json={}).json() == {"role": None, "matched": []}
     mapping_id = made.json()["id"]

@@ -55,8 +55,10 @@ def test_rotation_keeps_the_old_kid_during_the_overlap_then_retires_it(aw):
     assert old_kid not in _kids(aw) and new_kid in _kids(aw)
     assert aw.client.get("/v1/me", headers=aw.bearer(old)).status_code == 401  # retired kid rejected
     assert aw.repo.platform.signing_keys.get_by_kid(old_kid).status == "retired"
-    # put the shared key back for the tests that follow on a persistent database
+    # put the shared key back for the tests that follow on a persistent database. A replica on the older reference
+    # alone does not undo a rotation; going back is an explicit rotate.
     aw.services.signer = SigningKeyManager(aw.repo.platform.signing_keys, aw.store, aw.clock, aw.signing_ref, dev_mode=True)
+    aw.services.signer.rotate(aw.signing_ref)
     assert old_kid in _kids(aw)
 
 

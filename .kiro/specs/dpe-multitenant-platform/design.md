@@ -559,7 +559,28 @@ Routes (`/v1/auth`): `realms` (list, create, update, delete, `order`, `{id}/test
 
 Tokens and keys: native login issues 15 minute access tokens signed by a DPE signing key and rotating refresh tokens with reuse detection. The signing key sits behind a SecretRef, carries a `kid`, rotates with an overlap window and is published at `GET /v1/auth/jwks`. The tenant claim comes from the realm that issued the token. TOTP secrets and recovery code hashes are never returned after enrolment; recovery codes are shown once. Native login policy is `native_login` in Tenant settings: `enabled`, `break_glass_only` or `disabled`.
 
-Property 7: role mapping rules generalise group mapping. A group-to-role mapping is one rule type, and Property 7 (highest mapped role wins, no mapping means no access) holds for the whole rule language. No new property number is added.
+Property 7: role mapping rules generalise group mapping. A group-to-role mapping is one rule type, and Property 7 (highest mapped role wins, no mapping means no access) holds for the whole rule language. Property 49 covers the separation between local and external identities.
+
+### Authentication realms: security decisions
+
+Migration 0010 adds `local_users.password_expires_at`, binds existing local roles to identities and copies remaining legacy OIDC settings into realm records.
+
+- Local roles are bound to identities. A local user's role is the mapping `local:<username>` with the rule `all: [realm_id equals <native realm id>, subject equals <local user id>]`. Facts carry `realm`, `realm_id` and `subject` (the verified `sub`, or the local user id). Any rule on an identity field (`subject`, `username`, `email`, `claims.sub`, `claims.preferred_username`, `claims.email`) must be a top-level `all` with a direct `realm` or `realm_id` condition. The API refuses other rules with 422 `mapping_requires_realm`, and the evaluator ignores a stored one. An external token whose `preferred_username`, `email` or `sub` copies a local admin therefore gets nothing from that admin's mapping.
+- `email` is a fact for oidc and jwt identities only when the token has `email_verified` true.
+- Platform operators are local users of the default tenant named in the platform realm `operators`. The default tenant's admin routes treat them as nonexistent (404; creating a reserved name is a 409). Only a platform token can list, reset, disable or unlock them, through `/v1/auth/platform/users`. The bootstrap writes the operator's password to a platform-scoped reference (`DPE_BOOTSTRAP_PLATFORM_SECRET_REF`) or a file.
+- (issuer, audience) uniqueness covers realm records and legacy tenant settings: creating a realm or a tenant whose pair is already bound by either is a generic 409, and the legacy reader refuses a pair named by two tenants.
+- One-time passwords (bootstrap, admin reset, host reset) are never printed or logged. They go to a secret reference or to a new 0600 file in `DPE_BOOTSTRAP_DIR` (default `.dpe/bootstrap` in development mode only), and only the path is logged. Without a destination the bootstrap does nothing and says which setting is missing. They expire 24 hours after they are set. First login forces a password change, and admins and operators must enrol TOTP before a token is issued.
+- Host recovery: `python -m dpe_api.auth_cli reset-password` (writes the file), `reset-mfa` (removes TOTP and recovery codes, revokes sessions, audited) and `retire-key -- <kid>` (ends the overlap of a rotated signing key after a compromise; the active key must be rotated first).
+- Recovery codes are consumed by one atomic repository call (row lock in PostgreSQL), so a code works once under concurrency.
+- Signing keys: the overlap is `DPE_AUTH_KEY_OVERLAP_SECONDS` (default 3600) and never shorter than the access-token lifetime. A replica still configured with an older reference does not flip the active key back while the newer key is usable; going back is an explicit rotate. The private key is cached in process memory for at most 5 minutes so a secret-backend outage does not stop sign-in. The public `GET /v1/auth/jwks` is served from a 30 second cache; verification reads the store.
+- External key sets: cached for 5 minutes, refetched once per 30 seconds when a token names an unknown `kid` (IdP rotation), and a failed fetch fails fast for 15 seconds.
+- Rate limiting: the per-address limiter counts the X-Forwarded-For client only when the socket peer is in `DPE_TRUSTED_PROXIES` (addresses or CIDR ranges); otherwise the peer. Behind an ingress, set it to the ingress address range, or every client shares one bucket.
+
+Deliberate choices, with the reason:
+
+- The address limiter, the TOTP replay guard and the key caches live in each API process. With N replicas the address limit is N times higher and a TOTP code could be replayed once on another replica inside its 90 second window. The per-account failure counter and lockout are persisted and bound guessing regardless of replica count. A shared store (database or Redis) for these would add a write per request; revisit when more than a few replicas run.
+- Every failed login for a known tenant writes an audit event, as Requirement 2 requires for every failure. An attacker spread over many addresses can grow the audit chain; the per-address limiter bounds the rate per address, and the events are what detects such an attack. Sampling would hide it.
+- Timing is equalised on the password hash: every path runs exactly one argon2 verification (the dummy verify when no hash exists). A known account additionally writes its failure counter, and an unknown tenant skips the audit write. These differences are database writes of a few milliseconds against an argon2 verification of tens of milliseconds and network jitter; they are not equalised with artificial delays.
 
 ## Data Models
 
@@ -972,3 +993,7 @@ Not suited to property tests, covered by other strategies: UI rendering and acce
 *For any* generated Implementation_Package, evidence bundle or handover report, the output contains the KJC InfoTech copyright notice.
 
 **Validates: Requirements 23.7**
+
+### Property 49: Local roles never reach another realm's identities
+*For any* set of role mappings that includes the identity-bound mappings of local users, and *for any* identity verified by an oidc or jwt realm whose subject, user name and email copy those of a local user, the role the identity receives is the same as without the local users' mappings: it depends only on the identity's realm, subject and claims.
+**Validates: Requirements 2.9, 2.10**

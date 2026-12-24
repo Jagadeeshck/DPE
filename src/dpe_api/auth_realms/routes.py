@@ -25,9 +25,9 @@ from dpe_store.protocol import ConflictError, StoreError
 
 from . import passwords
 from .jwks import StaticKeys, clean_keys, discover_jwks_uri, fetch_jwks, has_private_material
-from .login import AuthFailure, LoginService, NotConfigured, PolicyViolation, RateLimited
-from .realms import is_internal, system_ctx
-from .role_mapping import evaluate_rules, resolve_roles
+from .login import ONE_TIME_PASSWORD_TTL, AuthFailure, LoginService, NotConfigured, PolicyViolation, RateLimited
+from .realms import is_internal, local_realm, system_ctx
+from .role_mapping import evaluate_rules, local_user_rules, requires_realm, resolve_roles
 from .services import RealmServices
 from .ssrf import SsrfError, check_url
 from .tokens import PLATFORM_AUDIENCE, SigningUnavailable
@@ -43,9 +43,11 @@ ALLOWED_CONFIG: dict[str, frozenset[str]] = {
 }
 
 
-def _address(request: Request) -> str:
-    """The socket peer. X-Forwarded-For is not trusted here: behind a proxy, configure the server's trusted proxies."""
-    return request.client.host if request.client else "unknown"
+def _address(request: Request, services: RealmServices) -> str:
+    """The client address for the rate limiter: the socket peer, or the X-Forwarded-For client when the peer is one
+    of ``DPE_TRUSTED_PROXIES``."""
+    return services.client_address(request.client.host if request.client else None,
+                                   request.headers.get("x-forwarded-for"))
 
 
 def _unprocessable(message: object, code: str = "invalid_request") -> HTTPException:
@@ -161,6 +163,8 @@ class MappingUpdate(BaseModel):
 
 class PreviewBody(BaseModel):
     realm: str = ""
+    realm_id: str = ""
+    subject: str = ""
     username: str = ""
     email: str = ""
     claims: dict[str, Any] = Field(default_factory=dict)
@@ -190,6 +194,9 @@ def _check_rules(rules: Any) -> dict[str, Any]:
 
     if not isinstance(rules, dict) or len(json.dumps(rules, default=str)) > MAX_RULES_BYTES:
         raise _unprocessable("rules must be an object of at most 16 KB")
+    if requires_realm(rules):
+        raise _unprocessable("a rule on subject, username or email needs a top-level all with a realm or realm_id "
+                             "condition", "mapping_requires_realm")
     return rules
 
 
@@ -229,6 +236,12 @@ def validate_config(realm_type: str, config: dict[str, Any], services: RealmServ
                 raise _unprocessable(f"{key} must be an https URL on a public host") from None
     if services.issuer and config["issuer"].rstrip("/").lower() == services.issuer.rstrip("/").lower():
         raise _conflict()  # the DPE issuer is reserved for DPE-signed tokens
+    for tenant in services.repo.platform.tenants.list():
+        legacy = tenant.settings or {}
+        same_issuer = str(legacy.get("oidc_issuer") or "").lower() == config["issuer"].lower()
+        if (ctx is None or tenant.id != ctx.tenant_id) and same_issuer \
+                and legacy.get("oidc_audience") == config["audience"]:
+            raise _conflict()  # another tenant's settings already own this (issuer, audience) pair
     if realm_type == "jwt":
         if not isinstance(config.get("sub_pattern"), str) or not config["sub_pattern"]:
             raise _unprocessable("sub_pattern is required")
@@ -394,7 +407,8 @@ def create_mapping(payload: MappingIn, ctx: TenantContext = Depends(require(Perm
 def preview_mappings(payload: PreviewBody, ctx: TenantContext = Depends(require(Permission.admin)),
                      repo: Any = Depends(get_repository)):
     check_body_tenant(ctx, payload.tenant_id)
-    facts = {"realm": payload.realm, "username": payload.username, "email": payload.email, "claims": payload.claims}
+    facts = {"realm": payload.realm, "realm_id": payload.realm_id, "subject": payload.subject,
+             "username": payload.username, "email": payload.email, "claims": payload.claims}
     mappings = repo.for_tenant(ctx).role_mappings.list()
     role = resolve_roles(mappings, facts)
     matched = [m.name for m in mappings if m.enabled and evaluate_rules(m.rules, facts)]
@@ -429,15 +443,15 @@ def _local_mapping_name(username: str) -> str:
     return f"local:{username.lower()}"
 
 
-def _set_user_role(trepo: Any, username: str, role: str | None) -> None:
-    """A user's role is a role mapping named ``local:<username>`` with a username-equals rule."""
-    name = _local_mapping_name(username)
+def _set_user_role(trepo: Any, user: Any, role: str | None) -> None:
+    """A user's role is a role mapping named ``local:<username>`` bound to the native realm id and the user id."""
+    name = _local_mapping_name(user.username)
     existing = next((m for m in trepo.role_mappings.list() if m.name == name), None)
     if role is None:
         if existing is not None:
             trepo.role_mappings.delete(existing.id)
         return
-    rules = {"field": {"name": "username", "equals": username}}
+    rules = local_user_rules(local_realm(trepo).id, user.id)
     if existing is None:
         trepo.role_mappings.create(name, [role], rules)
     else:
@@ -453,35 +467,52 @@ def _user_body(trepo: Any, user: Any, now: Any) -> dict[str, Any]:
             "created_at": user.created_at}
 
 
+def operator_names(repo: Any) -> set[str]:
+    """User names (lower case) of the platform operators: the ``operators`` of every platform native realm."""
+    return {str(n).lower() for r in repo.platform.realms.list_platform() if r.type == "native"
+            for n in (r.config.get("operators") or [])}
+
+
+def _hidden(repo: Any, ctx: TenantContext) -> set[str]:
+    """Platform operator accounts are local users of the default tenant, but they belong to the platform chain:
+    the default tenant's admin routes treat them as nonexistent (404), like any other cross-scope resource."""
+    return operator_names(repo) if ctx.tenant_id == DEFAULT_TENANT_ID else set()
+
+
 @router.get("/users")
 def list_users(ctx: TenantContext = Depends(require(Permission.admin)), repo: Any = Depends(get_repository),
                services: RealmServices = Depends(get_realm_services)):
     trepo = repo.for_tenant(ctx)
-    return {"items": [_user_body(trepo, u, services.clock()) for u in trepo.local_users.list()]}
+    hidden = _hidden(repo, ctx)
+    return {"items": [_user_body(trepo, u, services.clock()) for u in trepo.local_users.list()
+                      if u.username.lower() not in hidden]}
 
 
 @router.post("/users", status_code=status.HTTP_201_CREATED)
 def create_user(payload: UserIn, ctx: TenantContext = Depends(require(Permission.admin)),
                 repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
     check_body_tenant(ctx, payload.tenant_id)
+    if payload.username.lower() in _hidden(repo, ctx):
+        raise _conflict()  # a platform operator name is reserved
     one_time = None if payload.password else passwords.generate_one_time_password()
     try:
         password_hash = passwords.hash_password(payload.password or one_time or "")
     except passwords.PasswordPolicyError as exc:
         raise _unprocessable(exc, "weak_password") from None
     trepo = repo.for_tenant(ctx)
-    user = _guard(lambda: trepo.local_users.create(payload.username, payload.email, password_hash, True))
+    expires = services.clock() + ONE_TIME_PASSWORD_TTL
+    user = _guard(lambda: trepo.local_users.create(payload.username, payload.email, password_hash, True, expires))
     if payload.role:
-        _guard(lambda: _set_user_role(trepo, user.username, payload.role))
+        _guard(lambda: _set_user_role(trepo, user, payload.role))
     body = _user_body(trepo, user, services.clock())
     if one_time:
         body["one_time_password"] = one_time  # shown once; the user must change it at first login
     return body
 
 
-def _own_user(trepo: Any, user_id: str) -> Any:
+def _own_user(trepo: Any, user_id: str, hidden: set[str] | None = None) -> Any:
     user = trepo.local_users.get(user_id)
-    if user is None:
+    if user is None or user.username.lower() in (hidden or set()):
         raise not_found()
     return user
 
@@ -491,19 +522,19 @@ def update_user(user_id: str, payload: UserUpdate, ctx: TenantContext = Depends(
                 repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
     check_body_tenant(ctx, payload.tenant_id)
     trepo = repo.for_tenant(ctx)
-    user = _own_user(trepo, user_id)
+    user = _own_user(trepo, user_id, _hidden(repo, ctx))
     one_time = None
     if payload.status is not None and payload.status != user.status:
         _guard(lambda: trepo.local_users.set_status(user.id, payload.status))
         if payload.status == "disabled":
             trepo.auth_sessions.revoke_user(user.id, "user_disabled")
     if payload.role is not None:
-        _guard(lambda: _set_user_role(trepo, user.username, payload.role))
+        _guard(lambda: _set_user_role(trepo, user, payload.role))
     if payload.reset_password:
         one_time = passwords.generate_one_time_password()
         LoginService(services).set_password(
             repo.platform.tenants.get(ctx.tenant_id), user, one_time, ctx.user_id, True, "auth.password_reset")
-    body = _user_body(trepo, _own_user(trepo, user_id), services.clock())
+    body = _user_body(trepo, _own_user(trepo, user_id, _hidden(repo, ctx)), services.clock())
     if one_time:
         body["one_time_password"] = one_time
     return body
@@ -515,10 +546,10 @@ def delete_user(user_id: str, ctx: TenantContext = Depends(require(Permission.ad
     """Users are never removed from the table (audit and sessions refer to them): the account is disabled, its
     sessions are revoked and its role mapping is deleted."""
     trepo = repo.for_tenant(ctx)
-    user = _own_user(trepo, user_id)
+    user = _own_user(trepo, user_id, _hidden(repo, ctx))
     _guard(lambda: trepo.local_users.set_status(user.id, "disabled"))
     trepo.auth_sessions.revoke_user(user.id, "user_deleted")
-    _guard(lambda: _set_user_role(trepo, user.username, None))
+    _guard(lambda: _set_user_role(trepo, user, None))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -526,7 +557,7 @@ def delete_user(user_id: str, ctx: TenantContext = Depends(require(Permission.ad
 def unlock_user(user_id: str, ctx: TenantContext = Depends(require(Permission.admin)),
                 repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
     trepo = repo.for_tenant(ctx)
-    user = _own_user(trepo, user_id)
+    user = _own_user(trepo, user_id, _hidden(repo, ctx))
     updated = _guard(lambda: trepo.local_users.clear_lock(user.id))
     return _user_body(trepo, updated, services.clock())
 
@@ -537,7 +568,7 @@ def unlock_user(user_id: str, ctx: TenantContext = Depends(require(Permission.ad
 @router.get("/discover")
 def discover(request: Request, email: str | None = None, tenant: str | None = None,
              login: LoginService = Depends(_service)) -> dict[str, Any]:
-    _flow(lambda: login._throttle("discover:" + _address(request)))
+    _flow(lambda: login._throttle("discover:" + _address(request, login.s)))
     return login.discover(email, tenant)
 
 
@@ -545,7 +576,7 @@ def discover(request: Request, email: str | None = None, tenant: str | None = No
 def jwks(response: Response, services: RealmServices = Depends(get_realm_services)) -> dict[str, Any]:
     response.headers["Cache-Control"] = "public, max-age=60"
     try:
-        return services.signer.jwks()
+        return services.signer.public_jwks()
     except SigningUnavailable:
         return {"keys": []}
 
@@ -555,13 +586,13 @@ def jwks(response: Response, services: RealmServices = Depends(get_realm_service
 
 @router.post("/login")
 def login_route(payload: LoginBody, request: Request, login: LoginService = Depends(_service)) -> dict[str, Any]:
-    return _flow(lambda: login.login(_address(request), payload.username, payload.password, payload.tenant,
+    return _flow(lambda: login.login(_address(request, login.s), payload.username, payload.password, payload.tenant,
                                      payload.new_password))
 
 
 @router.post("/refresh")
 def refresh_route(payload: RefreshBody, request: Request, login: LoginService = Depends(_service)):
-    return _flow(lambda: login.refresh(_address(request), payload.refresh_token))
+    return _flow(lambda: login.refresh(_address(request, login.s), payload.refresh_token))
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -589,7 +620,7 @@ def _mfa_actor(request: Request, body: MfaBody, authorization: str | None, authe
 @router.post("/mfa/enroll")
 def mfa_enroll(payload: MfaBody, request: Request, authorization: str | None = Header(default=None),
                authenticator: Authenticator = Depends(get_authenticator), login: LoginService = Depends(_service)):
-    _flow(lambda: login._throttle(_address(request)))
+    _flow(lambda: login._throttle(_address(request, login.s)))
     tenant, user = _mfa_actor(request, payload, authorization, authenticator, login)
     return _flow(lambda: login.enroll_mfa(tenant, user))
 
@@ -598,9 +629,9 @@ def mfa_enroll(payload: MfaBody, request: Request, authorization: str | None = H
 def mfa_verify(payload: MfaBody, request: Request, authorization: str | None = Header(default=None),
                authenticator: Authenticator = Depends(get_authenticator), login: LoginService = Depends(_service)):
     if payload.mfa_token:
-        return _flow(lambda: login.verify_mfa(_address(request), payload.mfa_token, payload.code,
+        return _flow(lambda: login.verify_mfa(_address(request, login.s), payload.mfa_token, payload.code,
                                               payload.recovery_code))
-    _flow(lambda: login._throttle(_address(request)))
+    _flow(lambda: login._throttle(_address(request, login.s)))
     tenant, user = _mfa_actor(request, payload, authorization, authenticator, login)
     codes = _flow(lambda: login.confirm_mfa(tenant, user, payload.code or ""))
     return {"step": "enrolled", "recovery_codes": codes}
@@ -653,7 +684,7 @@ def platform_ctx(authorization: str | None = Header(default=None),
 
 @router.post("/platform/login")
 def platform_login(payload: LoginBody, request: Request, login: LoginService = Depends(_service)):
-    return _flow(lambda: login.login(_address(request), payload.username, payload.password, None,
+    return _flow(lambda: login.login(_address(request, login.s), payload.username, payload.password, None,
                                      payload.new_password, platform=True))
 
 
@@ -678,4 +709,66 @@ def create_platform_realm(payload: RealmIn, who: PlatformContext = Depends(platf
     return _realm_body(realm)
 
 
-__all__ = ["PlatformContext", "platform_ctx", "router"]
+class PlatformUserUpdate(BaseModel):
+    status: Literal["active", "disabled"] | None = None
+    reset_password: bool = False
+
+
+def _operator(repo: Any, user_id: str) -> tuple[Any, Any, Any]:
+    """``(default tenant, tenant-bound repo, user)`` for a platform operator account, else 404."""
+    default = repo.platform.tenants.get(DEFAULT_TENANT_ID)
+    if default is None:
+        raise not_found()
+    trepo = repo.for_tenant(system_ctx(default))
+    user = trepo.local_users.get(user_id)
+    if user is None or user.username.lower() not in operator_names(repo):
+        raise not_found()
+    return default, trepo, user
+
+
+def _operator_body(user: Any, now: Any) -> dict[str, Any]:
+    return {"id": user.id, "username": user.username, "status": user.status, "mfa_enrolled": user.mfa.totp_enrolled,
+            "must_change_password": user.must_change_password,
+            "locked": bool(user.locked_until and user.locked_until > now), "last_login_at": user.last_login_at,
+            "created_at": user.created_at}
+
+
+@router.get("/platform/users")
+def list_platform_users(_: PlatformContext = Depends(platform_ctx), repo: Any = Depends(get_repository),
+                        services: RealmServices = Depends(get_realm_services)):
+    default = repo.platform.tenants.get(DEFAULT_TENANT_ID)
+    if default is None:
+        return {"items": []}
+    names = operator_names(repo)
+    users = repo.for_tenant(system_ctx(default)).local_users.list()
+    return {"items": [_operator_body(u, services.clock()) for u in users if u.username.lower() in names]}
+
+
+@router.put("/platform/users/{user_id}")
+def update_platform_user(user_id: str, payload: PlatformUserUpdate, who: PlatformContext = Depends(platform_ctx),
+                         repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
+    default, _, user = _operator(repo, user_id)
+    trepo = repo.for_tenant(system_ctx(default, who.user_id))
+    one_time = None
+    if payload.status is not None and payload.status != user.status:
+        _guard(lambda: trepo.local_users.set_status(user.id, payload.status))
+        if payload.status == "disabled":
+            trepo.auth_sessions.revoke_user(user.id, "user_disabled")
+    if payload.reset_password:
+        one_time = passwords.generate_one_time_password()
+        LoginService(services).set_password(default, user, one_time, who.user_id, True, "auth.password_reset")
+    body = _operator_body(_operator(repo, user_id)[2], services.clock())
+    if one_time:
+        body["one_time_password"] = one_time
+    return body
+
+
+@router.post("/platform/users/{user_id}/unlock")
+def unlock_platform_user(user_id: str, who: PlatformContext = Depends(platform_ctx),
+                         repo: Any = Depends(get_repository), services: RealmServices = Depends(get_realm_services)):
+    default, _, user = _operator(repo, user_id)
+    updated = _guard(lambda: repo.for_tenant(system_ctx(default, who.user_id)).local_users.clear_lock(user.id))
+    return _operator_body(updated, services.clock())
+
+
+__all__ = ["PlatformContext", "operator_names", "platform_ctx", "router"]

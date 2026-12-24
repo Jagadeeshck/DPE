@@ -303,7 +303,7 @@ def test_migration_0009_copies_tenant_oidc_settings_into_realms(postgres_url):
                     ),
                     {"i": tid, "n": tname, "s": json.dumps(tsettings), "o": str(position)},
                 )
-        upgrade(target)
+        upgrade(target, "0009")
         with engine.connect() as conn:
             realms = conn.execute(text("SELECT tenant_id::text, type, name, config FROM auth_realms")).all()
             mappings = conn.execute(
@@ -322,6 +322,74 @@ def test_migration_0009_copies_tenant_oidc_settings_into_realms(postgres_url):
         assert {"auth_realms", "role_mappings", "local_users", "auth_sessions", "auth_signing_keys"} <= rls
         assert [h[0] for h in heads] == ["0009"]
         downgrade(target, "0008")
+    finally:
+        with admin.connect() as conn:
+            conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        admin.dispose()
+
+
+def test_migration_0010_binds_local_roles_to_identities_and_copies_late_oidc_settings(postgres_url):
+    """0010 upgrades from 0009: a ``local:<username>`` mapping gets the native realm id and user id rule, a mapping
+    without a user is left alone, legacy OIDC settings without a realm get one (unless two tenants share the pair),
+    ``password_expires_at`` exists, and forced RLS is back on every touched table."""
+    import json
+    from dpe_store.migrate import downgrade, upgrade
+
+    url = make_url(postgres_url)
+    name = f"dpe_mig_{uuid.uuid4().hex[:12]}"
+    admin = create_engine(url.set(drivername="postgresql+pg8000"), isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    try:
+        target = url.set(database=name).render_as_string(hide_password=False)
+        upgrade(target, "0009")
+        engine = create_engine(url.set(drivername="postgresql+pg8000", database=name))
+        late = {"oidc_issuer": "https://late.example.test", "oidc_audience": "late-aud",
+                "idp_group_roles": {"ops": "builder"}}
+        shared = {"oidc_issuer": "https://shared.example.test", "oidc_audience": "shared-aud"}
+        t_local, t_late, t_twin1, t_twin2 = (str(uuid.uuid4()) for _ in range(4))
+        realm_id, user_id = str(uuid.uuid4()), str(uuid.uuid4())
+        with engine.begin() as conn:
+            for position, (tid, tsettings) in enumerate(
+                    [(t_local, {}), (t_late, late), (t_twin1, shared), (t_twin2, shared)]):
+                conn.execute(text("INSERT INTO tenants (id, name, status, settings, created_at) VALUES "
+                                  "(:i, :n, 'active', CAST(:s AS jsonb), now() + (:o || ' seconds')::interval)"),
+                             {"i": tid, "n": f"t{position}", "s": json.dumps(tsettings), "o": str(position)})
+        with engine.begin() as conn:
+            conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": t_local})
+            conn.execute(text('INSERT INTO auth_realms (id, tenant_id, type, name, config, created_at) '
+                              "VALUES (:i, :t, 'native', 'local', '{}'::jsonb, now())"), {"i": realm_id, "t": t_local})
+            conn.execute(text("INSERT INTO local_users (id, tenant_id, username, password_hash, created_at) "
+                              "VALUES (:i, :t, 'Admin', 'hash-placeholder', now())"), {"i": user_id, "t": t_local})
+            for mapping, username in (("local:admin", "admin"), ("local:ghost", "ghost")):
+                conn.execute(text("INSERT INTO role_mappings (id, tenant_id, name, roles, rules, created_at) VALUES "
+                                  "(gen_random_uuid(), :t, :n, '[\"admin\"]'::jsonb, CAST(:r AS jsonb), now())"),
+                             {"t": t_local, "n": mapping,
+                              "r": json.dumps({"field": {"name": "username", "equals": username}})})
+        upgrade(target, "0010")
+        with engine.connect() as conn:
+            conn.execute(text("ALTER TABLE role_mappings NO FORCE ROW LEVEL SECURITY"))
+            conn.execute(text("ALTER TABLE auth_realms NO FORCE ROW LEVEL SECURITY"))
+            rules = dict(conn.execute(text("SELECT name, rules FROM role_mappings WHERE tenant_id = :t"),
+                                      {"t": t_local}).all())
+            realms = conn.execute(text("SELECT tenant_id::text, name, config FROM auth_realms "
+                                       "WHERE type = 'oidc'")).all()
+            late_maps = conn.execute(text("SELECT name, rules FROM role_mappings WHERE tenant_id = :t"),
+                                     {"t": t_late}).all()
+            conn.rollback()
+            rls = {r[0] for r in conn.execute(text("SELECT relname FROM pg_class WHERE relforcerowsecurity"))}
+            column = conn.execute(text("SELECT 1 FROM information_schema.columns WHERE table_name = 'local_users' "
+                                       "AND column_name = 'password_expires_at'")).first()
+        engine.dispose()
+        assert rules["local:admin"] == {"all": [{"field": {"name": "realm_id", "equals": realm_id}},
+                                                {"field": {"name": "subject", "equals": user_id}}]}
+        assert rules["local:ghost"] == {"field": {"name": "username", "equals": "ghost"}}  # no user: left alone
+        assert [(r[0], r[1]) for r in realms] == [(t_late, "oidc-migrated")]
+        assert realms[0][2]["issuer"] == "https://late.example.test"
+        assert late_maps == [("oidc-migrated-builder", {"field": {"name": "claims.groups", "any_of": ["ops"]}})]
+        assert {"tenants", "auth_realms", "role_mappings", "local_users"} <= rls
+        assert column is not None
+        downgrade(target, "0009")
     finally:
         with admin.connect() as conn:
             conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))

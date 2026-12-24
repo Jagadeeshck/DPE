@@ -16,7 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
-    - 1.11.0 (additive): authentication realms. New `/v1/auth` routes: `realms` (list, create, update, delete, `order`, `{id}/test`), `role-mappings` (CRUD, `preview`), `users` (admin CRUD, `unlock`), unauthenticated `discover`, `jwks`, `login`, `refresh`, `logout`, `mfa/enroll`, `mfa/verify`, `password/change`, and operator `platform/login` and `platform/realms`. Realm and mapping changes are admin only; a realm whose (issuer, audience) is already bound returns a generic 409 `conflict` that does not name the other tenant. Login failures are one generic 401, throttling is 429 with `Retry-After`. No required field was added to an existing route.
+    - 1.11.0 (additive): authentication realms. New `/v1/auth` routes: `realms` (list, create, update, delete, `order`, `{id}/test`), `role-mappings` (CRUD, `preview`), `users` (admin CRUD, `unlock`), unauthenticated `discover`, `jwks`, `login`, `refresh`, `logout`, `mfa/enroll`, `mfa/verify`, `password/change`, and operator `platform/login` and `platform/realms`. Realm and mapping changes are admin only; a realm whose (issuer, audience) is already bound returns a generic 409 `conflict` that does not name the other tenant. Login failures are one generic 401, throttling is 429 with `Retry-After`. Role mapping rules that use `subject`, `username`, `email` or the claims `sub`, `preferred_username` or `email` need a top-level `all` with a `realm` or `realm_id` condition, else 422 `mapping_requires_realm`. Platform operator accounts are 404 on the default tenant's `users` routes and managed only through `platform/users` (list, update, `unlock`) with a platform token. A tenant created with an (issuer, audience) pair that is already bound gets the generic 409. No required field was added to an existing route.
     - 1.10.0 (additive): `ObservabilityStatus` gains optional `mode` (`bundled` or `external`, setting `DPE_ELASTICSEARCH_MODE`), `pilot_only` (true in bundled mode), `license` (`type`, `status`, `expires_at`, null when unreadable), `capability_reasons` (per disabled feature: `version_unsupported`, `license_basic`, `license_expired`, `license_unknown`) and `reason`. `alerting`, `slo` and `anomaly` now also need an active trial, platinum or enterprise license. An invalid `DPE_OBSERVABILITY_BACKEND` or `DPE_ELASTICSEARCH_MODE` returns 200 with status `degraded`, all capabilities false and reason `invalid_backend_setting`. `POST /v1/hooks/kibana/alerts` now compares `X-DPE-Token` with a separate per-tenant signal token (SecretRef derived from `DPE_KIBANA_SIGNAL_SECRET_TEMPLATE`), no longer the registration secret; this supersedes the 1.7.0 note on reusing the registration secret.
     - 1.9.0 (additive): the unversioned MVP routes `/projects`, `/blueprints/validate`, `/policies/evaluate`, `/audit/events` and `/deployments` (plan, apply, approve, reject, status, logs) are deprecated. They keep working for the default tenant, still enforce plan, then approval, then apply, and every response carries `Deprecation: true` and `Sunset: Wed, 30 Jun 2027 00:00:00 GMT`. Documented deprecation date: 2027-06-30. Use the `/v1` routes instead. No `/v1` route changes.
     - 1.8.0 (additive): `POST /v1/environments/{id}/state-backend/replace` (admin only). Replaces the strategy and config of the environment's state backend. 409 `runs_in_progress` while a run of the environment is queued or running, 409 `state_backend_not_set` when there is no backend (use `PUT`), 200 with the unchanged record for an identical strategy and config. The record keeps its id and returns to `pending` until `POST /v1/state-backends/{id}/verify` makes it `active`; Terraform state is not moved. Audit event `state_backend.replaced`.
@@ -1998,6 +1998,8 @@ paths:
               type: object
               properties:
                 realm: {type: string}
+                realm_id: {type: string}
+                subject: {type: string}
                 username: {type: string}
                 email: {type: string}
                 claims: {type: object, additionalProperties: true}
@@ -2163,6 +2165,53 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "409": {$ref: "#/components/responses/Conflict"}
         "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/auth/platform/users:
+    get:
+      tags: [auth]
+      operationId: listPlatformUsers
+      summary: Platform operator only (platform token). The operator accounts of the platform chain.
+      responses:
+        "200":
+          description: Operator accounts
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlatformUserList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /v1/auth/platform/users/{user_id}:
+    put:
+      tags: [auth]
+      operationId: updatePlatformUser
+      summary: Platform operator only (platform token). Disable, enable or reset the password of an operator account.
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PlatformUserUpdate"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlatformUser"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/platform/users/{user_id}/unlock:
+    post:
+      tags: [auth]
+      operationId: unlockPlatformUser
+      summary: Platform operator only (platform token).
+      parameters:
+        - {name: user_id, in: path, required: true, schema: {type: string}}
+      responses:
+        "200":
+          description: Unlocked
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PlatformUser"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
 components:
   securitySchemes:
     bearerAuth:
@@ -3149,6 +3198,29 @@ components:
         last_login_at: {type: [string, "null"], format: date-time}
         created_at: {type: string, format: date-time}
         one_time_password: {type: string, description: Present once on create or reset when DPE generated the password}
+    PlatformUser:
+      type: object
+      properties:
+        id: {type: string}
+        username: {type: string}
+        status: {type: string}
+        mfa_enrolled: {type: boolean}
+        must_change_password: {type: boolean}
+        locked: {type: boolean}
+        last_login_at: {type: [string, "null"], format: date-time}
+        created_at: {type: string, format: date-time}
+        one_time_password: {type: string, description: Present once after a reset}
+    PlatformUserList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/PlatformUser"}
+    PlatformUserUpdate:
+      type: object
+      properties:
+        status: {type: string, enum: [active, disabled]}
+        reset_password: {type: boolean}
     LocalUserInput:
       type: object
       required: [username]

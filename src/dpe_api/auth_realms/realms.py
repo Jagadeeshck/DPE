@@ -48,6 +48,21 @@ def is_internal(realm: Any) -> bool:
     return bool(realm.type == "oidc" and realm.config.get("internal") is True)
 
 
+def local_realm(repo: Any) -> Any:
+    """The native realm that local users sign in through (the first enabled one in chain order, as login uses),
+    created when the tenant has none. ``repo`` is tenant-bound."""
+    for _ in range(2):
+        natives = [r for r in repo.realms.list() if r.type == "native"]
+        found = next((r for r in natives if r.enabled), None) or next(iter(natives), None)
+        if found is not None:
+            return found
+        try:
+            return repo.realms.create("native", NATIVE_REALM_NAME, {})
+        except ConflictError:
+            continue  # created concurrently, or the name is taken by a realm of another type
+    raise ConflictError("no native realm")
+
+
 def ensure_tenant_realms(services: RealmServices, tenant: Any) -> None:
     """Make sure the tenant has its internal ``dpe-native`` realm (type oidc, bound to the DPE issuer and the tenant
     audience) and, when it has no realm at all, a native realm. Idempotent. No-op without an issuer."""
@@ -86,6 +101,14 @@ def peek_claims(token: str) -> dict[str, Any]:
     return claims
 
 
+def _header_kid(token: str) -> str | None:
+    try:
+        kid = _b64json(token.split(".")[0]).get("kid")
+    except Exception:
+        return None
+    return kid if isinstance(kid, str) else None
+
+
 def audiences_of(claims: dict[str, Any]) -> list[str]:
     aud = claims.get("aud")
     values = [aud] if isinstance(aud, str) else aud if isinstance(aud, list) else []
@@ -100,6 +123,26 @@ def realm_recognises(config: dict[str, Any], issuer: str, audiences: list[str]) 
         and isinstance(cfg_aud, str)
         and cfg_aud in audiences
     )
+
+
+def local_facts(realm_name: str, realm_id: str, user: Any) -> dict[str, Any]:
+    """Role-mapping facts of a local user signed in through a native realm (also used for DPE-issued tokens)."""
+    return {"realm": realm_name, "realm_id": realm_id, "subject": user.id, "username": user.username,
+            "email": user.email, "claims": {}}
+
+
+def external_facts(realm_name: str, realm_id: str, claims: dict[str, Any]) -> dict[str, Any]:
+    """Facts of an identity verified by an oidc or jwt realm. ``email`` is set only when the IdP marks it verified
+    (``email_verified`` true), so an address a user typed in at the IdP cannot satisfy an email rule."""
+    verified_email = claims.get("email_verified") in (True, "true")
+    return {
+        "realm": realm_name,
+        "realm_id": realm_id,
+        "subject": str(claims["sub"]),
+        "username": str(claims.get("preferred_username") or claims["sub"]),
+        "email": str(claims.get("email") or "") if verified_email else "",
+        "claims": claims,
+    }
 
 
 @dataclass
@@ -148,11 +191,16 @@ class RealmChainAuthenticator:
 
     def _legacy(self, issuer: str, audiences: list[str]) -> _Handler | None:
         """A virtual oidc realm from the tenant settings ``oidc_issuer``/``oidc_audience``/``idp_groups_claim``/
-        ``idp_group_roles``, used only when no stored realm of that tenant covers the issuer."""
-        for tenant in self._repo.platform.tenants.list():
+        ``idp_group_roles``, used only when no stored realm of that tenant covers the issuer. When the settings of
+        two tenants name the same (issuer, audience) pair the token is refused: it must never reach either tenant."""
+        claimed = [
+            t for t in self._repo.platform.tenants.list()
+            if (t.settings or {}).get("oidc_issuer") == issuer and (t.settings or {}).get("oidc_audience") in audiences
+        ]
+        if len(claimed) > 1:
+            raise FailClosedError()
+        for tenant in claimed:
             settings = tenant.settings or {}
-            if settings.get("oidc_issuer") != issuer or settings.get("oidc_audience") not in audiences:
-                continue
             stored = self._repo.platform.realms.list_for_tenant(tenant.id)
             if any(r.type in ("oidc", "jwt") and str(r.config.get("issuer", "")).lower() == issuer.lower()
                    for r in stored):
@@ -163,7 +211,7 @@ class RealmChainAuthenticator:
         return None
 
     # -- verification --------------------------------------------------------------------------------------------
-    def _keys_source(self, handler: _Handler) -> Callable[[], list[dict[str, Any]]]:
+    def _keys_source(self, handler: _Handler, kid: str | None = None) -> Callable[[], list[dict[str, Any]]]:
         services = self.services
         config = handler.config
         if handler.internal:
@@ -177,13 +225,13 @@ class RealmChainAuthenticator:
             return fetch_jwks(services.fetcher, url or discover_jwks_uri(services.fetcher, config["issuer"]))
 
         cache_key = handler.realm_id or f"legacy:{handler.tenant_id}:{config['issuer']}"
-        return lambda: services.key_cache.get(cache_key, fetch)
+        return lambda: services.key_cache.get(cache_key, fetch, kid)
 
     def _verify(self, handler: _Handler, token: str) -> dict[str, Any]:
         config = handler.config
         verifier: JwtVerifier = (
             self._verifier if self._verifier is not None and not handler.internal
-            else PyJwtVerifier(StaticKeys(self._keys_source(handler)))  # type: ignore[arg-type]
+            else PyJwtVerifier(StaticKeys(self._keys_source(handler, _header_kid(token))))  # type: ignore[arg-type]
         )
         claims = verifier.verify(token, config["issuer"], config["audience"])
         subject = claims.get("sub")
@@ -218,8 +266,8 @@ class RealmChainAuthenticator:
             raise ValueError("session is not active")
         if session.user_id != user.id or session.expires_at <= self.services.clock():
             raise ValueError("session is not active")
-        return {"realm": str(claims.get("realm", "")), "username": user.username, "email": user.email,
-                "claims": claims}
+        facts = local_facts(str(claims.get("realm", "")), session.realm_id, user)
+        return {**facts, "claims": claims}
 
     # -- entry point ---------------------------------------------------------------------------------------------
     def authenticate(self, authorization: str | None) -> TenantContext:
@@ -240,12 +288,7 @@ class RealmChainAuthenticator:
             if handler.internal:
                 facts = self._internal_facts(tenant, verified)
             else:
-                facts = {
-                    "realm": handler.name,
-                    "username": str(verified.get("preferred_username") or verified["sub"]),
-                    "email": str(verified.get("email") or ""),
-                    "claims": verified,
-                }
+                facts = external_facts(handler.name, handler.realm_id or "", verified)
             mappings = (
                 handler.mappings
                 if handler.mappings is not None

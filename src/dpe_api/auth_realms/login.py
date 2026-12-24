@@ -6,7 +6,6 @@ one password verification in each case (the dummy verify for the cases without a
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -18,7 +17,7 @@ from dpe_store.memory import TenantSuspendedError
 from . import mfa as mfa_mod
 from . import passwords
 from .jwks import StaticKeys
-from .realms import NATIVE_REALM_NAME, ensure_tenant_realms, system_ctx
+from .realms import NATIVE_REALM_NAME, ensure_tenant_realms, local_facts, system_ctx
 from .role_mapping import resolve_roles
 from .services import RealmServices
 from .tokens import (
@@ -34,6 +33,8 @@ from .tokens import (
 LOCKOUT_THRESHOLD = 5
 MAX_LOCK_MINUTES = 60
 PLATFORM_REALM_NAME = "platform-local"
+# A password someone else set (bootstrap, admin reset, host reset) must be changed within this time
+ONE_TIME_PASSWORD_TTL = timedelta(hours=24)
 
 
 class AuthFailure(Exception):
@@ -131,12 +132,11 @@ class LoginService:
         matches = [u for u in repo.local_users.list() if u.email and u.email.lower() == lowered]
         return matches[0] if len(matches) == 1 else None
 
-    def role_of(self, tenant: Any, user: Any, realm_name: str, platform: bool = False) -> Role | None:
+    def role_of(self, tenant: Any, user: Any, realm: Any, platform: bool = False) -> Role | None:
         if platform:
             return Role.admin
         mappings = self._tenant_repo(tenant).role_mappings.list()
-        facts = {"realm": realm_name, "username": user.username, "email": user.email, "claims": {}}
-        return resolve_roles(mappings, facts)
+        return resolve_roles(mappings, local_facts(realm.name, realm.id, user))
 
     def is_locked(self, user: Any) -> bool:
         return user.locked_until is not None and user.locked_until > self.now()
@@ -183,6 +183,9 @@ class LoginService:
             self._fail(password, tenant, "break_glass_only", user.id)
         if self.is_locked(user):
             self._fail(password, tenant, "locked", user.id)
+        if (user.must_change_password and user.password_expires_at is not None
+                and user.password_expires_at <= self.now()):
+            self._fail(password, tenant, "one_time_password_expired", user.id)
         if not passwords.verify_password(user.password_hash, password):
             self._count_failure(tenant, user, realm.name, "bad_password")
             raise AuthFailure()
@@ -195,7 +198,8 @@ class LoginService:
         except passwords.PasswordPolicyError as exc:
             raise PolicyViolation("weak_password", str(exc)) from None
         repo = self._tenant_repo(tenant, actor_id)
-        repo.local_users.update_password(user.id, new_hash, must_change)
+        expires = self.now() + ONE_TIME_PASSWORD_TTL if must_change else None
+        repo.local_users.update_password(user.id, new_hash, must_change, expires)
         repo.auth_sessions.revoke_user(user.id, "password_changed")
         if action:
             repo.audit.append(action, "local_user", user.id, {"by": actor_id})
@@ -213,7 +217,7 @@ class LoginService:
             repo, user, realm = self._check_password(tenant, identifier, password, platform)
         except TenantSuspendedError:
             raise AuthFailure() from None
-        role = self.role_of(tenant, user, realm.name, platform)
+        role = self.role_of(tenant, user, realm, platform)
         if role is None:
             self._audit(tenant, user.id, "auth.login_failed", user.id, {"realm": realm.name, "reason": "no_role"})
             raise AuthFailure()
@@ -311,12 +315,10 @@ class LoginService:
         if code:
             step = mfa_mod.match_totp(self._totp_secret(tenant, user), code, now)
             return step is not None and self.s.replay.consume(user.id, step, now)
-        if recovery_code and user.mfa.totp_enrolled:
-            remaining = mfa_mod.consume_recovery_code(user.mfa.recovery_hashes, recovery_code)
-            if remaining is None:
-                return False
-            self._tenant_repo(tenant, user.id).local_users.set_mfa(user.id, user.mfa.totp_ref, True, remaining)
-            return True
+        if recovery_code and user.mfa.totp_enrolled and isinstance(recovery_code, str) and recovery_code.strip():
+            # one atomic compare-and-remove in the repository, so two requests cannot redeem the same code
+            return self._tenant_repo(tenant, user.id).local_users.consume_recovery_code(
+                user.id, mfa_mod.hash_recovery_code(recovery_code))
         return False
 
     def confirm_mfa(self, tenant: Any, user: Any, code: str) -> list[str]:
@@ -371,14 +373,14 @@ class LoginService:
                 raise AuthFailure()  # "reuse" has already revoked the family and written the audit event
             user = repo.local_users.get(session.user_id)
             realms = self._realms_of(tenant, platform)
-            realm_name = next((r.name for r in realms if r.id == session.realm_id), None)
-            if user is None or user.status != "active" or realm_name is None or (
-                    self.role_of(tenant, user, realm_name, platform) is None):
+            realm = next((r for r in realms if r.id == session.realm_id), None)
+            if user is None or user.status != "active" or realm is None or (
+                    self.role_of(tenant, user, realm, platform) is None):
                 repo.auth_sessions.revoke_family(session.family_id, "no_longer_allowed")
                 raise AuthFailure()
         except TenantSuspendedError:
             raise AuthFailure() from None
-        return self._token_body(tenant, user, realm_name, platform, session.family_id, replacement)
+        return self._token_body(tenant, user, realm.name, platform, session.family_id, replacement)
 
     def _realms_of(self, tenant: Any, platform: bool) -> list[Any]:
         return self.repo.platform.realms.list_platform() if platform else self._tenant_repo(tenant).realms.list()
@@ -425,15 +427,20 @@ class LoginService:
         return {"native_login": mode, "realms": listed}
 
 
-def deliver_one_time_password(services: RealmServices, ref_text: str | None, values: dict[str, str]) -> None:
-    """Print the passwords once to stdout, or write them as one JSON secret to the reference in ``ref_text``."""
-    if ref_text:
-        from .secret_store import parse_secret_ref
+def write_one_time_password_file(directory: str, username: str, password: str) -> str:
+    """Write ``password`` to a new file (mode 0600, in a 0700 directory) owned by the current user and return the
+    path. The file is created exclusively, so an existing file or a planted symlink is never overwritten."""
+    import os
+    import secrets as _secrets
+    import time
 
-        services.secrets.write(parse_secret_ref(ref_text, DEFAULT_TENANT_ID), json.dumps(values))
-        return
-    for username, password in values.items():
-        print(f"DPE bootstrap one-time password for {username}: {password}", flush=True)  # noqa: T201
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in username)[:64] or "user"
+    path = os.path.join(directory, f"{safe}-{time.strftime('%Y%m%dT%H%M%S')}-{_secrets.token_hex(3)}.password")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(password + "\n")
+    return path
 
 
 __all__ = ["AuthFailure", "LoginService", "NotConfigured", "PolicyViolation", "RateLimited"]

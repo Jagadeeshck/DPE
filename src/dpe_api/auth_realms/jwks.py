@@ -10,6 +10,8 @@ from .ssrf import Fetcher, SsrfError, discovery_url
 
 PRIVATE_JWK_FIELDS = frozenset({"d", "p", "q", "dp", "dq", "qi", "oth", "k"})
 KEY_TTL_SECONDS = 300.0
+REFRESH_INTERVAL_SECONDS = 30.0
+FAILURE_TTL_SECONDS = 15.0
 
 
 def has_private_material(jwk: Any) -> bool:
@@ -40,22 +42,46 @@ def discover_jwks_uri(fetcher: Fetcher, issuer: str) -> str:
 
 
 class KeyCache:
-    """Caches key sets for a few minutes, keyed by realm id. An unknown ``kid`` is the caller's reason to refresh."""
+    """Caches key sets for a few minutes, keyed by realm id.
 
-    def __init__(self, ttl: float = KEY_TTL_SECONDS, clock: Callable[[], float] = time.monotonic) -> None:
+    - A token whose ``kid`` is not in the cached set triggers one refetch, at most once per ``refresh_interval`` per
+      key, so an IdP key rotation is picked up at once and unknown kids cannot force a fetch per request.
+    - A failed fetch is remembered for ``failure_ttl`` seconds and fails fast, so an IdP outage does not turn every
+      request into a slow outbound call.
+    """
+
+    def __init__(self, ttl: float = KEY_TTL_SECONDS, clock: Callable[[], float] = time.monotonic,
+                 refresh_interval: float = REFRESH_INTERVAL_SECONDS, failure_ttl: float = FAILURE_TTL_SECONDS) -> None:
         self._ttl = ttl
+        self._refresh_interval = refresh_interval
+        self._failure_ttl = failure_ttl
         self._clock = clock
         self._items: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._failures: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def get(self, key: str, fetch: Callable[[], list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    def get(self, key: str, fetch: Callable[[], list[dict[str, Any]]], kid: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
+            now = self._clock()
             hit = self._items.get(key)
-            if hit is not None and self._clock() - hit[0] < self._ttl:
-                return hit[1]
-        keys = fetch()
+            if hit is not None and now - hit[0] < self._ttl:
+                known = kid is None or any(k.get("kid") == kid for k in hit[1])
+                if known or now - hit[0] < self._refresh_interval:
+                    return hit[1]
+            failed = self._failures.get(key)
+            if failed is not None and now - failed < self._failure_ttl:
+                if hit is not None and now - hit[0] < self._ttl:
+                    return hit[1]
+                raise SsrfError("key set is temporarily unavailable")
+        try:
+            keys = fetch()
+        except Exception:
+            with self._lock:
+                self._failures[key] = self._clock()
+            raise
         with self._lock:
             self._items[key] = (self._clock(), keys)
+            self._failures.pop(key, None)
         return keys
 
 

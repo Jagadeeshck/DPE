@@ -238,6 +238,7 @@ class LocalUser(TenantRecord):
     failed_attempts: int = Field(default=0, ge=0)
     locked_until: datetime | None = None
     must_change_password: bool = False
+    password_expires_at: datetime | None = None  # set with must_change_password: the one-time password's end
     last_login_at: datetime | None = None
     updated_at: datetime | None = None
 

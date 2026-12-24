@@ -11,6 +11,8 @@ deploy_workdir/
 .env
 .env.*
 !.env.example
+# bootstrap and reset one-time password files (development default)
+.dpe/
 .venv
 env/
 venv/

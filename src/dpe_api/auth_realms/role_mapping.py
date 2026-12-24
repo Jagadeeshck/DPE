@@ -10,7 +10,14 @@ A rule is a JSON object with exactly one key:
   ``equals`` (string), ``in`` (list of strings, field is a string), ``any_of`` (list of strings, field is a string
   or a list that shares an item), ``glob`` (string pattern where ``*`` matches any run of characters).
 
-Field names: ``realm``, ``username``, ``email`` and ``claims.<name>``. Comparison is exact and case-sensitive.
+Field names: ``realm`` (realm name), ``realm_id``, ``subject`` (the verified ``sub``, or the local user id),
+``username``, ``email`` and ``claims.<name>``. Comparison is exact and case-sensitive.
+
+Identity fields (``subject``, ``username``, ``email`` and the claims ``sub``, ``preferred_username`` and ``email``)
+name a person, and any realm of the tenant can produce any value for them. A rule that uses one must therefore be an
+``all`` with a direct ``realm`` or ``realm_id`` condition (``equals`` or ``in``). The API refuses other such rules
+with 422 ``mapping_requires_realm``, and ``resolve_roles`` ignores a stored one. A local user's role is the mapping
+``local:<username>`` with the rule from ``local_user_rules``: the tenant's native realm id and the user id.
 A malformed rule, an unknown key or a nesting deeper than ``MAX_DEPTH`` evaluates to False (fail closed).
 """
 
@@ -22,7 +29,12 @@ from dpe.tenancy import Role
 MAX_DEPTH = 8
 MAX_GLOB_WILDCARDS = 4
 MAX_GLOB_LENGTH = 256
-SIMPLE_FIELDS = frozenset({"realm", "username", "email"})
+SIMPLE_FIELDS = frozenset({"realm", "realm_id", "subject", "username", "email"})
+IDENTITY_FIELDS = frozenset(
+    {"subject", "username", "email", "claims.sub", "claims.preferred_username", "claims.email"}
+)
+REALM_FIELDS = frozenset({"realm", "realm_id"})
+LOCAL_MAPPING_PREFIX = "local:"
 OPERATORS = frozenset({"equals", "in", "any_of", "glob"})
 # Ascending privilege. Written here so that this module does not import the authenticators.
 ROLE_ORDER: tuple[Role, ...] = (Role.viewer, Role.builder, Role.approver, Role.admin)
@@ -109,6 +121,46 @@ def evaluate_rules(rules: Any, facts: dict[str, Any]) -> bool:
         return False
 
 
+def _field_names(rule: Any, depth: int = 1) -> set[str]:
+    """Every field name a rule mentions, at any depth (malformed parts are skipped)."""
+    if depth > MAX_DEPTH or not isinstance(rule, dict):
+        return set()
+    names: set[str] = set()
+    for key, body in rule.items():
+        if key == "field" and isinstance(body, dict) and isinstance(body.get("name"), str):
+            names.add(body["name"])
+        elif key == "except":
+            names |= _field_names(body, depth + 1)
+        elif key in ("all", "any") and isinstance(body, list):
+            for child in body:
+                names |= _field_names(child, depth + 1)
+    return names
+
+
+def _is_realm_condition(rule: Any) -> bool:
+    spec = rule.get("field") if isinstance(rule, dict) and len(rule) == 1 else None
+    return (
+        isinstance(spec, dict)
+        and spec.get("name") in REALM_FIELDS
+        and len(spec) == 2
+        and ("equals" in spec or "in" in spec)
+    )
+
+
+def requires_realm(rules: Any) -> bool:
+    """True when ``rules`` use an identity field without a direct realm condition under a top-level ``all``."""
+    if not _field_names(rules) & IDENTITY_FIELDS:
+        return False
+    children = rules.get("all") if isinstance(rules, dict) and len(rules) == 1 else None
+    return not (isinstance(children, list) and any(_is_realm_condition(c) for c in children))
+
+
+def local_user_rules(realm_id: str, user_id: str) -> dict[str, Any]:
+    """The rule of a local user's role mapping: that native realm and that user id, never a user name."""
+    return {"all": [{"field": {"name": "realm_id", "equals": realm_id}},
+                    {"field": {"name": "subject", "equals": user_id}}]}
+
+
 def _attr(mapping: Any, name: str) -> Any:
     return mapping.get(name) if isinstance(mapping, dict) else getattr(mapping, name, None)
 
@@ -118,7 +170,8 @@ def resolve_roles(mappings: Any, facts: dict[str, Any]) -> Role | None:
     A mapping may be a ``RoleMapping`` or a dict with ``enabled``, ``roles`` and ``rules``."""
     granted: list[Role] = []
     for mapping in mappings or []:
-        if _attr(mapping, "enabled") is not True or not evaluate_rules(_attr(mapping, "rules"), facts):
+        rules = _attr(mapping, "rules")
+        if _attr(mapping, "enabled") is not True or requires_realm(rules) or not evaluate_rules(rules, facts):
             continue
         roles = _attr(mapping, "roles")
         for value in roles if isinstance(roles, list) else []:

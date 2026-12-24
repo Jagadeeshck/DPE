@@ -94,6 +94,7 @@ export const OPERATIONS = {
   listNotificationChannels: { method: "get", path: "/v1/notification-channels" },
   listObservedResources: { method: "get", path: "/v1/observability/resources" },
   listPlatformRealms: { method: "get", path: "/v1/auth/platform/realms" },
+  listPlatformUsers: { method: "get", path: "/v1/auth/platform/users" },
   listPolicies: { method: "get", path: "/v1/policies" },
   listProjects: { method: "get", path: "/v1/projects" },
   listProviders: { method: "get", path: "/v1/providers" },
@@ -131,9 +132,11 @@ export const OPERATIONS = {
   suspendTenant: { method: "post", path: "/v1/tenants/{id}/suspend" },
   testAuthRealm: { method: "post", path: "/v1/auth/realms/{id}/test" },
   unlockLocalUser: { method: "post", path: "/v1/auth/users/{id}/unlock" },
+  unlockPlatformUser: { method: "post", path: "/v1/auth/platform/users/{user_id}/unlock" },
   updateAuthRealm: { method: "put", path: "/v1/auth/realms/{id}" },
   updateEnvironment: { method: "put", path: "/v1/environments/{id}" },
   updateLocalUser: { method: "put", path: "/v1/auth/users/{id}" },
+  updatePlatformUser: { method: "put", path: "/v1/auth/platform/users/{user_id}" },
   updateProject: { method: "put", path: "/v1/projects/{id}" },
   updateRoleMapping: { method: "put", path: "/v1/auth/role-mappings/{id}" },
   updateWorkspace: { method: "put", path: "/v1/workspaces/{id}" },
@@ -361,6 +364,8 @@ export function createOperations(send: Send) {
       send<OperationResult<"listObservedResources">>(OPERATIONS.listObservedResources, args ?? {}),
     listPlatformRealms: (args?: OperationArgs<"listPlatformRealms">) =>
       send<OperationResult<"listPlatformRealms">>(OPERATIONS.listPlatformRealms, args ?? {}),
+    listPlatformUsers: (args?: OperationArgs<"listPlatformUsers">) =>
+      send<OperationResult<"listPlatformUsers">>(OPERATIONS.listPlatformUsers, args ?? {}),
     listPolicies: (args?: OperationArgs<"listPolicies">) =>
       send<OperationResult<"listPolicies">>(OPERATIONS.listPolicies, args ?? {}),
     listProjects: (args?: OperationArgs<"listProjects">) =>
@@ -435,12 +440,16 @@ export function createOperations(send: Send) {
       send<OperationResult<"testAuthRealm">>(OPERATIONS.testAuthRealm, args ?? {}),
     unlockLocalUser: (args: OperationArgs<"unlockLocalUser", { id: string }>) =>
       send<OperationResult<"unlockLocalUser">>(OPERATIONS.unlockLocalUser, args ?? {}),
+    unlockPlatformUser: (args: OperationArgs<"unlockPlatformUser", { user_id: string }>) =>
+      send<OperationResult<"unlockPlatformUser">>(OPERATIONS.unlockPlatformUser, args ?? {}),
     updateAuthRealm: (args: OperationArgs<"updateAuthRealm", { id: string }>) =>
       send<OperationResult<"updateAuthRealm">>(OPERATIONS.updateAuthRealm, args ?? {}),
     updateEnvironment: (args: OperationArgs<"updateEnvironment", { id: string }>) =>
       send<OperationResult<"updateEnvironment">>(OPERATIONS.updateEnvironment, args ?? {}),
     updateLocalUser: (args: OperationArgs<"updateLocalUser", { id: string }>) =>
       send<OperationResult<"updateLocalUser">>(OPERATIONS.updateLocalUser, args ?? {}),
+    updatePlatformUser: (args: OperationArgs<"updatePlatformUser", { user_id: string }>) =>
+      send<OperationResult<"updatePlatformUser">>(OPERATIONS.updatePlatformUser, args ?? {}),
     updateProject: (args: OperationArgs<"updateProject", { id: string }>) =>
       send<OperationResult<"updateProject">>(OPERATIONS.updateProject, args ?? {}),
     updateRoleMapping: (args: OperationArgs<"updateRoleMapping", { id: string }>) =>

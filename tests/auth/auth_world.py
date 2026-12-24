@@ -126,7 +126,9 @@ class AuthWorld(RepoWorld):
         user = repo.local_users.create(username, f"{username}@{self.slugs.get(tenant, 'x')}.test.invalid",
                                        passwords.hash_password(password), must_change)
         if role:
-            repo.role_mappings.create(f"local:{username}", [role], {"field": {"name": "username", "equals": username}})
+            from dpe_api.auth_realms.realms import local_realm
+            from dpe_api.auth_realms.role_mapping import local_user_rules
+            repo.role_mappings.create(f"local:{username}", [role], local_user_rules(local_realm(repo).id, user.id))
         self.passwords[user.id] = password
         return user, password
 

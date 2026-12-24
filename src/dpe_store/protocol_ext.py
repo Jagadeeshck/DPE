@@ -168,13 +168,15 @@ class RoleMappingRepo(Protocol):
 
 class LocalUserRepo(Protocol):
     def create(
-        self, username: str, email: str, password_hash: str, must_change_password: bool = False
+        self, username: str, email: str, password_hash: str, must_change_password: bool = False,
+        password_expires_at: datetime | None = None,
     ) -> LocalUser: ...
     def get(self, user_id: str) -> LocalUser | None: ...
     def get_by_username(self, username: str) -> LocalUser | None: ...  # case-insensitive
     def list(self) -> list[LocalUser]: ...
     def update_password(
-        self, user_id: str, password_hash: str, must_change_password: bool = False
+        self, user_id: str, password_hash: str, must_change_password: bool = False,
+        password_expires_at: datetime | None = None,
     ) -> LocalUser | None: ...  # also clears failures and lock
     def record_failure(self, user_id: str) -> LocalUser | None: ...  # failed_attempts + 1
     def record_success(self, user_id: str) -> LocalUser | None: ...  # resets failures and lock, sets last_login_at
@@ -184,6 +186,10 @@ class LocalUserRepo(Protocol):
         self, user_id: str, totp_ref: SecretRef | None, totp_enrolled: bool, recovery_hashes: list[str]
     ) -> LocalUser | None: ...
     def set_status(self, user_id: str, status: str) -> LocalUser | None: ...
+    def consume_recovery_code(self, user_id: str, code_hash: str) -> bool:
+        """Atomically remove ``code_hash`` from the user's recovery hashes. True only for the one caller that
+        removed it; a concurrent second use of the same code gets False."""
+        ...
 
 
 class SessionRepo(Protocol):

@@ -2,6 +2,7 @@
 ``get_realm_services``: the signer, the secret store, the fetcher, the rate limiter and the clock."""
 from __future__ import annotations
 
+import ipaddress
 import os
 import threading
 import time
@@ -19,7 +20,7 @@ from .jwks import KeyCache
 from .mfa import ReplayGuard
 from .secret_store import AwsSecretsManagerWriter, DevEnvSecretWriter, SecretStore, SecretWriter, parse_secret_ref
 from .ssrf import Fetcher, SafeFetcher
-from .tokens import ACCESS_TTL_SECONDS, REFRESH_TTL_SECONDS, SigningKeyManager
+from .tokens import ACCESS_TTL_SECONDS, KEY_OVERLAP_SECONDS, REFRESH_TTL_SECONDS, SigningKeyManager
 
 DEV_DEFAULT_ISSUER = "http://localhost:8000"
 MAX_ACCESS_TTL_SECONDS = 3600
@@ -78,6 +79,47 @@ class RealmServices:
     refresh_ttl: int = REFRESH_TTL_SECONDS
     replay: ReplayGuard = field(default_factory=ReplayGuard)
     key_cache: KeyCache = field(default_factory=KeyCache)
+    # reverse proxies whose X-Forwarded-For is believed (DPE_TRUSTED_PROXIES); empty means the socket peer is used
+    trusted_proxies: tuple[Any, ...] = ()
+
+    def client_address(self, peer: str | None, forwarded_for: str | None) -> str:
+        """The address the rate limiter counts. Behind a trusted proxy it is the right-most X-Forwarded-For entry
+        that is not itself a trusted proxy; otherwise the socket peer. A client cannot spoof it by sending the
+        header directly, because the header is read only when the peer is a trusted proxy."""
+        address = peer or "unknown"
+        if not self.trusted_proxies or not forwarded_for or not _in_networks(address, self.trusted_proxies):
+            return address
+        for hop in reversed([h.strip() for h in forwarded_for.split(",") if h.strip()][:32]):
+            if not _in_networks(hop, self.trusted_proxies):
+                return hop if _is_ip(hop) else address
+        return address
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _in_networks(value: str, networks: tuple[Any, ...]) -> bool:
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return any(ip.version == net.version and ip in net for net in networks)
+
+
+def parse_trusted_proxies(text: str | None) -> tuple[Any, ...]:
+    """``DPE_TRUSTED_PROXIES``: comma-separated addresses or CIDR ranges. Invalid entries are ignored."""
+    networks = []
+    for item in (text or "").split(","):
+        try:
+            networks.append(ipaddress.ip_network(item.strip(), strict=False))
+        except ValueError:
+            continue
+    return tuple(networks)
 
 
 def _int_env(env: Mapping[str, str], name: str, default: int, low: int, high: int) -> int:
@@ -101,7 +143,9 @@ def build_realm_services(repo: Any, resolver: SecretResolver, env: Mapping[str, 
     ref_text = source.get("DPE_AUTH_SIGNING_KEY_REF", "").strip()
     ref: SecretRef | None = parse_secret_ref(ref_text, PLATFORM_SECRET_SCOPE) if ref_text else None
     issuer = (source.get("DPE_AUTH_ISSUER", "").strip().rstrip("/")) or (DEV_DEFAULT_ISSUER if dev_mode else None)
-    signer = SigningKeyManager(repo.platform.signing_keys, store, _utcnow, ref, dev_mode)
+    access_ttl = _int_env(source, "DPE_AUTH_ACCESS_TTL_SECONDS", ACCESS_TTL_SECONDS, 60, MAX_ACCESS_TTL_SECONDS)
+    overlap = _int_env(source, "DPE_AUTH_KEY_OVERLAP_SECONDS", KEY_OVERLAP_SECONDS, 60, 7 * 86400)
+    signer = SigningKeyManager(repo.platform.signing_keys, store, _utcnow, ref, dev_mode, overlap, access_ttl)
     return RealmServices(
         repo=repo,
         signer=signer,
@@ -109,6 +153,7 @@ def build_realm_services(repo: Any, resolver: SecretResolver, env: Mapping[str, 
         fetcher=SafeFetcher(),
         limiter=RateLimiter(),
         issuer=issuer,
-        access_ttl=_int_env(source, "DPE_AUTH_ACCESS_TTL_SECONDS", ACCESS_TTL_SECONDS, 60, MAX_ACCESS_TTL_SECONDS),
+        access_ttl=access_ttl,
+        trusted_proxies=parse_trusted_proxies(source.get("DPE_TRUSTED_PROXIES")),
         refresh_ttl=_int_env(source, "DPE_AUTH_REFRESH_TTL_SECONDS", REFRESH_TTL_SECONDS, 300, 30 * 86400),
     )

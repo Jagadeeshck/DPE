@@ -14,6 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from dpe_store.memory_auth import (
     MAPPING_UPDATABLE,
+    _without,
     PREVIOUS_HASH_LIMIT,
     REALM_UPDATABLE,
     check_config,
@@ -224,7 +225,8 @@ class _LocalUserRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
-    def create(self, username: str, email: str, password_hash: str, must_change_password: bool = False) -> LocalUser:
+    def create(self, username: str, email: str, password_hash: str, must_change_password: bool = False,
+               password_expires_at: datetime | None = None) -> LocalUser:
         if not isinstance(username, str) or not username.strip() or not password_hash:
             raise ValueError("a local user needs a username and a password hash")
         user = LocalUser(
@@ -235,6 +237,7 @@ class _LocalUserRepo:
             email=email,
             password_hash=password_hash,
             must_change_password=must_change_password,
+            password_expires_at=password_expires_at if must_change_password else None,
         )
         with _conflicts(), self.s.write() as conn:
             self.s.insert(conn, self.T, user.model_dump())
@@ -273,7 +276,8 @@ class _LocalUserRepo:
             self.s.audit(conn, action, "local_user", user.id, metadata)
             return updated
 
-    def update_password(self, user_id: str, password_hash: str, must_change_password: bool = False) -> LocalUser | None:
+    def update_password(self, user_id: str, password_hash: str, must_change_password: bool = False,
+                        password_expires_at: datetime | None = None) -> LocalUser | None:
         if not password_hash:
             raise ValueError("password hash must not be blank")
         return self._change(
@@ -282,6 +286,7 @@ class _LocalUserRepo:
             {
                 "password_hash": password_hash,
                 "must_change_password": must_change_password,
+                "password_expires_at": password_expires_at if must_change_password else None,
                 "failed_attempts": 0,
                 "locked_until": None,
             },
@@ -317,6 +322,24 @@ class _LocalUserRepo:
         if status not in ("active", "disabled"):
             raise ValueError("status must be active or disabled")
         return self._change(user_id, "local_user.status_changed", {"status": status}, {"status": status})
+
+    def consume_recovery_code(self, user_id: str, code_hash: str) -> bool:
+        rid = _uid(user_id)
+        if rid is None:
+            return False
+        with self.s.write() as conn:
+            # the row lock makes the read-check-remove one step: a concurrent use of the same code waits, then misses
+            conn.execute(text(f"SELECT id FROM {self.T} WHERE id = :id AND tenant_id = :t FOR UPDATE"),
+                         {"id": rid, "t": self.s.tenant_id})
+            user = self.s.get(conn, self.T, rid, LocalUser)
+            remaining = _without(user.mfa.recovery_hashes, code_hash) if user is not None else None
+            if user is None or remaining is None:
+                return False
+            mfa = user.mfa.model_copy(update={"recovery_hashes": remaining})
+            self.s.update(conn, self.T, user.id, {"mfa": mfa.model_dump(mode="json"), "updated_at": _now()}, LocalUser)
+            self.s.audit(conn, "local_user.mfa_changed", "local_user", user.id,
+                         {"totp_enrolled": mfa.totp_enrolled, "recovery_codes": len(remaining)})
+            return True
 
 
 class _SessionRepo:

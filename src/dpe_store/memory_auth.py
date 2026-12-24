@@ -282,7 +282,8 @@ class _LocalUserRepo:
     def __init__(self, scope: _Scope) -> None:
         self.s = scope
 
-    def create(self, username: str, email: str, password_hash: str, must_change_password: bool = False) -> LocalUser:
+    def create(self, username: str, email: str, password_hash: str, must_change_password: bool = False,
+               password_expires_at: datetime | None = None) -> LocalUser:
         if not isinstance(username, str) or not username.strip() or not password_hash:
             raise ValueError("a local user needs a username and a password hash")
 
@@ -297,6 +298,7 @@ class _LocalUserRepo:
                 email=email,
                 password_hash=password_hash,
                 must_change_password=must_change_password,
+                password_expires_at=password_expires_at if must_change_password else None,
             )
             self.s.put(self.TABLE, user)
             self.s.audit("local_user.created", "local_user", user.id, {"username": username})
@@ -327,7 +329,8 @@ class _LocalUserRepo:
 
         return self.s.mutate(op)
 
-    def update_password(self, user_id: str, password_hash: str, must_change_password: bool = False) -> LocalUser | None:
+    def update_password(self, user_id: str, password_hash: str, must_change_password: bool = False,
+                        password_expires_at: datetime | None = None) -> LocalUser | None:
         if not password_hash:
             raise ValueError("password hash must not be blank")
         return self._change(
@@ -336,6 +339,7 @@ class _LocalUserRepo:
             {
                 "password_hash": password_hash,
                 "must_change_password": must_change_password,
+                "password_expires_at": password_expires_at if must_change_password else None,
                 "failed_attempts": 0,
                 "locked_until": None,
             },
@@ -384,6 +388,32 @@ class _LocalUserRepo:
         if status not in ("active", "disabled"):
             raise ValueError("status must be active or disabled")
         return self._change(user_id, "local_user.status_changed", {"status": status}, {"status": status})
+
+    def consume_recovery_code(self, user_id: str, code_hash: str) -> bool:
+        def op() -> bool:
+            user = self.get(user_id)
+            remaining = _without(user.mfa.recovery_hashes, code_hash) if user is not None else None
+            if user is None or remaining is None:
+                return False
+            mfa = user.mfa.model_copy(update={"recovery_hashes": remaining})
+            self._change(user_id, "local_user.mfa_changed", {"mfa": mfa},
+                         {"totp_enrolled": mfa.totp_enrolled, "recovery_codes": len(remaining)})
+            return True
+
+        return self.s.mutate(op)
+
+
+def _without(hashes: list[str], code_hash: str) -> list[str] | None:
+    """``hashes`` minus the one equal to ``code_hash`` (constant-time compare), or None when none matches."""
+    import hmac
+
+    hit = None
+    for index, stored in enumerate(hashes):
+        if isinstance(stored, str) and hmac.compare_digest(stored, code_hash):
+            hit = index
+    if hit is None:
+        return None
+    return [h for i, h in enumerate(hashes) if i != hit]
 
 
 class _SessionRepo:

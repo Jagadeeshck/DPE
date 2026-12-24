@@ -85,6 +85,11 @@ elasticsearch:
 servicenowAllowedHosts: ""
 
 # Extra environment variables for every DPE container (name/value or valueFrom entries).
+# Behind the ingress, set DPE_TRUSTED_PROXIES to the ingress pod or load balancer range so that the sign-in rate
+# limit counts clients, not the proxy, for example:
+#   - {name: DPE_TRUSTED_PROXIES, value: "10.0.0.0/8"}
+# Bootstrap one-time passwords need a destination: DPE_BOOTSTRAP_ADMIN_SECRET_REF and
+# DPE_BOOTSTRAP_PLATFORM_SECRET_REF (secret references), or DPE_BOOTSTRAP_DIR on a volume.
 extraEnv: []
 
 serviceAccount:

@@ -1,8 +1,10 @@
 """DPE-signed access tokens (RS256, 15 minutes), opaque refresh tokens and signing-key rotation.
 
-The private key PEM lives in the secret that a platform-scoped ``SecretRef`` names. It is resolved inside
-``SigningKeyManager.sign`` only and never stored, cached or logged. The public half is published at the JWKS
-endpoint. Rotation installs a new active key; the old key stays in the JWKS as ``retiring`` until ``retire_after``.
+The private key PEM lives in the secret that a platform-scoped ``SecretRef`` names. It is resolved by
+``SigningKeyManager.sign``, kept in process memory for at most ``PEM_CACHE_SECONDS`` (so a short secret-backend outage
+or throttle does not stop sign-in), and never stored or logged. The public half is published at the JWKS endpoint.
+Rotation installs a new active key; the old key stays in the JWKS as ``retiring`` until ``retire_after`` (the overlap,
+never shorter than the access-token lifetime). ``retire`` ends the overlap at once after a key compromise.
 """
 from __future__ import annotations
 
@@ -26,6 +28,8 @@ ACCESS_TTL_SECONDS = 900
 REFRESH_TTL_SECONDS = 86400
 PENDING_TTL_SECONDS = 300
 KEY_OVERLAP_SECONDS = 3600
+PEM_CACHE_SECONDS = 300.0
+PUBLIC_JWKS_CACHE_SECONDS = 30.0
 PLATFORM_AUDIENCE = "dpe-platform"
 DEV_SIGNING_KEY_NAME = "DPE_DEV_AUTH_SIGNING_KEY"
 REFRESH_PREFIX = "rt1"
@@ -88,13 +92,17 @@ class SigningKeyManager:
         configured_ref: SecretRef | None = None,
         dev_mode: bool = False,
         overlap_seconds: int = KEY_OVERLAP_SECONDS,
+        access_ttl_seconds: int = ACCESS_TTL_SECONDS,
     ) -> None:
         self._keys = keys
         self._store = store
         self._clock = clock
         self._configured = configured_ref
         self._dev_mode = dev_mode
-        self._overlap = timedelta(seconds=overlap_seconds)
+        # a retiring key must verify every token it signed: the overlap is at least one access-token lifetime
+        self._overlap = timedelta(seconds=max(overlap_seconds, access_ttl_seconds))
+        self._pem_cache: dict[str, tuple[float, str]] = {}  # kid -> (clock timestamp, PEM); process memory only
+        self._public_cache: tuple[float, dict[str, list[dict[str, str]]]] | None = None
         self._public: dict[str, dict[str, str]] = {}  # kid -> public JWK (immutable for a kid)
         self._checked: set[SecretRef] = set()  # configured references whose key material matched the stored kid
         self._lock = threading.Lock()
@@ -107,6 +115,8 @@ class SigningKeyManager:
             raise SigningUnavailable("signing key secret could not be resolved") from None
 
     def _install(self, ref: SecretRef) -> None:
+        self._public_cache = None
+        self._pem_cache.clear()
         jwk = public_jwk_from_pem(self._read_pem(ref))
         kid = jwk["kid"]
         now = self._clock()
@@ -136,9 +146,11 @@ class SigningKeyManager:
             for key in self._keys.list():
                 if key.status == "retiring" and key.retire_after is not None and key.retire_after <= now:
                     self._keys.set_status(key.kid, "retired")
-            active = [k for k in self._keys.list() if k.status == "active"]
+            active = sorted((k for k in self._keys.list() if k.status == "active"), key=lambda k: (k.created_at, k.id))
             if self._configured is not None:
                 if not active or active[-1].secret_ref != self._configured:
+                    if self._superseded(self._configured, active):
+                        return  # a replica still on an older reference must not undo a newer rotation
                     self._install(self._configured)
                     self._checked.add(self._configured)
                 elif self._configured not in self._checked:
@@ -155,6 +167,32 @@ class SigningKeyManager:
                 except Exception:
                     raise SigningUnavailable("a development signing key could not be created") from None
                 self._install(ref)
+
+    def _superseded(self, ref: SecretRef, active: list[SigningKey]) -> bool:
+        """True when ``ref`` was installed before, a key created after it is active (a newer rotation), and this
+        process can use that newer key. A replica still configured with the older reference during a rolling
+        deploy then signs with the newer key instead of flipping the active key back. An explicit ``rotate`` is
+        the way to go back to an older reference."""
+        mine = [k for k in self._keys.list() if k.secret_ref == ref]
+        if not mine or not active or max(k.created_at for k in mine) >= active[-1].created_at:
+            return False
+        try:
+            self._read_pem(active[-1].secret_ref)
+        except SigningUnavailable:
+            return False
+        return True
+
+    def retire(self, kid: str) -> bool:
+        """End the overlap of a non-active key now (for example after a compromise). The active key cannot be
+        retired: rotate to a new reference first. Returns False when the kid is unknown or active."""
+        with self._lock:
+            key = self._keys.get_by_kid(kid)
+            if key is None or key.status == "active":
+                return False
+            self._keys.set_status(kid, "retired")
+            self._public_cache = None
+            self._pem_cache.pop(kid, None)
+            return True
 
     # -- use -----------------------------------------------------------------------------------------------------
     def _published(self) -> list[SigningKey]:
@@ -182,11 +220,22 @@ class SigningKeyManager:
             keys.append(dict(jwk))
         return {"keys": keys}
 
+    def public_jwks(self) -> dict[str, list[dict[str, str]]]:
+        """``jwks()`` for the public endpoint, served from a cache of ``PUBLIC_JWKS_CACHE_SECONDS`` so that
+        unauthenticated requests cannot drive database and secret-backend load. Verification never uses this cache."""
+        now = self._clock().timestamp()
+        cached = self._public_cache
+        if cached is not None and 0 <= now - cached[0] < PUBLIC_JWKS_CACHE_SECONDS:
+            return cached[1]
+        document = self.jwks()
+        self._public_cache = (now, document)
+        return document
+
     def verification_keys(self) -> list[dict[str, str]]:
         return self.jwks()["keys"]
 
     def sign(self, claims: dict[str, Any]) -> str:
-        """Sign with the newest active key. The PEM is resolved here and goes out of scope on return."""
+        """Sign with the newest active key. The PEM comes from the short in-process cache or the secret backend."""
         import jwt
 
         self.ensure()
@@ -194,7 +243,13 @@ class SigningKeyManager:
         if not active:
             raise SigningUnavailable("no active signing key")
         key = max(active, key=lambda k: (k.created_at, k.id))
-        pem = self._read_pem(key.secret_ref)
+        now = self._clock().timestamp()
+        cached = self._pem_cache.get(key.kid)
+        if cached is not None and 0 <= now - cached[0] < PEM_CACHE_SECONDS:
+            pem = cached[1]
+        else:
+            pem = self._read_pem(key.secret_ref)
+            self._pem_cache = {key.kid: (now, pem)}
         return jwt.encode(claims, pem, algorithm="RS256", headers={"kid": key.kid, "typ": "JWT"})
 
 
