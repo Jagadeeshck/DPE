@@ -10,13 +10,18 @@ Per tenant, per tick:
   ``revoke_requested_at`` grants, sweep expiry and reviews, evaluate incident clearance, and (every
   ``alert_poll_interval``, when an alert source is wired) pull Kibana alerts as a catch-up for lost webhook signals;
 * suspended tenant: only remove expired, unreviewed or revoke-requested permissions and audit the decision.
+
+Governance catch-up: when a ``governance`` factory is given, every tenant also gets ``GovernanceService.reconcile``
+(close change requests whose apply run ended, store evidence, retry ServiceNow updates, flag overdue break-glass
+tickets). It is idempotent. It also runs for suspended tenants because it is bookkeeping of work that was approved
+and started before the suspension, not a user write; a store refusal is audited by the service and retried later.
 """
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Callable
 
 from dpe.tenancy import TenantContext, TenantStatus
 from dpe_api.access.service import WORKER_USER, AccessService, system_ctx
@@ -41,6 +46,7 @@ class TenantTickResult:
     failed: int = 0
     cleared: int = 0
     alerts_opened: int = 0
+    reconciled: int = 0
     error: str | None = None
 
 
@@ -50,10 +56,12 @@ class TickResult:
 
 
 class ScheduledTasks:
-    def __init__(self, repository: Any, access: AccessService, observation: ObservationSource | None = None,
+    def __init__(self, repository: Any, access: AccessService | None, observation: ObservationSource | None = None,
                  clock: Clock = utcnow, interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None,
-                 alert_poll_interval: timedelta = DEFAULT_ALERT_POLL_INTERVAL) -> None:
+                 alert_poll_interval: timedelta = DEFAULT_ALERT_POLL_INTERVAL,
+                 governance: Callable[[str], Any] | None = None) -> None:
         self.repository = repository
+        self.governance = governance
         self.access = access
         self.observation = observation
         self.clock = clock
@@ -88,10 +96,17 @@ class ScheduledTasks:
             except Exception as exc:  # noqa: BLE001 - one tenant must not stop the others
                 outcome.error = type(exc).__name__
                 logger.warning("scheduled tasks failed for tenant %s: %s", tenant.id, type(exc).__name__)
+            try:
+                self._reconcile(tenant.id, outcome)
+            except Exception as exc:  # noqa: BLE001 - a governance failure is retried on the next tick
+                outcome.error = outcome.error or type(exc).__name__
+                logger.warning("governance reconcile failed for tenant %s: %s", tenant.id, type(exc).__name__)
         return result
 
     # ---- one tenant -------------------------------------------------------------------------------------
     def _tenant(self, tenant_id: str, status: TenantStatus, outcome: TenantTickResult) -> None:
+        if self.access is None:  # governance catch-up only
+            return
         service = self.access.for_job()
         ctx = system_ctx(tenant_id, status, WORKER_USER)
         now = self.clock()
@@ -116,6 +131,13 @@ class ScheduledTasks:
         result = pull_and_sync(ctx, self.repository, self.alert_source, None, Redactor(), None, self.observation,
                                self.clock())
         return result.opened
+    def _reconcile(self, tenant_id: str, outcome: TenantTickResult) -> None:
+        if self.governance is None:
+            return
+        service = self.governance(tenant_id)
+        if service is not None:
+            outcome.reconciled = service.reconcile()
+
     def _clearance(self, ctx: TenantContext, now: datetime) -> int:
         if self.observation is None:
             return 0
@@ -136,3 +158,20 @@ class ScheduledTasks:
             if outcome.status == "cleared":
                 cleared += 1
         return cleared
+
+
+class GovernanceCatchUp:
+    """Only the governance reconcile, on an interval, for workers that do not run the full ``ScheduledTasks``.
+
+    Retries ServiceNow updates and closes change requests whose finalize after the run did not complete.
+    """
+
+    def __init__(self, repository: Any, governance: Callable[[str], Any], clock: Clock = utcnow,
+                 interval: timedelta = DEFAULT_INTERVAL) -> None:
+        self._tasks = ScheduledTasks(repository, None, clock=clock, interval=interval, governance=governance)
+
+    def maybe_tick(self) -> TickResult | None:
+        return self._tasks.maybe_tick()
+
+    def tick(self) -> TickResult:
+        return self._tasks.tick()

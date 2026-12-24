@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.7.1
+- **Version:** 1.8.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -225,3 +225,4 @@ See `README.md` common rules. Additionally:
 - 1.6.2: `ReviewTask` gains `ticket_ref` and the state `overdue`; `ReviewTaskRepo.set_ticket_ref` (audit `review_task.ticket_set`). Migration 0007 adds the `review_tasks.ticket_ref` column and widens the state check (the migration is not released yet, so it is edited in place).
 - 1.7.0: add `triage`, `access_notices` and `webhook_throttle`; `IncidentRepo.get_by_source_ref` and `create_or_get`; `RemediationRepo.claim_selected`, `finalize_selected` and `release_claim`; `AccessGrantRepo.request_revoke` and `AccessGrantRecord.revoke_requested_at`; migration 0008 (unique `(tenant_id, source_ref)` on incidents).
 - 1.7.1: `UserRepo.get_by_subject(idp_subject)` returns the first user with that IdP subject (platform access only, used by `GET /v1/me` to find the memberships of an OIDC caller). No schema change.
+- 1.8.0: `StateBackendRepo.replace(environment_id, strategy, config)` changes the one backend of an environment in place (status back to `pending`, `verified_at` cleared, audit `state_backend.replaced`), returns `None` for a missing or other-tenant environment and raises `ConflictError` when there is no backend. No schema change.

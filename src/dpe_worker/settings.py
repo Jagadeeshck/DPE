@@ -7,6 +7,7 @@ import math
 import re
 from dataclasses import dataclass
 from typing import Mapping
+from dpe.secrets import parse_dev_mode
 from dpe_providers.aws.role_arn import role_arn_account
 
 DEFAULT_WORK_ROOT = "/work"
@@ -103,7 +104,7 @@ class WorkerSettings:
             raise SettingsError("DPE_WORKER_ID")
         return cls(
             database_url=url,
-            dev_mode=_flag(env, "DPE_DEV_MODE", False),
+            dev_mode=parse_dev_mode(env),
             work_root=work_root,
             terraform_bin=_text(env, "DPE_TERRAFORM_BIN") or "terraform",
             terraform_root=_text(env, "DPE_TERRAFORM_ROOT"),

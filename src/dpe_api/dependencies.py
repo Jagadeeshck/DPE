@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import Depends
 
 from dpe import runner as dpe_runner
-from dpe.secrets import Redactor, SecretResolver
+from dpe.secrets import Redactor, SecretResolver, parse_dev_mode
 from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
     Authenticator,
@@ -95,7 +95,7 @@ def get_secret_resolver() -> SecretResolver:
     """Cloud backends are injected by deployment; none are configured here. Env backend is dev mode only."""
     global _secret_resolver
     if _secret_resolver is None:
-        _secret_resolver = SecretResolver({}, dev_mode=os.getenv("DPE_DEV_MODE", "false").lower() == "true")
+        _secret_resolver = SecretResolver({}, dev_mode=parse_dev_mode())
     return _secret_resolver
 
 
@@ -116,7 +116,7 @@ def get_mode_policy(repo: Any = Depends(get_repository)) -> ModePolicy:
         tenant = repo.platform.tenants.get(tenant_id)
         return tenant is not None and tenant_is_poc(tenant)
 
-    return ModePolicy(dev_mode=os.getenv("DPE_DEV_MODE", "false").lower() == "true", poc_lookup=poc_lookup)
+    return ModePolicy(dev_mode=parse_dev_mode(), poc_lookup=poc_lookup)
 
 
 def get_state_backend_verifier():

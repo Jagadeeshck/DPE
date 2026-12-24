@@ -48,7 +48,8 @@ class JobCredentials:
 
 class CredentialIssuer(Protocol):
     def issue(self, tenant_repo: TenantRepository, account: TenantAccount, resolver: SecretResolver,
-              ctx: TenantContext, run_id: str | None = None) -> JobCredentials: ...
+              ctx: TenantContext, run_id: str | None = None,
+              verification_id: str | None = None) -> JobCredentials: ...
 
 
 class JsonEnvCredentialIssuer:
@@ -58,7 +59,8 @@ class JsonEnvCredentialIssuer:
     """
 
     def issue(self, tenant_repo: TenantRepository, account: TenantAccount, resolver: SecretResolver,
-              ctx: TenantContext, run_id: str | None = None) -> JobCredentials:
+              ctx: TenantContext, run_id: str | None = None,
+              verification_id: str | None = None) -> JobCredentials:
         connection = tenant_repo.connections.get(account.connection_id)
         if connection is None:
             raise SecretUnavailableError(f"connection:{account.connection_id}", "has no connection")

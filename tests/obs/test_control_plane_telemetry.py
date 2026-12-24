@@ -18,14 +18,15 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from dpe.telemetry import (
-    JsonLogFormatter, OtelLogHandler, ScrubbingFilter, Telemetry, bind_context, build_resource, set_telemetry,
+    JsonLogFormatter, OtelLogHandler, ScrubbingFilter, Telemetry, bind_context, build_resource, configure_logging,
+    set_telemetry,
 )
 from dpe_api.app import create_app
 from dpe_store.models import RunAction, RunStatus
 from dpe_worker import JobResult
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worker"))
-from worker_world import make_world, make_worker  # noqa: E402
+from worker_world import ScriptedRunner, make_world, make_worker  # noqa: E402
 
 SECRET = "password=hunter2-super-secret-value"
 RAW = "hunter2-super-secret-value"
@@ -165,3 +166,181 @@ class _Scripted:
 class _Raising:
     def run(self, job, ctx, secrets):
         raise RuntimeError(f"cloud error {SECRET} {AKIA}")
+
+
+# ---- library loggers and tracebacks (pilot fixes) --------------------------------------------------------------
+_LIBRARIES = ("uvicorn", "uvicorn.error", "uvicorn.access", "sqlalchemy", "httpx", "boto3", "botocore")
+
+
+@pytest.fixture
+def configured(monkeypatch):
+    """``configure_logging`` with an in-memory OTel log handler; global logging state is restored afterwards."""
+    root = logging.getLogger()
+    saved_root = (list(root.handlers), list(root.filters), root.level)
+    saved_factory = logging.getLogRecordFactory()
+    saved_libs = {n: (list(logging.getLogger(n).handlers), logging.getLogger(n).propagate,
+                      list(logging.getLogger(n).filters)) for n in _LIBRARIES}
+    stderr = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stderr)  # the stream handler binds to sys.stderr when it is created
+    private = logging.StreamHandler(io.StringIO())
+    for name in ("uvicorn.access", "uvicorn.error"):  # what uvicorn's default LOGGING_CONFIG does
+        logging.getLogger(name).addHandler(private)
+        logging.getLogger(name).propagate = False
+    logs = InMemoryLogRecordExporter()
+    provider = LoggerProvider()
+    provider.add_log_record_processor(SimpleLogRecordProcessor(logs))
+    configure_logging(handlers=[OtelLogHandler(provider)])
+    yield logs, stderr, private
+    root.handlers[:], root.filters[:] = saved_root[0], saved_root[1]
+    root.setLevel(saved_root[2])
+    logging.setLogRecordFactory(saved_factory)
+    for name, (handlers, propagate, filters) in saved_libs.items():
+        lib = logging.getLogger(name)
+        lib.handlers[:], lib.propagate, lib.filters[:] = handlers, propagate, filters
+
+
+def _exported(logs) -> str:
+    return "\n".join(str(r.log_record.body) + json.dumps(dict(r.log_record.attributes or {}), default=str)
+                     for r in logs.get_finished_logs())
+
+
+def test_uvicorn_loggers_propagate_to_the_root_and_keep_no_private_handlers(configured):
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        lib = logging.getLogger(name)
+        assert lib.propagate is True and lib.handlers == []
+
+
+def test_library_records_never_carry_a_secret_shaped_value_to_the_log_or_the_exporter(configured):
+    logs, stderr, private = configured
+    logging.getLogger("uvicorn.access").info('%s - "%s %s HTTP/%s" %d', "10.0.0.1", "GET", f"/x?key={AKIA}", "1.1", 200)
+    logging.getLogger("uvicorn.error").error("startup failed: %s", SECRET)
+    logging.getLogger("sqlalchemy.engine.Engine").warning("SELECT %s", SECRET)
+    logging.getLogger("httpx").info('HTTP Request: GET https://example.invalid/?token=%s "200 OK"', AKIA)
+    logging.getLogger("botocore.credentials").info("Found credentials: %s", SECRET)
+    err = stderr.getvalue()
+    exported = _exported(logs)
+    for text in (err, exported, private.stream.getvalue()):
+        assert RAW not in text and AKIA not in text
+    assert err.count("\n") >= 5 and len(logs.get_finished_logs()) >= 5
+    assert "uvicorn.access" in err and "10.0.0.1" in err
+
+
+def _failing_operation_with_a_secret():
+    raise ValueError(f"upstream said {SECRET} and {AKIA}")
+
+
+def test_traceback_is_kept_with_frames_and_scrubbed(configured):
+    logs, stderr, _ = configured
+    log = logging.getLogger("dpe.test.traceback")
+    try:
+        _failing_operation_with_a_secret()
+    except ValueError:
+        log.exception("operation failed")
+    err = stderr.getvalue()
+    line = json.loads(err.strip().splitlines()[-1])
+    exported = _exported(logs)
+    assert "Traceback" in line["exception"] and "_failing_operation_with_a_secret" in line["exception"]
+    assert "_failing_operation_with_a_secret" in exported and "ValueError" in exported
+    for text in (err, exported):
+        assert RAW not in text and AKIA not in text
+
+
+def test_a_handler_added_later_still_receives_scrubbed_records(configured):
+    stream = io.StringIO()
+    late = logging.StreamHandler(stream)  # no filter, no formatter of ours
+    root = logging.getLogger()
+    root.addHandler(late)
+    try:
+        logging.getLogger("dpe.test.late").warning("value %s", SECRET)
+        logging.getLogger("httpx").warning("value %s", AKIA)
+    finally:
+        root.removeHandler(late)
+    assert RAW not in stream.getvalue() and AKIA not in stream.getvalue() and "value" in stream.getvalue()
+
+
+# ---- OTel review gaps ------------------------------------------------------------------------------------------
+def _points(reader) -> dict:
+    return {m.name: m.data.data_points for rm in reader.get_metrics_data().resource_metrics
+            for sm in rm.scope_metrics for m in sm.metrics}
+
+
+def _api_world():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("api_world_obs", Path(__file__).parents[1] / "api" / "conftest.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.World()
+
+
+def test_authenticated_api_span_carries_the_credentials_tenant(signals):
+    spans, logs, reader = signals
+    world = _api_world()
+    response = world.client.get("/v1/projects", headers=world.headers("a"))
+    assert response.status_code == 200
+    finished = [s for s in spans.get_finished_spans() if s.name.startswith("GET /v1/projects")]
+    assert finished and finished[0].attributes["dpe.tenant"] == world.tenant_ids["a"]
+    assert all(s.attributes.get("dpe.tenant") != world.tenant_ids["b"] for s in spans.get_finished_spans())
+
+
+def _job_counter(reader, name: str) -> int:
+    return sum(p.value for p in _points(reader).get(f"dpe.worker.jobs.{name}", []))
+
+
+@pytest.mark.parametrize("result, action, expected", [
+    (JobResult(False, "terraform_failed", False), RunAction.plan, "failed"),
+    (JobResult(False, "terraform_failed", True), RunAction.plan, "retried"),
+    (JobResult(False, "terraform_failed", True, change_started=True), RunAction.apply, "needs_review"),
+    (JobResult(False, cancelled=True), RunAction.plan, "cancelled"),
+])
+def test_worker_outcome_counters(signals, result, action, expected):
+    spans, logs, reader = signals
+    world = make_world()
+    worker, queue = make_worker(world, ScriptedRunner([result]))
+    run = world.new_run(action)
+    queue.enqueue(run.id, world.ctx, max_attempts=3)
+    assert worker.run_once()
+    assert _job_counter(reader, expected) == 1 and _job_counter(reader, "claimed") == 1
+    job_span = next(s for s in spans.get_finished_spans() if s.name == "dpe.worker.job")
+    assert job_span.attributes["dpe.job.outcome"] == expected
+
+
+def test_scheduled_worker_initialises_telemetry_and_a_failing_tick_is_counted_without_stopping(monkeypatch):
+    import dpe_store.postgres
+    import dpe_worker.scheduled_main as scheduled_main
+    from dpe_store import InMemoryRepository
+    names: list[str] = []
+    monkeypatch.setenv("DPE_DATABASE_URL", "postgresql://u:p@127.0.0.1:1/none")
+    monkeypatch.setattr(dpe_store.postgres, "PostgresRepository", lambda url: InMemoryRepository())
+    monkeypatch.setattr(scheduled_main, "init_telemetry", lambda name, *a, **k: names.append(name))
+    monkeypatch.setattr(scheduled_main, "run_forever", lambda *a, **k: None)
+    monkeypatch.setattr(scheduled_main.signal, "signal", lambda *a, **k: None)
+    scheduled_main.main()
+    assert names == ["dpe-scheduled-worker"]
+
+    class Boom:
+        def maybe_tick(self):
+            raise RuntimeError(SECRET)
+
+    world = make_world()
+    worker, queue = make_worker(world, ScriptedRunner([JobResult(True)]), scheduled=Boom())
+    worker._tick_scheduled()
+    worker._tick_scheduled()
+    assert worker.scheduled_failures == 2
+
+
+def test_otlp_enabled_path_builds_three_providers_and_exports_scrubbed_logs():
+    telemetry = Telemetry.from_env("dpe-api", {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"})
+    assert telemetry.tracer_provider and telemetry.meter_provider and telemetry.logger_provider
+    logs = InMemoryLogRecordExporter()
+    telemetry.logger_provider.add_log_record_processor(SimpleLogRecordProcessor(logs))
+    log = logging.getLogger("dpe.test.otlp")
+    handler = OtelLogHandler(telemetry.logger_provider)
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
+        log.info("sending %s", SECRET, extra={"detail": AKIA})
+    finally:
+        log.removeHandler(handler)
+        telemetry.shutdown()
+    exported = _exported(logs)
+    assert "sending" in exported and RAW not in exported and AKIA not in exported

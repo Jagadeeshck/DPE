@@ -23,8 +23,18 @@ PLACEHOLDER_SECRET_VALUES = {
     "chang3me!",
 }
 
+_DEV_MODE_TRUE = frozenset({"true", "1", "yes", "on"})
 _ENV_VAR_PATTERN = re.compile(r"^[A-Z_][A-Z0-9_]*\Z")
 _SENSITIVE_KEY_MARKERS = ("password", "secret", "token", "key")
+
+
+def parse_dev_mode(env: Mapping[str, str] | None = None) -> bool:
+    """The one ``DPE_DEV_MODE`` parser for the API and the worker. Only true, 1, yes or on (any case) enable it.
+
+    Unset, empty and unknown values mean false; it never raises (fail closed).
+    """
+    source = os.environ if env is None else env
+    return str(source.get("DPE_DEV_MODE", "")).strip().lower() in _DEV_MODE_TRUE
 
 
 def is_secret_mapping(value: object) -> bool:

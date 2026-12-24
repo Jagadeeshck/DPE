@@ -87,3 +87,30 @@ def get_governance(
     redactor: Redactor = Depends(get_redactor),
 ) -> GovernanceService:
     return GovernanceService(repo, repo.for_tenant(ctx), ctx, state, services, redactor)
+
+
+def build_governance_for_job(
+    repository: Any,
+    tenant_id: str,
+    resolver: SecretResolver,
+    redactor: Redactor | None = None,
+    services: GovernanceServices | None = None,
+    state: TenantState | None = None,
+) -> GovernanceService | None:
+    """Build a tenant-bound ``GovernanceService`` outside FastAPI, for the worker and the scheduled worker.
+
+    The context is a system context of the tenant (current status), so the service reads and writes only that
+    tenant's records. The ServiceNow token is resolved with ``resolver`` inside each ticket call, with the tenant id.
+    The worker process has no API memory: ``state`` is empty and evidence falls back to the policy results stored
+    on the change request. Returns None for an unknown tenant.
+    """
+    from dpe_api.access.service import WORKER_USER, system_ctx
+
+    tenant = repository.platform.tenants.get(tenant_id)
+    if tenant is None:
+        return None
+    ctx = system_ctx(tenant_id, tenant.status, WORKER_USER)
+    services = services or GovernanceServices(ticket_client_factory=build_ticket_client_factory(lambda: resolver))
+    return GovernanceService(
+        repository, repository.for_tenant(ctx), ctx, state or TenantState(), services, redactor or Redactor()
+    )

@@ -102,7 +102,7 @@ def test_settings_read_every_variable() -> None:
 @pytest.mark.parametrize("name, value", [
     ("DPE_AWS_SESSION_SECONDS", "899"), ("DPE_AWS_SESSION_SECONDS", "43201"), ("DPE_AWS_SESSION_SECONDS", "abc"),
     ("DPE_AWS_SESSION_SECONDS", "1000.5"), ("DPE_WORKER_POLL_SECONDS", "0"), ("DPE_WORKER_POLL_SECONDS", "nan"),
-    ("DPE_VERIFY_INTERVAL_SECONDS", "-1"), ("DPE_DEV_MODE", "maybe"), ("DPE_WORKER_RUN_SCHEDULED", "2"),
+    ("DPE_VERIFY_INTERVAL_SECONDS", "-1"), ("DPE_WORKER_RUN_SCHEDULED", "2"),
     ("DPE_WORK_ROOT", "relative/path"), ("DPE_WORK_ROOT", "/work/../etc"), ("DPE_AWS_SECRETS_REGION", "mars"),
     ("DPE_WORKER_ID", "bad id!"),
 ])
@@ -141,6 +141,9 @@ def test_state_backend_verification_assumes_the_role_once_for_all_storage_checks
     parts.verification.tick()
     assert world.t.state_backends.get(world.backend.id).status == StateBackendStatus.active
     assert len(sts.assume_calls) == 1
+    # the storage-check session names the tenant and the verified account, so CloudTrail can trace it
+    assert sts.assume_calls[0]["RoleSessionName"] == (
+        f"dpe-verify-{world.ctx.tenant_id[:12]}-{world.account.id[:12]}")
 
 
 def test_resolver_refuses_a_secret_name_outside_the_tenant_namespace(tmp_path) -> None:
@@ -230,3 +233,8 @@ def test_module_exits_2_without_a_database_url_and_prints_no_environment() -> No
     assert done.returncode == 2
     assert done.stderr == "dpe_worker: DPE_DATABASE_URL is required\n" and done.stdout == ""
     assert "canary-value-should-never-print" not in done.stderr + done.stdout
+
+
+def test_unknown_dev_mode_value_means_false_and_does_not_raise() -> None:
+    settings = WorkerSettings.from_env({"DPE_DATABASE_URL": URL, "DPE_DEV_MODE": "maybe"})
+    assert settings.dev_mode is False

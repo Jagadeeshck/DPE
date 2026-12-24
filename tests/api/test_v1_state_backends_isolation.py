@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import pytest
 
+from repo_world import world  # noqa: F401  (memory and PostgreSQL)
+
 from dpe.secrets import SecretResolver
 from dpe.tenancy import TenantStatus
 from dpe_api.dependencies import get_connection_verifier, get_state_backend_verifier
@@ -154,10 +156,9 @@ def test_platform_managed_refused_outside_dev_mode(world, monkeypatch) -> None:
 
 def test_platform_managed_allowed_for_poc_tenant(world, monkeypatch) -> None:
     monkeypatch.delenv("DPE_DEV_MODE", raising=False)
-    ids = _setup(world)
-    tenant = world.repo.platform.tenants.get(world.tenant_ids["a"])
-    tenant.settings["poc"] = True
-    assert _put(world, ids, strategy="platform_managed", config={}).status_code == 200
+    world.add_tenant("poc", {"poc": True})
+    ids = _setup(world, "poc")
+    assert _put(world, ids, tenant="poc", strategy="platform_managed", config={}).status_code == 200
 
 
 def test_account_differing_from_environment_account_is_409(world) -> None:

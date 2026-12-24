@@ -26,9 +26,18 @@ _MIN_SECONDS = 900
 _SECRET_KEYS = frozenset({"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"})
 
 
-def session_name(tenant_id: str, run_id: str | None) -> str:
-    """Role session name, 2 to 64 characters of ``[A-Za-z0-9_+=,.@-]``, naming the tenant and the run."""
-    base = f"dpe-{tenant_id[:12]}-{run_id[:12]}" if run_id else f"dpe-verify-{tenant_id[:12]}"
+def session_name(tenant_id: str, run_id: str | None, verification_id: str | None = None) -> str:
+    """Role session name, 2 to 64 characters of ``[A-Za-z0-9_+=,.@-]``, naming the tenant and the run.
+
+    Without a run, a verification names the tenant and the id of the record it verifies, so CloudTrail entries trace
+    back to one verification: ``dpe-verify-<tenant12>-<verification_id12>``.
+    """
+    if run_id:
+        base = f"dpe-{tenant_id[:12]}-{run_id[:12]}"
+    elif verification_id:
+        base = f"dpe-verify-{tenant_id[:12]}-{verification_id[:12]}"
+    else:
+        base = f"dpe-verify-{tenant_id[:12]}"
     return _SESSION_NAME_UNSAFE.sub("-", base)[:64]
 
 
@@ -47,7 +56,8 @@ class AwsAssumeRoleCredentialIssuer:
         self._max_seconds = max_seconds
 
     def issue(self, tenant_repo: TenantRepository, account: TenantAccount, resolver: SecretResolver,
-              ctx: TenantContext, run_id: str | None = None) -> JobCredentials:
+              ctx: TenantContext, run_id: str | None = None,
+              verification_id: str | None = None) -> JobCredentials:
         connection = tenant_repo.connections.get(account.connection_id)
         if connection is None:
             raise SecretUnavailableError(f"connection:{account.connection_id}", "has no connection")
@@ -71,7 +81,7 @@ class AwsAssumeRoleCredentialIssuer:
             seconds = max(_MIN_SECONDS, min(requested or self._default_seconds, self._max_seconds))
             response = client.assume_role(
                 RoleArn=metadata["role_arn"], ExternalId=external_id,
-                RoleSessionName=session_name(ctx.tenant_id, run_id), DurationSeconds=seconds)
+                RoleSessionName=session_name(ctx.tenant_id, run_id, verification_id), DurationSeconds=seconds)
             granted = response["Credentials"]
             env = {"AWS_ACCESS_KEY_ID": str(granted["AccessKeyId"]),
                    "AWS_SECRET_ACCESS_KEY": str(granted["SecretAccessKey"]),
@@ -103,11 +113,14 @@ class ConnectionModeIssuer:
         self._default = default
 
     def issue(self, tenant_repo: TenantRepository, account: TenantAccount, resolver: SecretResolver,
-              ctx: TenantContext, run_id: str | None = None) -> JobCredentials:
+              ctx: TenantContext, run_id: str | None = None,
+              verification_id: str | None = None) -> JobCredentials:
         connection = tenant_repo.connections.get(account.connection_id)
         if connection is None:
             raise SecretUnavailableError(f"connection:{account.connection_id}", "has no connection")
         issuer = self._issuers.get(connection.metadata.get("auth_mode", self._default))
         if issuer is None:
             raise SecretUnavailableError(connection.secret_ref.name, "has an unknown auth_mode")
-        return issuer.issue(tenant_repo, account, resolver, ctx, run_id)
+        if verification_id is None:  # the run path: issuers written before verification ids keep working
+            return issuer.issue(tenant_repo, account, resolver, ctx, run_id)
+        return issuer.issue(tenant_repo, account, resolver, ctx, run_id, verification_id=verification_id)

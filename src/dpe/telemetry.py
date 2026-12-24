@@ -92,9 +92,9 @@ def _current_fields() -> dict[str, str]:
 
 
 class ScrubbingFilter(logging.Filter):
-    """Replace the message and exception text of a record with scrubbed text, and drop the raw exc_info and args.
-    Attach it to every handler so the formatted and the exported record cannot carry a secret-shaped value."""
-
+    """Replace the message, the traceback and the stack of a record with scrubbed text, and drop the raw args.
+    The traceback stays (frames and exception text, scrubbed) in ``exc_text``; ``exc_info`` is dropped after it is
+    rendered so no handler can render it again unscrubbed. Idempotent."""
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             message = record.getMessage()
@@ -103,15 +103,40 @@ class ScrubbingFilter(logging.Filter):
         record.msg = scrub_text(message)
         record.args = None
         if record.exc_info and record.exc_info[0] is not None:
-            exc_type, exc, _ = record.exc_info
-            record.exc_text = scrub_text(f"{exc_type.__name__}: {exc}")
+            try:
+                rendered = logging.Formatter().formatException(record.exc_info)
+            except Exception:  # noqa: BLE001 - keep at least the type name
+                rendered = record.exc_info[0].__name__
+            record.exc_text = scrub_text(rendered)
             record.exc_info = None
         elif record.exc_text:
             record.exc_text = scrub_text(record.exc_text)
         record.stack_info = scrub_text(record.stack_info) if record.stack_info else None
         return True
-
-
+_FACTORY_MARK = "_dpe_scrubbing_factory"
+_LIBRARY_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "sqlalchemy", "httpx", "boto3", "botocore")
+def _install_record_factory() -> None:
+    """Scrub every record when it is created, whichever logger or handler it reaches (library loggers included)."""
+    current = logging.getLogRecordFactory()
+    if getattr(current, _FACTORY_MARK, False):
+        return
+    scrubber = ScrubbingFilter()
+    def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+        record = current(*args, **kwargs)
+        scrubber.filter(record)
+        return record
+    setattr(factory, _FACTORY_MARK, True)
+    logging.setLogRecordFactory(factory)
+def _route_library_loggers() -> None:
+    """Send library loggers through the root handlers (JSON, scrubbed, OTel). uvicorn installs private handlers with
+    ``propagate`` off; those are removed. Loggers that do not exist yet are created, which is harmless."""
+    for name in _LIBRARY_LOGGERS:
+        lib = logging.getLogger(name)
+        for existing in list(lib.handlers):
+            lib.removeHandler(existing)
+        lib.propagate = True
+        if not any(isinstance(f, ScrubbingFilter) for f in lib.filters):
+            lib.addFilter(ScrubbingFilter())
 _RESERVED = set(vars(logging.makeLogRecord({}))) | {"message", "asctime", "taskName"}
 
 
@@ -174,6 +199,10 @@ def configure_logging(level: int = logging.INFO, handlers: list[logging.Handler]
         setattr(handler, _MARK, True)
     for handler in [stream, *(handlers or [])]:
         root.addHandler(handler)
+    if not any(isinstance(f, ScrubbingFilter) for f in root.filters):
+        root.addFilter(ScrubbingFilter())
+    _install_record_factory()
+    _route_library_loggers()
     root.setLevel(level)
 
 

@@ -876,6 +876,29 @@ class _StateBackendRepo:
                          {"environment_id": env.id, "strategy": strategy.value})
             return record
 
+    def replace(self, environment_id: str, strategy: StateBackendStrategy,
+                config: dict[str, Any] | None = None) -> StateBackendRecord | None:
+        config = config or {}
+        if redact_sensitive_mapping(config) != config:
+            raise ValueError("state backend config must not contain secrets")
+        strategy = StateBackendStrategy(strategy)
+        with self.s.write() as conn:
+            env = self.s.get(conn, "environments", environment_id, Environment)
+            if env is None:
+                return None
+            rows = self.s.list(conn, "state_backends", StateBackendRecord, "environment_id = :e", {"e": env.id})
+            if not rows:
+                raise ConflictError("environment has no state backend")
+            current = rows[0]
+            updated = self.s.update(conn, "state_backends", current.id,
+                                    {"strategy": strategy.value, "config": config, "status": "pending",
+                                     "verified_at": None, "account_id": env.account_id or current.account_id},
+                                    StateBackendRecord)
+            self.s.audit(conn, "state_backend.replaced", "state_backend", current.id,
+                         {"environment_id": env.id, "old_strategy": current.strategy.value,
+                          "new_strategy": strategy.value})
+            return updated
+
     def get(self, backend_id: str) -> StateBackendRecord | None:
         with self.s.read() as conn:
             return self.s.get(conn, "state_backends", backend_id, StateBackendRecord)

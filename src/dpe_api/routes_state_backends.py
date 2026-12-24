@@ -19,7 +19,9 @@ from dpe_state import (
     BackendCheck, ModePolicy, StateBackend, StrategyNotAllowedError, status_from_check,
     validate_backend_config,
 )
-from dpe_store.models import StateBackendRecord, StateBackendStatus, StateBackendStrategy, TenantAccount
+from dpe_store.models import (
+    RunStatus, StateBackendRecord, StateBackendStatus, StateBackendStrategy, TenantAccount,
+)
 
 router = APIRouter(prefix="/v1")
 
@@ -86,6 +88,43 @@ def put_state_backend(environment_id: str, payload: StateBackendPut,
     if existing is not None and existing.strategy == payload.strategy and existing.config == config:
         return _dump(existing)
     record = tenant_repo.state_backends.create(environment_id, payload.strategy, config)
+    if record is None:
+        raise not_found()
+    return _dump(record)
+
+
+@router.post("/environments/{environment_id}/state-backend/replace")
+def replace_state_backend(environment_id: str, payload: StateBackendPut,
+                          ctx: TenantContext = Depends(require(Permission.admin)), repo=Depends(get_repository),
+                          policy: ModePolicy = Depends(get_mode_policy)) -> dict[str, Any]:
+    """Replace the environment's state backend. Admin only, audited (``state_backend.replaced``), refused while a run
+    of the environment is queued or running. The record keeps its id and goes back to ``pending``: plan and apply
+    return ``409 state_backend_not_active`` until ``POST /v1/state-backends/{id}/verify`` makes it ``active``.
+    Terraform state is not moved."""
+    check_body_tenant(ctx, payload.tenant_id)
+    tenant_repo = repo.for_tenant(ctx)
+    environment = tenant_repo.environments.get(environment_id)
+    if environment is None:
+        raise not_found()
+    if payload.account_id != environment.account_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "account_mismatch", "message": "account_id is not the account bound to the environment"})
+    config = validate_backend_config(payload.strategy, payload.config)
+    try:
+        policy.require(payload.strategy, ctx.tenant_id)
+    except StrategyNotAllowedError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail={
+            "code": "strategy_not_allowed", "message": str(exc)}) from None
+    existing = tenant_repo.state_backends.get_for_environment(environment_id)
+    if existing is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "state_backend_not_set", "message": "the environment has no state backend; use PUT"})
+    if existing.strategy == payload.strategy and existing.config == config:
+        return _dump(existing)
+    if any(tenant_repo.runs.list(environment_id, run_status) for run_status in (RunStatus.queued, RunStatus.running)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "code": "runs_in_progress", "message": "runs of this environment are queued or running"})
+    record = tenant_repo.state_backends.replace(environment_id, payload.strategy, config)
     if record is None:
         raise not_found()
     return _dump(record)

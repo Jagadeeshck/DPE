@@ -392,6 +392,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.6 AWS pilot enablement code
     - AWS Secrets Manager backend, role-assumption credential issuer, account identity verification in preflight and worker-side verification, state-backend routes, queue-backed plan to apply path and `python -m dpe_worker`
     - _Requirements: 4, 8, 17_
+  - [x] 22.10 Pilot fixes from wave-3 reviews
+    - Governance reconcile from the worker and the scheduled tick (queue mode), log scrubbing on every logger with scrubbed tracebacks, one `DPE_DEV_MODE` parser, governed state-backend replace route, verification session names with tenant and verification id, secret-namespace tests on the notification channel and DataObs routes, isolation tests on PostgreSQL, OTel review test gaps
+    - _Requirements: 4, 8, 17, 18_
 
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account

@@ -25,7 +25,7 @@ from worker_world import json_resolver
 _NAME = re.compile(r"[A-Za-z0-9_+=,.@-]{2,64}")
 
 
-def _issue(world, sts=None, run_id="run-0001", resolver=None, ctx=None, **issuer_kwargs):
+def _issue(world, sts=None, run_id="run-0001", resolver=None, ctx=None, verification_id=None, **issuer_kwargs):
     sts = sts or FakeSts()
     factory_calls: list = []
 
@@ -34,7 +34,9 @@ def _issue(world, sts=None, run_id="run-0001", resolver=None, ctx=None, **issuer
         return sts
 
     issuer = AwsAssumeRoleCredentialIssuer(sts_factory=factory, **issuer_kwargs)
-    result = issuer.issue(world.t, world.account, resolver or json_resolver(EXTERNAL_ID), ctx or world.ctx, run_id)
+    extra = {"verification_id": verification_id} if verification_id else {}
+    result = issuer.issue(world.t, world.account, resolver or json_resolver(EXTERNAL_ID), ctx or world.ctx, run_id,
+                          **extra)
     return result, sts, factory_calls
 
 
@@ -67,6 +69,23 @@ def test_verification_session_name_when_there_is_no_run():
     world = make_assume_role_world()
     _, sts, _ = _issue(world, run_id=None)
     assert sts.assume_calls[0]["RoleSessionName"] == f"dpe-verify-{world.ctx.tenant_id[:12]}"
+
+
+def test_verification_session_name_carries_tenant_and_verification_id():
+    world = make_assume_role_world()
+    _, sts, _ = _issue(world, run_id=None, verification_id="3f2a9c1e-77aa-4b1c-9d0e-123456789abc")
+    name = sts.assume_calls[0]["RoleSessionName"]
+    assert name == f"dpe-verify-{world.ctx.tenant_id[:12]}-3f2a9c1e-77a"
+    assert _NAME.fullmatch(name)
+
+
+def test_two_verifications_get_different_session_names_and_a_run_keeps_its_name():
+    world = make_assume_role_world()
+    _, first, _ = _issue(world, run_id=None, verification_id="acct-1")
+    _, second, _ = _issue(world, run_id=None, verification_id="acct-2")
+    _, run, _ = _issue(world, run_id="run-0001", verification_id="acct-1")
+    assert first.assume_calls[0]["RoleSessionName"] != second.assume_calls[0]["RoleSessionName"]
+    assert run.assume_calls[0]["RoleSessionName"] == f"dpe-{world.ctx.tenant_id[:12]}-run-0001"
 
 
 # Feature: dpe-multitenant-platform, Property 30: Account and backend binding

@@ -724,6 +724,29 @@ class _StateBackendRepo:
             return record
         return self.s.mutate(op)
 
+    def replace(self, environment_id: str, strategy: StateBackendStrategy,
+                config: dict[str, Any] | None = None) -> StateBackendRecord | None:
+        config = copy.deepcopy(config or {})
+        if redact_sensitive_mapping(config) != config:
+            raise ValueError("state backend config must not contain secrets")
+
+        def op() -> StateBackendRecord | None:
+            env = self.s.get("environments", environment_id, Environment)
+            if env is None:
+                return None
+            current = self.get_for_environment(env.id)
+            if current is None:
+                raise ConflictError("environment has no state backend")
+            updated = current.model_copy(update={"strategy": StateBackendStrategy(strategy), "config": config,
+                                                 "account_id": env.account_id or current.account_id,
+                                                 "status": StateBackendStatus.pending, "verified_at": None})
+            self.s.put(self.TABLE, updated)
+            self.s.audit("state_backend.replaced", "state_backend", current.id,
+                         {"environment_id": env.id, "old_strategy": current.strategy.value,
+                          "new_strategy": updated.strategy.value})
+            return updated
+        return self.s.mutate(op)
+
     def get(self, backend_id: str) -> StateBackendRecord | None:
         return self.s.get(self.TABLE, backend_id, StateBackendRecord)
 

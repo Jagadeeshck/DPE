@@ -90,7 +90,7 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
         cached = credential_cache.get(key)
         if cached is not None and cached[0] > time.monotonic():
             return cached[1]
-        env = issuer.issue(repository.for_tenant(ctx), account, resolver, ctx, None).env
+        env = issuer.issue(repository.for_tenant(ctx), account, resolver, ctx, None, verification_id=account.id).env
         credential_cache[key] = (time.monotonic() + CREDENTIAL_REUSE_SECONDS, env)
         return env
 
@@ -108,16 +108,21 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
 
     verification = VerificationTasks(repository, registry, resolver, issuer, backend_factory, policy,
                                      interval=timedelta(seconds=settings.verify_interval_seconds))
+    from dpe_worker.scheduled_main import governance_factory
+    governance = governance_factory(repository, resolver)
     ticks: list[Any] = [verification]
     if settings.run_scheduled:
         from dpe_worker.scheduled_main import build_scheduled_tasks
-        ticks.append(build_scheduled_tasks(repository, resolver))
+        ticks.append(build_scheduled_tasks(repository, resolver, governance=governance))
+    else:
+        from dpe_worker.scheduled import GovernanceCatchUp
+        ticks.append(GovernanceCatchUp(repository, governance))
     composite = CompositeTick(*ticks)
     runner = TerraformJobRunner(repository, registry, executor or SubprocessExecutor(), issuer, backend_factory,
                                 policy, queue, settings.work_root, terraform_bin=settings.terraform_bin,
                                 terraform_root=settings.terraform_root, identity_verifier=identity)
     worker = Worker(queue, repository, runner, worker_id=settings.worker_id, secrets=resolver, scheduled=composite,
-                    idle_sleep=settings.poll_seconds)
+                    idle_sleep=settings.poll_seconds, governance=governance)
     return WorkerParts(worker, queue, repository, resolver, verification, composite)
 
 

@@ -22,6 +22,14 @@ from dpe_worker.queue import Clock, JobQueue, utcnow
 logger = logging.getLogger(__name__)
 
 
+class GovernanceReconciler(Protocol):
+    """``GovernanceService`` as the worker uses it (``dpe_api.governance.deps.build_governance_for_job``)."""
+    def finalize_quietly(self, change_request_id: str) -> None: ...
+
+
+GovernanceFactory = Callable[[str], "GovernanceReconciler | None"]
+
+
 class ScheduledTick(Protocol):
     """Interval tasks that are not run-based jobs (``dpe_worker.scheduled.ScheduledTasks``)."""
     def maybe_tick(self) -> object: ...
@@ -39,7 +47,8 @@ class Worker:
                  sleep: Callable[[float], None] = time.sleep, heartbeat_interval: float = 10.0,
                  stale_after: float = 60.0, secrets: SecretResolver | None = None, idle_sleep: float = 1.0,
                  redactor: Redactor | None = None, scheduled: ScheduledTick | None = None,
-                 telemetry: Telemetry | None = None, run_telemetry: RunTelemetry | None = None) -> None:
+                 telemetry: Telemetry | None = None, run_telemetry: RunTelemetry | None = None,
+                 governance: GovernanceFactory | None = None) -> None:
         self.queue = queue
         self.repository = repository
         self.runner = runner
@@ -53,6 +62,7 @@ class Worker:
         self._idle_sleep = idle_sleep
         self._redactor = redactor or Redactor()
         self._scheduled = scheduled
+        self._governance = governance
         self.scheduled_failures = 0
         self._telemetry = telemetry
         self._run_telemetry = run_telemetry or RunTelemetry()
@@ -131,6 +141,7 @@ class Worker:
             return
         if job.cancel_requested:
             self._finish_cancelled(job, tenant_repo, run, logger)
+            self._finalize_governance(job, tenant_repo, run.id)
             return
         try:
             if run.status == RunStatus.queued:
@@ -155,6 +166,27 @@ class Worker:
             self._finish(job, tenant_repo, run, logger, result)
         except StoreError as exc:  # the run was changed or the tenant suspended while the job ran
             self.queue.complete(job.id, JobStatus.failed, error=type(exc).__name__)
+        self._finalize_governance(job, tenant_repo, run.id)
+
+    def _finalize_governance(self, job: Job, tenant_repo: TenantRepository, run_id: str) -> None:
+        """Close the change request of a governed apply or destroy that just reached a terminal state.
+
+        Never fails the job: a governance error is audited by ``finalize_quietly`` and the scheduled tick retries.
+        """
+        if self._governance is None or job.action not in (RunAction.apply.value, RunAction.destroy.value):
+            return
+        try:
+            current = tenant_repo.runs.get(run_id)
+            if current is None or current.status not in TERMINAL_RUN_STATUSES:
+                return
+            governance = self._governance(job.tenant_id)
+            if governance is None:
+                return
+            for record in tenant_repo.change_requests.list():
+                if record.apply_run_id == run_id:
+                    governance.finalize_quietly(record.id)
+        except Exception as exc:  # noqa: BLE001 - governance bookkeeping must never fail the job
+            logger.error("governance finalize failed: %s", self._redactor.scrub_text(type(exc).__name__))
 
     def _emit(self, job: Job, run: DeploymentRun, from_state: RunStatus, to_state: RunStatus) -> None:
         """One run-state transition event through the existing ``RunTelemetry`` (it never raises)."""
@@ -178,7 +210,7 @@ class Worker:
     def _finish(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun, logger: RunLogger,
                 result: JobResult) -> None:
         if result.cancelled:
-            self._finish_cancelled(job, tenant_repo, run, logger)
+            self._finish_cancelled(job, tenant_repo, run, logger, RunStatus.running)
             return
         if result.ok:
             outputs = self._redactor.scrub(result.outputs)
@@ -213,15 +245,16 @@ class Worker:
         tenant_repo.runs.transition(run.id, RunStatus.interrupted)
         tenant_repo.runs.transition(run.id, RunStatus.needs_review)
         self._outcome = "needs_review"
+        self._emit(job, run, RunStatus.running, RunStatus.interrupted)
         self._emit(job, run, RunStatus.interrupted, RunStatus.needs_review)
         self.queue.complete(job.id, JobStatus.needs_review, error=code)
 
     def _finish_cancelled(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun,
-                          logger: RunLogger) -> None:
+                          logger: RunLogger, from_state: RunStatus | None = None) -> None:
         logger.log("warning", "run cancelled")
         tenant_repo.runs.transition(run.id, RunStatus.cancelled)
         self._outcome = "cancelled"
-        self._emit(job, run, run.status, RunStatus.cancelled)
+        self._emit(job, run, from_state or run.status, RunStatus.cancelled)
         self.queue.complete(job.id, JobStatus.cancelled)
 
     # ---- recovery ---------------------------------------------------------------------------------------
