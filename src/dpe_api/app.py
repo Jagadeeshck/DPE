@@ -36,6 +36,7 @@ from dpe_api.models import (
 from dpe_api.policy import PolicyEvaluationResult, PolicySeverity, evaluate_deployment_policy
 from dpe_api.policy_engine import router as policies_router
 from dpe_api.quotas import QuotaExceeded, router as quotas_router
+from dpe_api.routes_agents import router as agents_router
 from dpe_api.routes_connections import router as connections_router
 from dpe_api.routes_delivery import router as delivery_router
 from dpe_api.routes_deployments import router as deployments_router
@@ -74,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(obs_reads_router)
     app.include_router(delivery_router)
     app.include_router(sre_router)
+    app.include_router(agents_router)
     app.include_router(auth_realms_router)
     install_telemetry(app)
 
