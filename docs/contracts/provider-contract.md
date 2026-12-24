@@ -1,6 +1,6 @@
 # Provider Contract
 
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 - **Producer:** WS1 (registry, `src/dpe_providers/registry.py`), WS4/WS5/WS6 (adapters)
 - **Consumers:** WS1, WS3 (worker renders through adapters), WS10 (conformance suite)
 - **Requirements:** 5, 6, 16.7
@@ -26,6 +26,12 @@ class ProviderAdapter(Protocol):
     def check_connection(self, conn: ConnectionRef, resolver: SecretResolver) -> ConnectionCheck: ...
     def backend_config(self, ctx: RenderContext) -> dict: ...
 
+@dataclass(frozen=True)
+class ProviderInfo:
+    provider_id: str
+    contract_version: str
+    capabilities: tuple[Capability, ...]
+    validated: bool = False          # since 1.1.0
 class ProviderRegistry:
     def register(self, adapter: ProviderAdapter) -> None: ...
     def get(self, provider_id: str) -> ProviderAdapter: ...
@@ -48,6 +54,8 @@ Terraform layout per provider: `terraform/{provider}/modules/{component}` plus a
 8. An adapter receives credentials for one account only per job.
 9. `contract_version` MUST be a version this registry supports. The registry rejects an adapter with an unsupported major version.
 
+`validated` is true only after the adapter was exercised end to end on a real account. A registry reads it from an optional `validated` attribute on the adapter; an adapter without the attribute is `false`. The console shows a Preview badge while it is false. Every shipped adapter is `false` until its validation is done.
+
 ## Conformance suite
 
 `tests/provider_contract/`, parametrized over the registry (owner WS10). It checks capability declaration, schema validation of every component, render tagging, private-network defaults from `terraform show -json` of a mock-credential plan, and secret-free outputs. A new adapter is accepted only when the suite passes for it.
@@ -63,4 +71,5 @@ See `README.md` common rules. Additionally:
 ## Change log
 
 - 1.0.0: initial version.
+- 1.1.0 (additive): `ProviderInfo.validated` (default `false`), read from an optional adapter attribute. Adapters need no change.
 - 1.0.0 (note): the default private-by-default conformance check is a static HCL scan of modules and blueprint. The `terraform show -json` plan check is opt-in (`DPE_CONFORMANCE_TF_PLAN=1`) because provider data sources call the cloud API even with mock credentials. A `terraform test` with `mock_provider` is a follow-up.

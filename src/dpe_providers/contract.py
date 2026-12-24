@@ -111,6 +111,7 @@ class ProviderInfo:
     provider_id: str
     contract_version: str
     capabilities: tuple[Capability, ...]
+    validated: bool = False  # True only after the adapter was validated on a real account (contract 1.1.0)
 
 
 class ProviderAdapter(Protocol):

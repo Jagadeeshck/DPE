@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.6.0
+  version: 1.7.0
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.6.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.7.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -16,6 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
+    - 1.7.0 (additive): `GET /v1/observability/status` (backend, version, status, capabilities; pilot backend is Elasticsearch 9.6 direct, setting `DPE_OBSERVABILITY_BACKEND`). `ProviderInfo.validated` (boolean, false until the provider is validated on a real account); `GET /v1/providers` is implemented and returns it.
     - 1.6.0 (tightening, no new fields): a `SecretRef` with backend `aws-secretsmanager` must name a secret under `dpe/tenants/<tenant_id>/` (no ARN, no `..`). `POST /v1/connections`, `PUT /v1/integrations/connectors/{platform}`, `PUT /v1/integrations/servicenow`, `PUT /v1/integrations/dataobs` and `POST /v1/notification-channels` return 422 `secret_name_not_in_tenant_namespace` for any other name. The scope check (403 `tenant_mismatch`) still runs first. Connection verification fails with `account_mismatch` when the role ARN account differs from the registered account, before any STS call.
     - 1.5.0 (additive): AWS pilot enablement. New `GET /v1/environments/{id}/state-backend` (builder and above). When the server runs with the job queue (`DPE_DATABASE_URL`), `POST /v1/connections/{id}/verify`, `/v1/accounts/{id}/verify` and `/v1/state-backends/{id}/verify` return 202 and leave the record `pending` for the worker to verify; `PUT /v1/environments/{id}/state-backend` documents 409 (account mismatch, existing backend); `POST /v1/deployments/plan`, `apply` and `destroy` return 409 `state_backend_not_active` until the state backend is active.
     - 1.4.0 (additive): `Me.memberships` lists the tenants of the caller (`tenant_id`, `name`, `role`, `tenant_status`, `oidc_issuer`, `oidc_client_id`) for tenant selection; it never selects scope. The OIDC bearer must be an access token whose `aud` equals the tenant `oidc_audience`; an ID token (a `nonce` claim, or `token_use`/`typ` of `id`/`id_token`) returns 401.
@@ -39,6 +40,7 @@ tags:
   - name: projects
   - name: environments
   - name: providers
+  - name: observability
   - name: connections
   - name: blueprints
   - name: policies
@@ -322,6 +324,21 @@ paths:
               schema:
                 type: array
                 items: {$ref: "#/components/schemas/ProviderInfo"}
+  /v1/observability/status:
+    get:
+      tags: [observability]
+      operationId: getObservabilityStatus
+      summary: Observability backend, Elasticsearch version and available capabilities
+      description: >
+        Uses the Elasticsearch and Kibana 9.6 version gate. With backend `elasticsearch` quality, lineage and
+        pipelines are false. Capabilities are all false unless status is `ok`. Contains no tenant data.
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ObservabilityStatus"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
   /v1/connections:
     post:
       tags: [connections]
@@ -1859,6 +1876,9 @@ components:
       properties:
         provider_id: {type: string}
         contract_version: {type: string}
+        validated:
+          type: boolean
+          description: False until the provider is validated on a real account. The console shows Preview when false.
         capabilities:
           type: array
           items:
@@ -1869,6 +1889,23 @@ components:
               modes:
                 type: array
                 items: {type: string}
+    ObservabilityStatus:
+      type: object
+      required: [backend, version, status, capabilities]
+      properties:
+        backend: {type: string, enum: [elasticsearch, dataobs]}
+        version: {type: [string, "null"]}
+        status: {type: string, enum: [ok, degraded, unsupported_version]}
+        capabilities:
+          type: object
+          required: [quality, lineage, pipelines, slo, alerting, anomaly]
+          properties:
+            quality: {type: boolean}
+            lineage: {type: boolean}
+            pipelines: {type: boolean}
+            slo: {type: boolean}
+            alerting: {type: boolean}
+            anomaly: {type: boolean}
     ComponentType:
       type: string
       enum: [streaming, rdbms, search, object_storage, compute, observability]

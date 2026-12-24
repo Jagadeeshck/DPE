@@ -44,6 +44,7 @@ class ProviderRegistry:
 
     def list(self) -> list[ProviderInfo]:
         return [
-            ProviderInfo(a.provider_id, a.contract_version, tuple(a.capabilities()))
+            ProviderInfo(a.provider_id, a.contract_version, tuple(a.capabilities()),
+                         getattr(a, "validated", False) is True)
             for _, a in sorted(self._adapters.items())
         ]

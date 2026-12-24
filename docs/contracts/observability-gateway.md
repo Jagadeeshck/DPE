@@ -1,6 +1,6 @@
 # Observability Gateway Contract
 
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 - **Producer:** WS7 (`src/dpe_obs/`)
 - **Consumers:** WS1 (API routes, incident intake), WS8 (agents, read only), WS9 (through REST), WS11 (connector telemetry)
 - **Requirements:** 11, 12, 13, 20, 16.7
@@ -57,6 +57,15 @@ See `README.md` common rules. Additionally:
 - Any change to the tenant filter construction is major and needs a security review plus a new isolation test.
 - The `GatewayResult` shape is shared with the REST API. A change here requires a matching `rest-api-v1.yaml` change in the same PR set.
 
+## Backends (since 1.1.0)
+`DPE_OBSERVABILITY_BACKEND` is `elasticsearch` (default, pilot) or `dataobs`. Both use the same gateway, the same `dataobs-{tenant}-*` indices and the same 9.6 version gate; DataObs writes to the indices the pilot already created.
+- `elasticsearch`: the collector exports straight to Elasticsearch 9.6 data streams `dataobs-{tenant}-{logs,metrics,traces}-default`, keeps the `dpe.*` resource attributes and reads its API key from an environment variable named in config (the key is behind a tenant-scoped SecretRef, never rendered). Data quality, lineage and pipelines are not available (`capabilities.quality`, `lineage`, `pipelines` are false).
+- Tenant setup (`ElasticsearchBackend.setup_tenant`, idempotent): one index template per kind with `dpe.tenant` as `constant_keyword`, the three data streams, the Kibana space `dpe-{tenant}`, `dpe-{tenant}-reader` (document filter on `dpe.tenant`, read in the tenant space only) and `dpe-{tenant}-writer`, and a role mapping for the group `dpe-{tenant}`. Each is recorded as a Platform_Resource (`component_type` observability, `provider_id` elasticsearch). A suspended tenant is refused.
+- Incident source: Kibana alert rules in the tenant space post to the existing `POST /v1/hooks/dataobs/incidents` through a webhook connector. Kibana cannot compute a per-request HMAC, so the rule action body is fixed, signed once at setup with the tenant's SecretRef (resolved inside the setup job), and only the signature and registration id are stored in the connector headers. One rule maps to one `incident_id` (`es-{tenant}-{rule}`); a repeated firing returns the existing incident. Per-firing incidents need a signing relay and are a later change.
+- `ObservabilityBackend` protocol: `register_resources(ctx, project_id, environment, resources) -> RegistrationResult`. `DataObsRegistrationClient` and `ElasticsearchBackend` implement it.
+- Status: `GET /v1/observability/status` returns `{backend, version, status, capabilities}` (REST API 1.5.0).
+
 ## Change log
 
 - 1.0.0: initial version.
+- 1.1.0 (additive): Elasticsearch-direct backend, `DPE_OBSERVABILITY_BACKEND`, `ObservabilityBackend` protocol, tenant setup and Kibana alert-rule incident source, status document.

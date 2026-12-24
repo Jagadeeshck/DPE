@@ -4,7 +4,7 @@
 
 ### Observability backend selection
 # Specify which backend should receive metrics and traces.  Valid values
-# are 'grafana', 'elasticsearch' or 'opensearch'.
+# are 'grafana', 'elasticsearch', 'opensearch' or 'dataobs'.
 observability_backend: grafana
 
 # Endpoint URLs for each backend type.  When using the 'grafana'
@@ -14,7 +14,6 @@ observability_backend: grafana
 # endpoint.  These values should correspond to the outputs of the
 # Terraform modules or your custom deployments.
 grafana_otlp_endpoint: "https://localhost:4317"
-elasticsearch_otlp_endpoint: "http://localhost:8200"
 opensearch_otlp_endpoint: "http://localhost:8200"
 
 ### DataObs backend (observability_backend: dataobs)
@@ -26,3 +25,8 @@ dataobs_environment: ""
 dataobs_component: ""
 # Name of the environment variable that holds the ingest token on the host. The token itself is never templated.
 dataobs_token_env: DATAOBS_INGEST_TOKEN
+### Elasticsearch backend (observability_backend: elasticsearch, the DPE pilot backend)
+# Uses the dataobs_tenant, dataobs_project, dataobs_environment and dataobs_component variables above.
+elasticsearch_endpoint: "https://elasticsearch.example.invalid:9200"
+# Name of the environment variable that holds the Elasticsearch API key. The key itself is never templated.
+elasticsearch_api_key_env: DPE_ES_API_KEY

@@ -37,6 +37,7 @@ from dpe_api.quotas import QuotaExceeded, router as quotas_router
 from dpe_api.routes_connections import router as connections_router
 from dpe_api.routes_deployments import router as deployments_router
 from dpe_api.routes_state_backends import router as state_backends_router
+from dpe_api.routes_observability import router as observability_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
 from dpe_api.telemetry import install_telemetry
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
     app.include_router(governance_router)
     app.include_router(blueprints_router)
     app.include_router(health_router)
+    app.include_router(observability_router)
     install_telemetry(app)
 
     @app.exception_handler(TenantSuspendedError)
