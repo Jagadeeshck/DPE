@@ -313,7 +313,7 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 16.2 Add control plane OpenTelemetry metrics, traces and logs
     - Structured logs with redaction; traces and metrics for the API and worker
     - _Requirements: 15.4, 9.7_
-  - [ ] 16.3 Keep the CLI deploy path and legacy API compatible
+  - [x] 16.3 Keep the CLI deploy path and legacy API compatible
     - `dpe` CLI uses the same adapters and state backend interface; existing tests pass or are updated only where requirements change them
     - _Requirements: 21.1, 21.3, 21.4, 21.5_
   - [ ] 16.4 Write end-to-end tests

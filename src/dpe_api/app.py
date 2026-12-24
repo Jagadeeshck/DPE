@@ -16,6 +16,7 @@ from dpe_api.incidents import router as incidents_router
 from dpe_api.governance.routes import router as governance_router
 from dpe_api.health import router as health_router
 from dpe_api.jobs import run_deployment_job
+from dpe_api.legacy_deprecation import LegacyDeprecationMiddleware
 from dpe_api.models import (
     ApprovalResponse,
     AuditEventListResponse,
@@ -51,6 +52,7 @@ class PolicyEvaluateRequest(BaseModel):
 
 def create_app() -> FastAPI:
     app = FastAPI(title="DPE API", version="0.1.0")
+    app.add_middleware(LegacyDeprecationMiddleware)
     app.include_router(v1_router)
     app.include_router(connections_router)
     app.include_router(state_backends_router)
