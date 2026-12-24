@@ -228,14 +228,28 @@ def route_permissions(dependant: Any) -> list[Any]:
     return found
 
 
+# Routes that authenticate with their own credential instead of ``tenant_ctx``: the password (login), a refresh or
+# MFA step token, or a platform token. They never take a tenant from the request. tests/auth/test_public_auth_routes.py
+# pins this list, so a new unguarded /v1/auth route cannot hide here.
+PUBLIC_AUTH_ROUTES = frozenset({
+    ("POST", "/v1/auth/login"), ("POST", "/v1/auth/refresh"), ("POST", "/v1/auth/logout"),
+    ("GET", "/v1/auth/discover"), ("GET", "/v1/auth/jwks"),
+    ("POST", "/v1/auth/mfa/enroll"), ("POST", "/v1/auth/mfa/verify"),
+    ("POST", "/v1/auth/platform/login"), ("GET", "/v1/auth/platform/realms"), ("POST", "/v1/auth/platform/realms"),
+})
+
+
 def v1_routes(app: Any) -> list[tuple[str, str, Any, list[Any]]]:
     """(method, path template, route, permissions) for every /v1 operation, from ``app.routes``.
-    Webhook routes (/v1/hooks/) are left out: they use a per-tenant HMAC signature, not a tenant credential."""
+    Webhook routes (/v1/hooks/) are left out: they use a per-tenant HMAC signature, not a tenant credential.
+    The credential-bearing auth routes in ``PUBLIC_AUTH_ROUTES`` are left out for the same reason."""
     out = []
     for path, route in iter_api_routes(app.routes):
         if not path.startswith("/v1/") or path.startswith("/v1/hooks/"):
             continue
         for method in sorted(route.methods - {"HEAD", "OPTIONS"}):
+            if (method, path) in PUBLIC_AUTH_ROUTES:
+                continue
             out.append((method, path, route, route_permissions(route.dependant)))
     return out
 

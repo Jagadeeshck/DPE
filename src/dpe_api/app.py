@@ -17,6 +17,7 @@ from dpe_api.governance.routes import router as governance_router
 from dpe_api.health import router as health_router
 from dpe_api.jobs import run_deployment_job
 from dpe_api.legacy_deprecation import LegacyDeprecationMiddleware
+from dpe_api.auth_realms.routes import router as auth_realms_router
 from dpe_api.models import (
     ApprovalResponse,
     AuditEventListResponse,
@@ -67,6 +68,7 @@ def create_app() -> FastAPI:
     app.include_router(blueprints_router)
     app.include_router(health_router)
     app.include_router(observability_router)
+    app.include_router(auth_realms_router)
     install_telemetry(app)
 
     @app.exception_handler(TenantSuspendedError)

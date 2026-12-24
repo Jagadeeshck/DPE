@@ -179,6 +179,7 @@ class LocalUserRepo(Protocol):
     def record_failure(self, user_id: str) -> LocalUser | None: ...  # failed_attempts + 1
     def record_success(self, user_id: str) -> LocalUser | None: ...  # resets failures and lock, sets last_login_at
     def lock(self, user_id: str, until: datetime) -> LocalUser | None: ...
+    def clear_lock(self, user_id: str) -> LocalUser | None: ...  # resets failures and lock; audit local_user.unlocked
     def set_mfa(
         self, user_id: str, totp_ref: SecretRef | None, totp_enrolled: bool, recovery_hashes: list[str]
     ) -> LocalUser | None: ...
@@ -187,6 +188,7 @@ class LocalUserRepo(Protocol):
 
 class SessionRepo(Protocol):
     def create_family(self, user_id: str, realm_id: str, token_hash: str, expires_at: datetime) -> AuthSession: ...
+    def get(self, family_id: str) -> AuthSession | None: ...  # the family id is the session id
     def get_by_hash(self, token_hash: str) -> AuthSession | None: ...  # current hash only
     def rotate(self, presented_hash: str, new_hash: str) -> tuple[str, AuthSession | None]:
         """Result ``ok`` (rotated, session returned), ``reuse`` (an old hash of an active family: the family is

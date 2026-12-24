@@ -298,6 +298,9 @@ class _LocalUserRepo:
     def lock(self, user_id: str, until: datetime) -> LocalUser | None:
         return self._change(user_id, "local_user.locked", {"locked_until": until}, {"until": until.isoformat()})
 
+    def clear_lock(self, user_id: str) -> LocalUser | None:
+        return self._change(user_id, "local_user.unlocked", {"failed_attempts": 0, "locked_until": None})
+
     def set_mfa(
         self, user_id: str, totp_ref: SecretRef | None, totp_enrolled: bool, recovery_hashes: list[str]
     ) -> LocalUser | None:
@@ -338,6 +341,10 @@ class _SessionRepo:
             self.s.insert(conn, self.T, session.model_dump())
             self.s.audit(conn, "auth_session.created", "auth_session", sid, {"user_id": user_id, "realm_id": realm_id})
         return session
+
+    def get(self, family_id: str) -> AuthSession | None:
+        with self.s.read() as conn:
+            return self.s.get(conn, self.T, family_id, AuthSession)
 
     def get_by_hash(self, token_hash: str) -> AuthSession | None:
         with self.s.read() as conn:

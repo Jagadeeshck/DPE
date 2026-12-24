@@ -15,12 +15,11 @@ from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
     Authenticator,
     ChainAuthenticator,
-    JwksCache,
     LegacyEnvAuthenticator,
-    OidcAuthenticator,
-    PyJwtVerifier,
     TokenAuthenticator,
 )
+from dpe_api.auth_realms.realms import RealmChainAuthenticator
+from dpe_api.auth_realms.services import RealmServices, build_realm_services
 from dpe_api.store import FileStore
 from dpe_api.tenant_state import TenantState
 from dpe_state import ModePolicy, tenant_is_poc
@@ -58,21 +57,37 @@ def get_repository() -> Any:
     return _repository
 
 
-def _jwks_fetch(issuer: str):
-    raise RuntimeError("No JWKS fetcher is configured")
-
-
 def get_authenticator() -> Authenticator:
     global _authenticator
     if _authenticator is None:
         repo = get_repository()
-        verifier = PyJwtVerifier(JwksCache(_jwks_fetch))
         _authenticator = ChainAuthenticator([
             TokenAuthenticator(repo),
             LegacyEnvAuthenticator(repo),
-            OidcAuthenticator(repo, verifier),
+            RealmChainAuthenticator(repo, lambda: _realm_services_for(repo)),
         ])
     return _authenticator
+
+
+_realm_services: "weakref.WeakKeyDictionary[Any, RealmServices]" = weakref.WeakKeyDictionary()
+
+
+def _realm_services_for(repo: Any) -> RealmServices:
+    """One RealmServices per repository (signer, secret store, fetcher, rate limiter, clock). When DPE_AUTH_ISSUER is
+    set, the first use also runs the idempotent bootstrap of the first admins."""
+    if repo not in _realm_services:
+        services = build_realm_services(repo, get_secret_resolver())
+        _realm_services[repo] = services
+        if os.environ.get("DPE_AUTH_ISSUER", "").strip():
+            from dpe_api.auth_realms.bootstrap import run_bootstrap
+
+            run_bootstrap(services)
+    return _realm_services[repo]
+
+
+def get_realm_services(repo: Any = Depends(get_repository)) -> RealmServices:
+    """Tests override this to inject a fake signer, secret store, fetcher, rate limiter or clock."""
+    return _realm_services_for(repo)
 
 
 _tenant_states: "weakref.WeakKeyDictionary[Any, TenantState]" = weakref.WeakKeyDictionary()

@@ -18,6 +18,8 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | alembic | >=1.13,<2.0 | MIT (forward-only schema migrations in `migrations/`) |
 | pg8000 | >=1.31,<2.0 | BSD-3-Clause (PostgreSQL driver for SQLAlchemy, pure Python) |
 | PyJWT[crypto] | >=2.8,<3 | MIT |
+| argon2-cffi | >=23.1,<26 | MIT (argon2id password hashing for the native authentication realm; argon2-cffi-bindings, MIT, is a transitive dependency) |
+| pyotp | >=2.9,<3 | MIT (TOTP for admin multi-factor authentication) |
 | boto3 | >=1.34,<2.0 | Apache-2.0 (AWS Secrets Manager backend, STS role assumption, S3/DynamoDB state checks; imported lazily; botocore is a transitive Apache-2.0 dependency) |
 | opentelemetry-api | >=1.46,<2.0 | Apache-2.0 (traces, metrics and logs API for control plane telemetry, task 16.2) |
 | opentelemetry-sdk | >=1.46,<2.0 | Apache-2.0 (providers, processors and in-memory exporters; also used in tests) |

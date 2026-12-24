@@ -24,6 +24,11 @@ class AuthenticationError(Exception):
     """Credential missing, malformed, unknown or expired. Carries no detail by design."""
 
 
+class FailClosedError(AuthenticationError):
+    """A realm recognised the credential and found it invalid. The chain stops here and must not try another
+    authenticator. Carries no detail, like its parent."""
+
+
 class LegacyConfigError(Exception):
     """The legacy DPE_API_USERS setting is not valid."""
 
@@ -240,6 +245,8 @@ class ChainAuthenticator:
         for authenticator in self._authenticators:
             try:
                 return authenticator.authenticate(authorization)
+            except FailClosedError:
+                raise
             except AuthenticationError:
                 continue
         raise AuthenticationError()
@@ -249,6 +256,7 @@ __all__ = [
     "AuthenticationError",
     "Authenticator",
     "ChainAuthenticator",
+    "FailClosedError",
     "JwksCache",
     "JwtVerifier",
     "LegacyConfigError",

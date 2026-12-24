@@ -199,9 +199,10 @@ class RealmRepo(Protocol):
     def delete(self, realm_id) -> bool: ...
     def reorder(self, ids: list[str]) -> bool: ...              # False and no change when any id is not the tenant's
 class RoleMappingRepo(Protocol):   # create(name, roles, rules, enabled=True), get, list, update(**fields), delete
-class LocalUserRepo(Protocol):     # create, get, get_by_username, list, update_password, record_failure, record_success, lock, set_mfa, set_status
+class LocalUserRepo(Protocol):     # create, get, get_by_username, list, update_password, record_failure, record_success, lock, clear_lock (FEAT-002), set_mfa, set_status
 class SessionRepo(Protocol):
     def create_family(self, user_id, realm_id, token_hash, expires_at) -> AuthSession: ...
+    def get(self, family_id) -> AuthSession | None: ...                    # the family id is the session id (FEAT-002)
     def get_by_hash(self, token_hash) -> AuthSession | None: ...            # current hash only
     def rotate(self, presented_hash, new_hash) -> tuple[str, AuthSession | None]: ...   # "ok" | "reuse" | "unknown"
     def revoke_family(self, family_id, reason="logout") -> bool: ...
