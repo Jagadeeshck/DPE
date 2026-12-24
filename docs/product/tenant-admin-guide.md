@@ -7,7 +7,7 @@ name, tenant scope).
 When the API starts with `DPE_AUTH_ISSUER` set, a bootstrap creates the first tenant admin and a platform admin with
 one-time passwords valid for 24 hours. They are written to a secret reference or a new file under `DPE_BOOTSTRAP_DIR`
 (`DPE_BOOTSTRAP_ADMIN_SECRET_REF`, `DPE_BOOTSTRAP_PLATFORM_SECRET_REF`), never printed or logged. Sign in, change the
-password (`POST /v1/auth/password/change`) and enroll TOTP. TOTP is mandatory for admins.
+password (`POST /v1/auth/password/change`) and enroll TOTP. TOTP is mandatory for admins. The bootstrap is atomic: if the first start fails part way, nothing is left half created, and the next start retries.
 
 ## Authentication realms
 Admin > **Realms**. Each tenant has an ordered chain. Sign-in finds your tenant by email domain or slug
@@ -35,9 +35,12 @@ The highest matching role wins, and no match means no access. A rule on an ident
 Tenants that used the older per-tenant OIDC settings have them copied into an `oidc-migrated` realm and rules.
 
 ## Users
-- **Local users** (`/v1/auth/users`): create accounts, change role or status, reset a password, unlock after lockouts,
-  disable. Without a password, a one-time password is shown once and must be changed at first sign-in. Disabling revokes
-  sessions.
+- **Local users** (`/v1/auth/users`): create accounts, change role or status, reset a password, clear the sign-in delay,
+  disable. Without a password, a one-time password is shown once and must be changed at first sign-in. Failed sign-ins
+  add growing delays (up to 15 minutes per address, 30 seconds per account) and never lock an account. Changing a user's
+  role, disabling, locking or deleting the user, or changing a password ends that user's sessions. Disabling, deleting or
+  reconfiguring the native realm ends every local session of the tenant. Admins and operators must pass TOTP on every
+  request and refresh, otherwise the API answers 401 `mfa_required`.
 - **Users and roles** shows the users DPE knows. A user from OIDC who has not been provisioned sees the active tenant only
   in the tenant switcher (see [known-limitations.md](known-limitations.md)).
 - Host recovery without the web interface: `python -m dpe_api.auth_cli` with `reset-password`, `reset-mfa` or `retire-key`.

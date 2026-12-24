@@ -21,11 +21,12 @@ sequenceDiagram
     A-->>C: Tenant realms (native, oidc)
     alt Native realm
         C->>A: POST /v1/auth/login
-        A->>P: Load local user, check lockout, verify argon2id hash
+        A->>P: Load local user, apply progressive delay, verify argon2id hash
         A-->>C: step mfa_required, mfa_enrol, password_change_required or complete
         C->>A: POST /v1/auth/mfa/verify (TOTP or recovery code)
         A->>P: Create session, rotating refresh token
         A-->>C: DPE-signed access token (RS256) and refresh token
+        Note over A,P: Every request and refresh re-checks the live session and, for MFA roles, the second factor (401 mfa_required). A role, realm, user or key change revokes the session.
     else OIDC realm
         C->>I: Authorization code flow with PKCE (public client)
         I-->>C: Access token

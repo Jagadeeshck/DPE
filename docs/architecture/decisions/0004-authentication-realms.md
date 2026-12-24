@@ -33,6 +33,14 @@ operators.
   failure counter and lockout are persisted, so guessing stays bounded.
 - First start needs a bootstrap destination for one-time passwords, or the bootstrap waits.
 
+## Hardening (task 22.11)
+Added before the pilot, without changing the decision above:
+- MFA is required on every request and refresh for roles that need it (401 `mfa_required`).
+- Sessions are revoked on role, realm, native-login, user or key changes.
+- Failed sign-ins cause progressive delays, not a hard lockout, so a stranger cannot lock out a real user.
+- `DPE_TRUSTED_PROXIES` controls which peers may set the client address.
+- Outbound IdP fetches share one total deadline (`DPE_AUTH_FETCH_DEADLINE_SECONDS`).
+- The bootstrap is atomic.
 See [security.md](../security.md#authentication-realms), the [tenancy contract](../../contracts/tenancy.md) invariant 14,
 and the design document section "Authentication realms".
 

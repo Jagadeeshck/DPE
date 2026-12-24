@@ -48,6 +48,9 @@ Calls to these return 404 on this release. The console pages for them work in mo
 - Nothing provisions a platform user at the first OIDC sign-in, so the tenant switcher shows the active tenant only for such users.
 - The sign-in rate limit per address, the TOTP replay guard and signing-key caches are per API process. With several API
   replicas the address limit multiplies by the replica count.
+- Sign-in delays are counted per API process and are forgotten after 15 quiet minutes. A revoked session can still be
+  accepted for up to 30 seconds (`DPE_AUTH_SESSION_CACHE_SECONDS`).
+- Behind a proxy, `DPE_TRUSTED_PROXIES` must list it. Without it, all clients share the proxy's address for rate limiting.
 
 ## Evidence and governance
 - Evidence bundles are stored in platform storage with row-level security. Writing to your own account and per-tenant

@@ -33,8 +33,20 @@ Rules of the chain:
 - First start with `DPE_AUTH_ISSUER` set runs a bootstrap that creates the first tenant admin and a platform admin with
   one-time passwords that expire after 24 hours. They are written to a secret reference or a new 0600 file
   (`DPE_BOOTSTRAP_ADMIN_SECRET_REF`, `DPE_BOOTSTRAP_PLATFORM_SECRET_REF`, `DPE_BOOTSTRAP_DIR`), never printed or logged.
-- Failed sign-ins are rate limited per address and per account, and every failure for a known tenant is audited. Behind
-  a reverse proxy, set `DPE_TRUSTED_PROXIES` so the limiter sees the client address.
+- Failed sign-ins slow down instead of locking the account. After 5 failures from one address for one account, the next
+  attempt from that address waits 2^(n-5) seconds, up to 15 minutes. After 10 failures for an account from any address,
+  every attempt waits 2^(n-10) seconds, up to 30 seconds, so a stranger can delay the owner by 30 seconds at most. Counters
+  are forgotten after 15 quiet minutes. Every failure for a known tenant is audited. Behind a reverse proxy, set
+  `DPE_TRUSTED_PROXIES` so the limiter sees the client address (the header is read only from those peers).
+- MFA is checked on every request and on every refresh for roles that need it (admins and operators). A session that has
+  not passed the second factor gets 401 `mfa_required` and can only complete the MFA step.
+- Sessions are revoked when the user's role changes (including through a realm role rule), when the user is disabled,
+  locked, deleted or has a password change, and when a native realm is disabled, deleted or reconfigured. A revoked
+  session is refused at once, within the live-session cache (`DPE_AUTH_SESSION_CACHE_SECONDS`, 30 seconds at most).
+- Outbound IdP fetches (discovery, JWKS) have one total deadline (`DPE_AUTH_FETCH_DEADLINE_SECONDS`, default 10 seconds).
+  A failed fetch is remembered for 15 seconds.
+- The bootstrap is atomic: the tenant, the admins and the realm are created together or not at all, so a failed first start
+  can be retried.
 - Host recovery without HTTP: `python -m dpe_api.auth_cli` (`reset-password`, `reset-mfa`, `retire-key`).
 
 Decision record: [ADR 0004](decisions/0004-authentication-realms.md).

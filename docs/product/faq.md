@@ -41,6 +41,9 @@ accounts, or API tokens. Role-mapping rules decide the role.
 **A user signed in through OIDC but cannot see my tenant in the switcher.** Nothing creates a platform user at first OIDC
 sign-in yet, so the switcher lists only the active tenant. See [known-limitations.md](known-limitations.md).
 
+**Is an account locked after too many wrong passwords?** No. Each failure adds a growing delay (up to 15 minutes for one
+address, 30 seconds for the account), so an attacker cannot lock the real user out.
+**Why was I signed out after my role changed?** A role, realm, user or key change revokes the affected sessions. Sign in again.
 **Can I see another tenant's data?** No. The tenant comes from your credential. Another tenant's resource returns 404, the same
 as an id that does not exist. A request that names a different tenant returns 403.
 
