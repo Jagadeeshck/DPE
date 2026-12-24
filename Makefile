@@ -29,7 +29,7 @@ test-pg: ## start a throwaway PostgreSQL 16 container, run the parallel suite ag
 	port=$$(docker port $$name 5432/tcp | head -n1 | sed 's/.*://'); \
 	until docker exec $$name pg_isready -U dpe -d dpe_test >/dev/null 2>&1; do sleep 1; done; \
 	sleep 2; \
-	DPE_TEST_DATABASE_URL=postgresql+pg8000://dpe:dpe-local-only@127.0.0.1:$$port/dpe_test \
+	DPE_REQUIRE_TEST_DATABASE=1 DPE_TEST_DATABASE_URL=postgresql+pg8000://dpe:dpe-local-only@127.0.0.1:$$port/dpe_test \
 	PYTHONPATH=src pytest -n $(PYTEST_WORKERS) --dist worksteal -p no:cacheprovider tests/ scripts/
 
 license-check: ## fail on dependency licenses outside the allowlist

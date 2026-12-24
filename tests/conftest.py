@@ -28,6 +28,10 @@ def _isolate_ambient_database_settings() -> None:
         parsed = make_url(url)
         socket.create_connection((parsed.host or "127.0.0.1", parsed.port or 5432), timeout=2).close()
     except Exception:  # noqa: BLE001 - any failure means the server is not reachable
+        # In CI, or when DPE_REQUIRE_TEST_DATABASE is set (make test-pg), an unreachable configured database is a
+        # broken service, not a stale shell value. Fail loudly instead of skipping every PostgreSQL test as green.
+        if os.environ.get("CI", "").lower() in {"1", "true", "yes"} or os.environ.get("DPE_REQUIRE_TEST_DATABASE"):
+            raise RuntimeError("DPE_TEST_DATABASE_URL is set but the database does not answer") from None
         os.environ.pop("DPE_TEST_DATABASE_URL", None)
 def _use_worker_database() -> None:
     """Under pytest-xdist, point DPE_TEST_DATABASE_URL at a database owned by this worker (``<name>_gw0``).
