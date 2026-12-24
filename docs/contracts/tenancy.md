@@ -1,6 +1,6 @@
 # Tenancy Contract
 
-- **Version:** 1.4.0
+- **Version:** 1.5.0
 - **Producer:** WS1 (`src/dpe_api/`)
 - **Consumers:** all workstreams
 - **Requirements:** 1, 2, 16.7
@@ -54,6 +54,7 @@ FastAPI dependencies: `tenant_ctx` (the only source of tenant identity), `requir
 12. Tenant selection: `GET /v1/me` lists `memberships` (`tenant_id`, `name`, `role`, `tenant_status`, `oidc_issuer`, `oidc_client_id`) read from the platform repository for the credential's user (matched by user id, then by IdP subject). The active tenant is always listed first. No route accepts a tenant id to choose scope. Switching tenant means signing in again at that tenant's issuer, which yields a new credential.
 
 13. Suspended tenants and access grants: the worker still removes expired, unreviewed or revoke-requested platform permissions and records one audit event per grant. The grant rows cannot be written while the tenant is suspended, so they show their old state until the first sweep after reinstatement.
+14. Authentication realms: each tenant has an ordered realm chain and the platform has its own chain. The tenant of a bearer token comes from the realm record bound to its (issuer, audience), never from the request. That pair is unique across the oidc and jwt realms of all tenants; a clash returns a generic 409 that does not name the other tenant. A realm that recognises and rejects a credential ends the chain. A platform token is never accepted by `tenant_ctx` and a tenant token is never accepted on platform routes. Role mapping rules give the highest matching role, and no match gives no access.
 ## Permission matrix (v1)
 
 | Permission | viewer | builder | approver | admin |
@@ -78,3 +79,4 @@ See `README.md` common rules. Additionally:
 - 1.2.0: legacy `DPE_API_TOKEN`/`DPE_API_USERS` map to the default tenant; platform operator is role `admin` in the default tenant; `tenant_ctx` rejects a query `tenant_id` that differs from the context with 403; OIDC tenant lookup by `oidc_issuer` and `idp_group_roles` in tenant settings.
 - 1.3.0: invariants 11 and 12: access-token-only OIDC bearer with `aud == oidc_audience`, and `memberships` on `GET /v1/me` for tenant selection.
 - 1.4.0: invariant 13: suspended-tenant access sweep and the row catch-up after reinstatement.
+- 1.5.0: invariant 14: the tenant of a bearer token comes from the authentication realm bound to its (issuer, audience), and that pair is unique across all tenants (generic 409, no other tenant named). Tenants have an ordered realm chain (`native`, `oidc`, `jwt`) and a separate platform chain whose tokens are never accepted by `tenant_ctx`. Role mapping rules give the highest matching role and no match means no access (`idp_group_roles` is migrated into them). Native login policy `native_login` in tenant settings.

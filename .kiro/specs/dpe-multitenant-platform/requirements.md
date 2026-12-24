@@ -97,13 +97,23 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 
 #### Acceptance Criteria
 
-1. THE Control_Plane SHALL authenticate users through OpenID Connect and static API tokens.
+1. THE Control_Plane SHALL authenticate users through OpenID Connect, local accounts, JWT bearer tokens and static API tokens, through ordered authentication realms.
 2. THE Control_Plane SHALL enforce the roles viewer, builder, approver and admin within each Tenant.
 3. WHEN a user without the approver role attempts to approve a Deployment_Run, THE Control_Plane SHALL reject the request with an authorization error.
 4. WHERE a Tenant enables separation of duties, THE Control_Plane SHALL reject an Approval made by the same user who requested the Deployment_Run.
 5. IF a credential is missing, expired or invalid, THEN THE Control_Plane SHALL reject the request with an authentication error.
 6. WHERE a Tenant configures a single sign-on identity provider, THE Control_Plane SHALL map identity provider group claims to Tenant roles.
 7. THE Control_Plane SHALL disable unauthenticated access in every deployment mode except an explicit local development setting.
+8. THE Control_Plane SHALL identify the Tenant first, then run only that Tenant's authentication realms in their configured order, trying only the realms that handle the credential type. WHEN a realm recognises a credential and finds it invalid, THE Control_Plane SHALL stop the chain and reject the request, and a credential that no realm recognises SHALL receive the same generic authentication error.
+9. THE Control_Plane SHALL derive the Tenant of a bearer token from the realm record bound to its issuer and audience, never from the request.
+10. THE Control_Plane SHALL map realm identities to Tenant roles through role mapping rules over realm name, user name, email and claims, SHALL grant the highest role among the matching rules, and SHALL grant no access to an identity that matches no rule.
+11. THE native realm SHALL store passwords as argon2id hashes, require at least 12 characters, compare in constant time, lock an account after repeated failures, rate limit attempts per account and per address, and return the same response for an unknown user as for a wrong password.
+12. THE native realm SHALL issue access tokens that expire within 15 minutes and refresh tokens that rotate on every use, and WHEN a rotated refresh token is presented again THE Control_Plane SHALL revoke the whole token family. A password change SHALL revoke the user's sessions.
+13. THE Control_Plane SHALL require TOTP and recovery codes for local users with the admin role, and SHALL never store, log or return a password, token, TOTP secret or recovery code after the one-time display.
+14. WHERE a Tenant sets its native login policy to `enabled`, `break_glass_only` or `disabled`, THE Control_Plane SHALL apply it to local login, and an invalid stored value SHALL be treated as `disabled`.
+15. THE Control_Plane SHALL run a separate platform realm chain for platform operators, and a platform token SHALL never be accepted for a Tenant route or the reverse.
+16. THE Control_Plane SHALL require every OIDC and JWT realm to have an (issuer, audience) pair that is unique across all Tenants, and WHEN a pair is already bound THE Control_Plane SHALL reject the realm with a generic 409 that does not name the other Tenant.
+17. THE Control_Plane SHALL create the first platform administrator and the default Tenant's first administrator at install with a one-time password that is shown once and must be changed at first login, and SHALL provide a host-side password reset that needs database access, has no HTTP route and writes an audit event.
 
 ### Requirement 3: Persistent State and Audit Trail
 

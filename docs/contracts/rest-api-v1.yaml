@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.10.0
+  version: 1.11.0
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.10.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.11.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -16,6 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
+    - 1.11.0 (additive): authentication realms. New `/v1/auth` routes: `realms` (list, create, update, delete, `order`, `{id}/test`), `role-mappings` (CRUD, `preview`), `users` (admin CRUD, `unlock`), unauthenticated `discover`, `jwks`, `login`, `refresh`, `logout`, `mfa/enroll`, `mfa/verify`, `password/change`, and operator `platform/login` and `platform/realms`. Realm and mapping changes are admin only; a realm whose (issuer, audience) is already bound returns a generic 409 `conflict` that does not name the other tenant. Login failures are one generic 401, throttling is 429 with `Retry-After`. No required field was added to an existing route.
     - 1.10.0 (additive): `ObservabilityStatus` gains optional `mode` (`bundled` or `external`, setting `DPE_ELASTICSEARCH_MODE`), `pilot_only` (true in bundled mode), `license` (`type`, `status`, `expires_at`, null when unreadable), `capability_reasons` (per disabled feature: `version_unsupported`, `license_basic`, `license_expired`, `license_unknown`) and `reason`. `alerting`, `slo` and `anomaly` now also need an active trial, platinum or enterprise license. An invalid `DPE_OBSERVABILITY_BACKEND` or `DPE_ELASTICSEARCH_MODE` returns 200 with status `degraded`, all capabilities false and reason `invalid_backend_setting`. `POST /v1/hooks/kibana/alerts` now compares `X-DPE-Token` with a separate per-tenant signal token (SecretRef derived from `DPE_KIBANA_SIGNAL_SECRET_TEMPLATE`), no longer the registration secret; this supersedes the 1.7.0 note on reusing the registration secret.
     - 1.9.0 (additive): the unversioned MVP routes `/projects`, `/blueprints/validate`, `/policies/evaluate`, `/audit/events` and `/deployments` (plan, apply, approve, reject, status, logs) are deprecated. They keep working for the default tenant, still enforce plan, then approval, then apply, and every response carries `Deprecation: true` and `Sunset: Wed, 30 Jun 2027 00:00:00 GMT`. Documented deprecation date: 2027-06-30. Use the `/v1` routes instead. No `/v1` route changes.
     - 1.8.0 (additive): `POST /v1/environments/{id}/state-backend/replace` (admin only). Replaces the strategy and config of the environment's state backend. 409 `runs_in_progress` while a run of the environment is queued or running, 409 `state_backend_not_set` when there is no backend (use `PUT`), 200 with the unchanged record for an identical strategy and config. The record keeps its id and returns to `pending` until `POST /v1/state-backends/{id}/verify` makes it `active`; Terraform state is not moved. Audit event `state_backend.replaced`.
@@ -59,6 +60,7 @@ tags:
   - name: connectors
   - name: access-requests
   - name: agents
+  - name: auth
   - name: audit
   - name: usage
   - name: webhooks
@@ -1719,6 +1721,448 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Usage"}
+  /v1/auth/discover:
+    get:
+      tags: [auth]
+      operationId: authDiscover
+      summary: Login options for an email or tenant slug. Same shape for unknown domains; no secrets.
+      security: []
+      parameters:
+        - {name: email, in: query, schema: {type: string}}
+        - {name: tenant, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Login options
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthDiscovery"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /v1/auth/jwks:
+    get:
+      tags: [auth]
+      operationId: authJwks
+      summary: Public keys of the DPE token issuer.
+      security: []
+      responses:
+        "200":
+          description: JWKS
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      operationId: authLogin
+      summary: Native login. The tenant is found from the user name or `tenant`; a `tenant_id` field is ignored. Every credential failure is the same 401.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthLoginRequest"}
+      responses:
+        "200":
+          description: Tokens, or a next step (`mfa_required`, `mfa_enrollment_required`, `password_change_required`)
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthLoginResult"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503":
+          description: Authentication is not configured (`auth_not_configured`)
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      operationId: authRefresh
+      summary: Rotate a refresh token. Presenting a rotated token again revokes the whole token family.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthRefreshRequest"}
+      responses:
+        "200":
+          description: New tokens
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthLoginResult"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: authLogout
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthRefreshRequest"}
+      responses:
+        "204": {description: Session revoked}
+  /v1/auth/mfa/enroll:
+    post:
+      tags: [auth]
+      operationId: authMfaEnroll
+      summary: Start TOTP enrolment with an `mfa_token` from login or a signed-in session. The secret is shown once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthMfaRequest"}
+      responses:
+        "200":
+          description: Provisioning data (shown once)
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /v1/auth/mfa/verify:
+    post:
+      tags: [auth]
+      operationId: authMfaVerify
+      summary: Complete login with a TOTP code or recovery code, or confirm enrolment (returns recovery codes once).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthMfaRequest"}
+      responses:
+        "200":
+          description: Tokens, or the enrolment result with `recovery_codes`
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /v1/auth/password/change:
+    post:
+      tags: [auth]
+      operationId: authPasswordChange
+      summary: Change the caller's own password. Revokes the user's sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthPasswordChange"}
+      responses:
+        "204": {description: Changed}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/auth/realms:
+    get:
+      tags: [auth]
+      operationId: listAuthRealms
+      summary: Admin only. Realms of the tenant in chain order.
+      responses:
+        "200":
+          description: Realms
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthRealmList"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      tags: [auth]
+      operationId: createAuthRealm
+      summary: Admin only. Config holds references to secrets, never raw secrets. A bound (issuer, audience) returns a generic 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthRealmInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthRealm"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/auth/realms/order:
+    put:
+      tags: [auth]
+      operationId: reorderAuthRealms
+      summary: Admin only. Sets the chain order from a list of realm ids.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids: {type: array, items: {type: string}}
+      responses:
+        "200":
+          description: Realms in the new order
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthRealmList"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/realms/{id}:
+    put:
+      tags: [auth]
+      operationId: updateAuthRealm
+      summary: Admin only.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthRealmInput"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthRealm"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    delete:
+      tags: [auth]
+      operationId: deleteAuthRealm
+      summary: Admin only.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "204": {description: Deleted}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/realms/{id}/test:
+    post:
+      tags: [auth]
+      operationId: testAuthRealm
+      summary: Admin only. Fetches discovery and keys (https, public hosts only, no redirects) and validates a sample token when given.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token: {type: string}
+      responses:
+        "200":
+          description: Test result
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/role-mappings:
+    get:
+      tags: [auth]
+      operationId: listRoleMappings
+      summary: Admin only.
+      responses:
+        "200":
+          description: Role mappings
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleMappingList"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      tags: [auth]
+      operationId: createRoleMapping
+      summary: Admin only. The highest role among matching mappings wins; no match gives no access.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoleMappingInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleMapping"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/auth/role-mappings/preview:
+    post:
+      tags: [auth]
+      operationId: previewRoleMappings
+      summary: Admin only. The roles a sample identity would receive.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                realm: {type: string}
+                username: {type: string}
+                email: {type: string}
+                claims: {type: object, additionalProperties: true}
+      responses:
+        "200":
+          description: Matching roles
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /v1/auth/role-mappings/{id}:
+    put:
+      tags: [auth]
+      operationId: updateRoleMapping
+      summary: Admin only.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/RoleMappingInput"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RoleMapping"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+    delete:
+      tags: [auth]
+      operationId: deleteRoleMapping
+      summary: Admin only.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "204": {description: Deleted}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/users:
+    get:
+      tags: [auth]
+      operationId: listLocalUsers
+      summary: Admin only. Local accounts of the tenant; never a hash, secret or recovery code.
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LocalUserList"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+    post:
+      tags: [auth]
+      operationId: createLocalUser
+      summary: Admin only. Without `password`, a one-time password is returned once and must be changed at first login.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LocalUserInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LocalUser"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/auth/users/{id}:
+    put:
+      tags: [auth]
+      operationId: updateLocalUser
+      summary: Admin only. Status, role, or `reset_password` (returns a one-time password once).
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: {type: string, enum: [active, disabled]}
+                role: {$ref: "#/components/schemas/AuthRole"}
+                reset_password: {type: boolean}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LocalUser"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    delete:
+      tags: [auth]
+      operationId: deleteLocalUser
+      summary: Admin only. Disables the account and revokes its sessions.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "204": {description: Disabled}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/users/{id}/unlock:
+    post:
+      tags: [auth]
+      operationId: unlockLocalUser
+      summary: Admin only.
+      parameters: [{$ref: "#/components/parameters/Id"}]
+      responses:
+        "200":
+          description: Unlocked
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/LocalUser"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/platform/login:
+    post:
+      tags: [auth]
+      operationId: platformLogin
+      summary: Operator login on the platform realm chain. The token is accepted only on platform routes.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthLoginRequest"}
+      responses:
+        "200":
+          description: Tokens or next step
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthLoginResult"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+  /v1/auth/platform/realms:
+    get:
+      tags: [auth]
+      operationId: listPlatformRealms
+      summary: Platform operator only (platform token).
+      responses:
+        "200":
+          description: Platform realms
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthRealmList"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [auth]
+      operationId: createPlatformRealm
+      summary: Platform operator only (platform token).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthRealmInput"}
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthRealm"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        "422": {$ref: "#/components/responses/Unprocessable"}
 components:
   securitySchemes:
     bearerAuth:
@@ -1789,6 +2233,11 @@ components:
       description: >
         Validation failure. Codes include `account_mismatch`, `plugin_rejected`; unsupported component
         or mode for a provider; full list of Blueprint errors.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    TooManyRequests:
+      description: Too many attempts (`rate_limited`). `Retry-After` gives the seconds to wait.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -2587,3 +3036,130 @@ components:
               name: {type: string}
               limit: {type: number}
               used: {type: number}
+    AuthRole: {type: string, enum: [viewer, builder, approver, admin]}
+    AuthDiscovery:
+      type: object
+      properties:
+        native_login: {type: string, enum: [enabled, break_glass_only, disabled]}
+        realms:
+          type: array
+          items:
+            type: object
+            properties:
+              name: {type: string}
+              type: {type: string, enum: [native, oidc, jwt]}
+    AuthLoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string, format: password}
+        tenant: {type: [string, "null"]}
+        new_password: {type: [string, "null"], format: password}
+    AuthRefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: {type: string}
+    AuthMfaRequest:
+      type: object
+      properties:
+        mfa_token: {type: [string, "null"]}
+        code: {type: [string, "null"]}
+        recovery_code: {type: [string, "null"]}
+    AuthPasswordChange:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string, format: password}
+        new_password: {type: string, format: password}
+    AuthLoginResult:
+      type: object
+      additionalProperties: true
+      properties:
+        step: {type: string, description: "`mfa_required`, `mfa_enrollment_required`, `password_change_required` or absent when tokens are issued"}
+        access_token: {type: string, description: Expires within 15 minutes}
+        refresh_token: {type: string, description: Rotates on every use}
+        expires_in: {type: integer}
+        mfa_token: {type: string}
+    AuthRealm:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        type: {type: string, enum: [native, oidc, jwt]}
+        order: {type: integer}
+        enabled: {type: boolean}
+        config: {type: object, additionalProperties: true, description: Non-secret settings and SecretRef objects only}
+        internal: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    AuthRealmInput:
+      type: object
+      properties:
+        type: {type: string, enum: [native, oidc, jwt]}
+        name: {type: string}
+        config: {type: object, additionalProperties: true}
+        enabled: {type: boolean}
+        order: {type: [integer, "null"]}
+    AuthRealmList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/AuthRealm"}
+    RoleMapping:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        enabled: {type: boolean}
+        roles:
+          type: array
+          items: {$ref: "#/components/schemas/AuthRole"}
+        rules: {type: object, additionalProperties: true, description: "Composable `all`, `any`, `except` and `field` conditions"}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    RoleMappingInput:
+      type: object
+      properties:
+        name: {type: string}
+        roles:
+          type: array
+          items: {$ref: "#/components/schemas/AuthRole"}
+        rules: {type: object, additionalProperties: true}
+        enabled: {type: boolean}
+    RoleMappingList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/RoleMapping"}
+    LocalUser:
+      type: object
+      properties:
+        id: {type: string}
+        username: {type: string}
+        email: {type: string}
+        status: {type: string}
+        role: {type: [string, "null"]}
+        mfa_enrolled: {type: boolean}
+        must_change_password: {type: boolean}
+        locked: {type: boolean}
+        last_login_at: {type: [string, "null"], format: date-time}
+        created_at: {type: string, format: date-time}
+        one_time_password: {type: string, description: Present once on create or reset when DPE generated the password}
+    LocalUserInput:
+      type: object
+      required: [username]
+      properties:
+        username: {type: string}
+        email: {type: string}
+        password: {type: [string, "null"], format: password}
+        role: {anyOf: [{$ref: "#/components/schemas/AuthRole"}, {type: "null"}]}
+    LocalUserList:
+      type: object
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/LocalUser"}

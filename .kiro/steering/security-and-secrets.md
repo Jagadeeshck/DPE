@@ -26,7 +26,7 @@ inclusion: always
 
 ## Other rules
 
-- Authentication: OIDC and hashed static API tokens. Unauthenticated access exists only in the explicit local development setting.
+- Authentication: ordered realms per tenant (native local accounts with argon2id and admin TOTP, customer OIDC, JWT service accounts) plus hashed static API tokens. Unauthenticated access exists only in the explicit local development setting.
 - Validate input at API boundaries. Use parameterized queries. No string-built SQL or Elasticsearch queries from user input.
 - Cloud networking defaults to private access.
 - Webhooks verify an HMAC signature using a per-tenant secret reference. Invalid signature returns 401 and writes a security audit event.

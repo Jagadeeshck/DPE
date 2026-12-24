@@ -547,6 +547,20 @@ New structure:
 | Hooks | PostFileSave: run targeted tests for the saved path; PreToolUse (write): block writes outside the active agent's owned paths; Stop or pre-commit: secret scan with gitleaks; PostFileSave on `*.tf`: check that tenant tags are present |
 | Process | `docs/delivery/parallel-workstreams.md` with branch naming `ws-<n>/<topic>`, contract-first rule, CODEOWNERS per path |
 
+## Authentication realms
+
+Each Tenant has an ordered chain of realms, as in Elasticsearch. A platform chain serves operators. Login first identifies the Tenant (email domain or slug through `GET /v1/auth/discover`), then only that Tenant's realms run. Bearer tokens are routed by (issuer, audience), which is unique across the oidc and jwt realms of all Tenants. A realm that recognises a credential and rejects it ends the chain (fail closed); an unrecognised credential gets the generic 401. Hashed static API tokens stay in the chain unchanged.
+
+Realm types: `native` (local accounts), `oidc` (customer identity provider, discovery with SSRF checks), `jwt` (service accounts, JWKS URL or pinned public keys, `sub` pattern, maximum token lifetime).
+
+Tables (migration 0009): `auth_realms` (`tenant_id` NULL for a platform realm), `role_mappings`, `local_users`, `auth_sessions`, `auth_signing_keys` (platform only). Tenant tables carry `tenant_id`, forced RLS and `tenant_isolation`. A role mapping holds `roles` and composable `all`, `any`, `except` and `field` rules; the highest matching role wins and no match means no access. Existing tenant `oidc_issuer`, `oidc_audience` and group settings are copied into an `oidc-migrated` realm and mappings.
+
+Routes (`/v1/auth`): `realms` (list, create, update, delete, `order`, `{id}/test`), `role-mappings` (CRUD, `preview`), `users` (admin CRUD, `unlock`), `discover`, `jwks`, `login`, `refresh`, `logout`, `mfa/enroll`, `mfa/verify`, `password/change`, and `platform/login` and `platform/realms` for operators. Realm and mapping changes need the admin role. Every mutation, login, failure, lockout and MFA step writes an audit event without secret material.
+
+Tokens and keys: native login issues 15 minute access tokens signed by a DPE signing key and rotating refresh tokens with reuse detection. The signing key sits behind a SecretRef, carries a `kid`, rotates with an overlap window and is published at `GET /v1/auth/jwks`. The tenant claim comes from the realm that issued the token. TOTP secrets and recovery code hashes are never returned after enrolment; recovery codes are shown once. Native login policy is `native_login` in Tenant settings: `enabled`, `break_glass_only` or `disabled`.
+
+Property 7: role mapping rules generalise group mapping. A group-to-role mapping is one rule type, and Property 7 (highest mapped role wins, no mapping means no access) holds for the whole rule language. No new property number is added.
+
 ## Data Models
 
 Simplified PostgreSQL schema. Every table below carries `tenant_id UUID NOT NULL` with an index, a foreign key to `tenants`, and an RLS policy, except `tenants`.

@@ -396,6 +396,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.7 Bundled Elasticsearch and Kibana for the pilot (trial license)
     - Single-node Elasticsearch and Kibana 9.6.0 (official images and packages pinned by digest or sha512) in Helm (`values-pilot.yaml`), compose (`bundled-elastic` profile) and Ansible (`dpe_elastic` role) with TLS and authentication, explicit trial start, license detection in `GET /v1/observability/status`, license-aware capabilities and console notice, post-apply resource registration and default rules, separate Kibana signal token, install, pilot and runbook docs. Production uses customer endpoints.
     - _Requirements: 9.14 to 9.20_
+  - [x] 22.8 Authentication realms
+    - Ordered per-tenant realm chain (native local accounts with argon2id, lockout and admin TOTP, customer OIDC, JWT service accounts, hashed API tokens), role mappings, platform chain, `/v1/auth` routes, realm-aware sign-in and admin screens, bootstrap and host-side password reset
+    - _Requirements: 2_
   - [x] 22.10 Pilot fixes from wave-3 reviews
     - Governance reconcile from the worker and the scheduled tick (queue mode), log scrubbing on every logger with scrubbed tracebacks, one `DPE_DEV_MODE` parser, governed state-backend replace route, verification session names with tenant and verification id, secret-namespace tests on the notification channel and DataObs routes, isolation tests on PostgreSQL, OTel review test gaps
     - _Requirements: 4, 8, 17, 18_
