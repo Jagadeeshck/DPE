@@ -1,5 +1,7 @@
 # DPE Product Architecture
 
+> **Note.** This page is the earlier product plan and is kept for history. It is **superseded** by the [architecture reference](architecture/overview.md), [components](architecture/components.md) and [known differences from the spec](architecture/known-differences-from-spec.md). Where the two disagree, the architecture reference describes the code.
+
 DPE is evolving from an infrastructure framework into a self-managed product that lets teams design, validate, plan, and deploy complete data platforms with a few clicks. The product direction is to combine a guided frontend experience with a robust backend control plane, asynchronous execution workers, and interactive agents that help users make safe, auditable platform decisions.
 
 ## Current state

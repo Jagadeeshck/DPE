@@ -1,5 +1,7 @@
 # Configuration schema (`config.yaml`)
 
+> **Note.** The `config.yaml` schema below still applies to the deploy engine (`src/dpe`). For the settings of the control plane, workers and install modes (environment variables), see `.env.example`, the [deployment architecture](architecture/deployment.md) and the install guides in `docs/install/`.
+
 DPE accepts YAML or JSON configuration files. Use `config/config.example.yaml` as the baseline.
 
 ## Top-level schema

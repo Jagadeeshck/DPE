@@ -1,5 +1,7 @@
 # Vision and Benefits
 
+> **Note.** This page states the product vision and is kept as written. For how the product is built today, see the [architecture overview](architecture/overview.md).
+
 ## Our vision
 
 Modern data‑driven applications require a constellation of services: streaming

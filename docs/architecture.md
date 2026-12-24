@@ -1,5 +1,7 @@
 # Architecture Overview
 
+> **Note.** This page is the original overview of the deploy engine and is kept for history. It is **superseded** by the [architecture reference](architecture/overview.md) for the current product. The deploy engine description below is still accurate for `src/dpe` and the Terraform layout.
+
 The Data Platforms Engine (DPE) is designed to provide a consistent,
 multi‑cloud framework for deploying common data platform components.  Its
 architecture is intentionally modular so that users can choose only the

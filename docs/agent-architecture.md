@@ -1,5 +1,7 @@
 # DPE Agent Architecture
 
+> **Note.** This page describes the first agent layer. It is kept for history and partly **superseded**: see [components](architecture/components.md#srcdpe_agents-agents), [security](architecture/security.md#agents-never-apply) and the [agent protocol](contracts/agent-protocol.md). The deterministic-agent goals below still hold.
+
 ## Goals
 - Guide users from requirement intake to proposed platform blueprint and generated DPE config.
 - Provide deterministic, auditable actions for a stable MVP foundation.
