@@ -4,6 +4,7 @@ import { createOperations } from "./generated/operations";
 import type { OperationDef } from "./generated/operations";
 import type {
   AnomalyJob,
+  Check,
   ApiErrorBody,
   DeliveryRun,
   Environment,
@@ -11,6 +12,7 @@ import type {
   LineageGraph,
   LogEntry,
   MetricSeries,
+  ObservabilityStatus,
   ObservedResource,
   QualityResult,
   SecurityFinding,
@@ -64,6 +66,8 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
    * types.ts. Requests stay checked against the contract. Only the response type is narrowed here.
    */
   const as = <T>(p: Promise<unknown>) => p as Promise<T>;
+  // Contract 1.5.0: verify endpoints may also return 202 (queued, no body) in job-queue mode. The screens still
+  // expect the synchronous Check; handling the pending state is a follow-up.
   const upload = <T>(path: string, form: FormData) => send<T>(path, "POST", form, {});
   return {
     setToken: (t) => {
@@ -71,6 +75,8 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     },
     getMe: () => api.getMe(),
     listProviders: () => api.listProviders(),
+    /** Not in the contract yet. Move to the generated `api` after `npm run generate:api` once it lands. */
+    getObservabilityStatus: () => req<ObservabilityStatus>("/v1/observability/status"),
     createProject: (name) => api.createProject({ body: { name } }),
     createEnvironment: (input) => api.createEnvironment({ body: input }),
     validateBlueprint: (input) => api.validateBlueprint({ body: input }),
@@ -87,9 +93,9 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     listEnvironments: () => as<Environment[]>(api.listEnvironments()),
     listDeployments: () => req("/v1/deployments"),
     listAccounts: () => req("/v1/accounts"),
-    verifyAccount: (id) => api.verifyAccount({ path: { id } }),
+    verifyAccount: (id) => as<Check>(api.verifyAccount({ path: { id } })),
     putStateBackend: (environmentId, input) => api.putStateBackend({ path: { id: environmentId }, body: input }),
-    verifyStateBackend: (id) => api.verifyStateBackend({ path: { id } }),
+    verifyStateBackend: (id) => as<Check>(api.verifyStateBackend({ path: { id } })),
     listSecurityFindings: () => as<SecurityFinding[]>(api.listSecurityFindings()),
     getMetrics: (resourceId, metric, r) =>
       as<GatewayResult<MetricSeries>>(
@@ -133,7 +139,7 @@ export function createDpeClient(baseUrl: string = API_URL): DpeClient {
     listDriftFindings: () => req("/v1/drift/findings"),
     listConnections: () => req("/v1/connections"),
     createConnection: (input) => api.createConnection({ body: input }),
-    verifyConnection: (id) => api.verifyConnection({ path: { id } }),
+    verifyConnection: (id) => as<Check>(api.verifyConnection({ path: { id } })),
     createAccount: (input) => api.createAccount({ body: input }),
     listPolicies: () => api.listPolicies(),
     getUsage: () => api.getUsage(),

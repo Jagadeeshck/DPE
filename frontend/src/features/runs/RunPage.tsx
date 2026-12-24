@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { Card } from "../../design";
 import { RunPanel } from "./RunPanel";
 import { useRun } from "./useRun";

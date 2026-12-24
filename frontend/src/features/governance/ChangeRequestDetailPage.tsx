@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams } from "react-router";
 import { useClient } from "../../api/client";
 import { ApiError } from "../../api/client";
 import { describeError } from "../../api/errors";

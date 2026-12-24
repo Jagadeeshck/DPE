@@ -28,6 +28,20 @@ describe("shell", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
+  it("shows the observability backend and version in About", async () => {
+    renderApp("/");
+    await userEvent.click(await screen.findByRole("button", { name: "About" }));
+    const dialog = screen.getByRole("dialog", { name: "About DPE" });
+    expect(await within(dialog).findByText("Observability backend: elasticsearch 9.6.0")).toBeInTheDocument();
+  });
+
+  it("shows unknown in About when the observability status is unavailable", async () => {
+    renderApp("/", { signedIn: true }, { getObservabilityStatus: async () => Promise.reject(new Error("down")) });
+    await userEvent.click(await screen.findByRole("button", { name: "About" }));
+    const dialog = screen.getByRole("dialog", { name: "About DPE" });
+    expect(within(dialog).getByText("Observability backend: unknown")).toBeInTheDocument();
+  });
+
   it("hides Build from a viewer and shows it to an admin", async () => {
     const viewer = renderApp("/", { role: "viewer", signedIn: true });
     await screen.findByRole("navigation", { name: "Primary" });

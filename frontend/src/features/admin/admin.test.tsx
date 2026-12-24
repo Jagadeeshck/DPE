@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { SecretRefField, validateSecretName } from "../../design";
@@ -33,6 +33,16 @@ describe("admin screens", () => {
     expect(await screen.findByText("aws_secrets_manager:dpe/aws-role")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Verify conn-2" }));
     expect(await screen.findByText(/secret_resolves: failed/)).toBeInTheDocument();
+  });
+  it("marks unvalidated providers as Preview in the connection lists", async () => {
+    renderApp("/admin/connections", { role: "admin", signedIn: true, validatedProviders: ["aws"] });
+    await screen.findByText("aws_secrets_manager:dpe/aws-role");
+    const rows = screen.getByRole("table", { name: "Cloud connections" }).querySelectorAll("tbody tr");
+    const badge = (i: number) => within(rows[i] as HTMLElement).queryByRole("img", { name: "Preview: not yet validated on a real account" });
+    expect(badge(0)).not.toBeInTheDocument();
+    expect(badge(1)).toBeInTheDocument();
+    expect(screen.getAllByRole("option", { name: "gcp (Preview)" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("option", { name: "aws" }).length).toBeGreaterThan(0);
   });
   it("creates a connection from a reference with the tenant as scope", async () => {
     const { client } = renderApp("/admin/connections", { role: "admin", signedIn: true });

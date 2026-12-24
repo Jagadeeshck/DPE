@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useNavigate } from "react-router";
 import { useSession } from "../auth/SessionProvider";
 import { Button, StatusBanner, notice, useTheme } from "../design";
 import { AboutDialog } from "./AboutDialog";

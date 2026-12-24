@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { useClient } from "../../api/client";
 import type { ComponentType, DeploymentRun, Incident } from "../../api/types";
 import { Badge, DataState, HealthBadge, Table, Tabs } from "../../design";

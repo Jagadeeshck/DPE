@@ -1,3 +1,4 @@
+import type { components } from "./generated/schema";
 export type EnvType = "dev" | "test" | "prod";
 export type CloudProvider = "aws" | "gcp" | "azure";
 export interface BuilderState {
@@ -75,7 +76,12 @@ export interface ProviderInfo {
   provider_id: string;
   contract_version: string;
   capabilities: Array<{ component: ComponentType; modes: string[] }>;
+  /** False until the provider is validated on a real account. The console shows "Preview" only for an explicit false. */
+  validated?: boolean;
 }
+
+/** GET /v1/observability/status, generated from docs/contracts/rest-api-v1.yaml. */
+export type ObservabilityStatus = components["schemas"]["ObservabilityStatus"];
 
 export interface Named {
   id: string;

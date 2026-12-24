@@ -43,20 +43,20 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 |---|---|---|
 | react | ^18.3.1 | MIT |
 | react-dom | ^18.3.1 | MIT |
-| react-router-dom | ^6.26.0 | MIT |
+| react-router | ^7.18.3 | MIT |
 
 ## Frontend development and test
 
 | Package | Version range | License |
 |---|---|---|
 | typescript | ^5.5.4 | Apache-2.0 |
-| vite | ^5.3.5 | MIT |
-| @vitejs/plugin-react | ^4.3.1 | MIT |
-| vitest | ^2.0.5 | MIT |
-| jsdom | ^24.1.1 | MIT |
-| @testing-library/react | ^16.0.0 | MIT |
-| @testing-library/jest-dom | ^6.4.8 | MIT |
-| @testing-library/user-event | ^14.5.2 | MIT |
+| vite | ^6.4.6 | MIT |
+| @vitejs/plugin-react | ^5.2.0 | MIT |
+| vitest | ^4.1.12 | MIT |
+| jsdom | ^26.1.0 | MIT |
+| @testing-library/react | ^16.3.3 | MIT |
+| @testing-library/jest-dom | ^6.9.1 | MIT |
+| @testing-library/user-event | ^14.6.1 | MIT |
 | axe-core | ^4.10.0 | MPL-2.0 |
 | @types/react | ^18.3.3 | MIT |
 | @types/react-dom | ^18.3.0 | MIT |

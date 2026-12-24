@@ -1,4 +1,5 @@
 import type { BuilderState, ProviderInfo } from "../api/types";
+import { PreviewBadge, isPreview } from "../design";
 import { COMPONENT_TYPE, modesFor } from "../state/builder";
 const FALLBACK = ["aws", "gcp", "azure"];
 export function CloudStep({
@@ -12,6 +13,7 @@ export function CloudStep({
   providers?: ProviderInfo[];
 }) {
   const ids = providers?.length ? providers.map((p) => p.provider_id) : FALLBACK;
+  const preview = (id: string) => isPreview(providers?.find((p) => p.provider_id === id));
   const choose = (cloud: string) => {
     const components = { ...state.components };
     for (const key of Object.keys(components) as Array<keyof BuilderState["components"]>) {
@@ -26,9 +28,11 @@ export function CloudStep({
         {ids.map((id) => (
           <option key={id} value={id}>
             {id.toUpperCase()}
+            {preview(id) ? " (Preview)" : ""}
           </option>
         ))}
       </select>
+      {preview(state.cloudProvider) ? <PreviewBadge /> : null}
     </div>
   );
 }

@@ -52,6 +52,7 @@ import type {
   Me,
   Named,
   ObservedResource,
+  ObservabilityStatus,
   ProviderInfo,
   RunLog,
   SecurityFinding,
@@ -82,6 +83,8 @@ export interface DpeClient {
   setToken(token: string | null): void;
   getMe(): Promise<Me>;
   listProviders(): Promise<ProviderInfo[]>;
+  /** GET /v1/observability/status. Not in the contract yet, so this is a frontend assumption. */
+  getObservabilityStatus(): Promise<ObservabilityStatus>;
   createProject(name: string): Promise<Named>;
   createEnvironment(input: EnvironmentCreate): Promise<Environment>;
   validateBlueprint(input: BlueprintInput): Promise<ValidationResult>;

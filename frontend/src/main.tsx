@@ -1,8 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter } from "react-router";
 import faviconUrl from "../../branding/favicon.svg?url";
-import { ROUTER_FUTURE } from "./routes";
 import App from "./App";
 import { ApiProvider } from "./api/client";
 import { dpeClient } from "./api/dpeClient";
@@ -33,7 +32,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <ThemeProvider>
       <ApiProvider client={client}>
         <SessionProvider oidc={oidc}>
-          <BrowserRouter future={ROUTER_FUTURE}>
+          <BrowserRouter>
             <App />
           </BrowserRouter>
         </SessionProvider>

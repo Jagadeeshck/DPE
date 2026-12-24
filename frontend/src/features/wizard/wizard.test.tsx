@@ -26,6 +26,22 @@ describe("wizard extensions", () => {
     await next(1);
     await waitFor(() => expect(screen.getAllByRole("option", { name: /AWS|GCP|AZURE/ })).toHaveLength(3));
   });
+  it("marks an unvalidated provider as Preview in the cloud step", async () => {
+    const { container } = renderApp("/build", { role: "builder", signedIn: true });
+    await screen.findByRole("heading", { name: "DPE Guided Platform Builder" });
+    await next(1);
+    expect(await screen.findByRole("img", { name: "Preview: not yet validated on a real account" })).toHaveTextContent("Preview");
+    expect(screen.getByRole("option", { name: "AWS (Preview)" })).toBeInTheDocument();
+    await expectNoAxeViolations(container);
+  });
+  it("shows no Preview badge for a validated provider", async () => {
+    renderApp("/build", { role: "builder", signedIn: true, validatedProviders: ["aws"] });
+    await screen.findByRole("heading", { name: "DPE Guided Platform Builder" });
+    await next(1);
+    expect(await screen.findByRole("option", { name: "GCP (Preview)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "AWS" })).toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /^Preview/ })).not.toBeInTheDocument();
+  });
   it("shows the account verify result and the state backend step with SecretRef inputs only", async () => {
     renderApp("/build", { role: "builder", signedIn: true });
     await screen.findByRole("heading", { name: "DPE Guided Platform Builder" });

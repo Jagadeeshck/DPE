@@ -4,7 +4,7 @@ import { describeError } from "../../api/errors";
 import type { Account, Check, Connection, ProviderInfo, SecretRef } from "../../api/types";
 import { useSession } from "../../auth/SessionProvider";
 import { useWriteGate, WriteNotice } from "../../auth/useWriteGate";
-import { Button, Card, DataState, Field, SecretRefField, StatusBanner, Table, validateSecretName } from "../../design";
+import { Button, Card, DataState, Field, PreviewBadge, SecretRefField, StatusBanner, Table, isPreview, validateSecretName } from "../../design";
 import type { DataStatus, SecretRefDraft } from "../../design";
 function CheckResult({ check }: { check: Check }) {
   return (
@@ -86,12 +86,19 @@ export default function ConnectionsPage() {
     }
   };
   const dis = !gate.allowed;
+  const providerCell = (id: string) => (
+    <>
+      {id}
+      {isPreview(providers.find((p) => p.provider_id === id)) ? <PreviewBadge /> : null}
+    </>
+  );
   const providerSelect = (value: string, set: (v: string) => void) => (
     <select value={value} disabled={dis} onChange={(e) => set(e.target.value)}>
       <option value="">Select a provider</option>
       {providers.map((p) => (
         <option key={p.provider_id} value={p.provider_id}>
           {p.provider_id}
+          {isPreview(p) ? " (Preview)" : ""}
         </option>
       ))}
     </select>
@@ -107,7 +114,7 @@ export default function ConnectionsPage() {
           rowKey={(c) => c.id}
           columns={[
             { key: "id", header: "Connection", render: (c) => c.id },
-            { key: "prov", header: "Provider", render: (c) => c.provider_id },
+            { key: "prov", header: "Provider", render: (c) => providerCell(c.provider_id) },
             { key: "ref", header: "Secret reference", render: (c) => `${c.secret_ref.backend}:${c.secret_ref.name}` },
             { key: "st", header: "Status", render: (c) => c.status },
             {
@@ -136,7 +143,7 @@ export default function ConnectionsPage() {
           rowKey={(a) => a.id}
           columns={[
             { key: "id", header: "Account", render: (a) => a.id },
-            { key: "prov", header: "Provider", render: (a) => a.provider_id },
+            { key: "prov", header: "Provider", render: (a) => providerCell(a.provider_id) },
             { key: "ext", header: "Account id", render: (a) => a.external_id },
             { key: "st", header: "Status", render: (a) => a.status },
             {

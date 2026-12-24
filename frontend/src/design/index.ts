@@ -2,6 +2,7 @@ export { Button } from "./components/Button";
 export { Card } from "./components/Card";
 export { Badge } from "./components/Badge";
 export { HealthBadge } from "./components/HealthBadge";
+export { PreviewBadge, PREVIEW_LABEL, isPreview } from "./components/PreviewBadge";
 export { StatusBanner } from "./components/StatusBanner";
 export { DataState } from "./components/DataState";
 export type { DataStatus } from "./components/DataState";

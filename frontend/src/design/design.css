@@ -146,6 +146,10 @@ a {
 .dpe-badge--info {
   border-color: var(--dpe-status-info);
 }
+.dpe-badge--preview {
+  border-color: var(--dpe-status-degraded);
+  margin-inline-start: var(--dpe-space-2);
+}
 
 .dpe-health {
   display: inline-flex;

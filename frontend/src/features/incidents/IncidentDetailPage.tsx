@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { ApiError, useClient } from "../../api/client";
 import type { AgentResult, Incident, RemediationAction } from "../../api/types";
 import { useSession } from "../../auth/SessionProvider";

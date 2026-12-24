@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet } from "react-router";
 const LINKS = [
   { to: "/governance", label: "Profiles and promotion", end: true },
   { to: "/governance/change-requests", label: "Change requests" },

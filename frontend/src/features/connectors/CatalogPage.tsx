@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useClient } from "../../api/client";
 import type { ConnectorInfo } from "../../api/types";
 import { Badge, Card, DataState } from "../../design";

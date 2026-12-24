@@ -1,4 +1,5 @@
-import { Link, Route, Routes } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Link, Route, Routes } from "react-router";
 import AuthCallbackPage from "../auth/oidc/AuthCallbackPage";
 import { RequireRole } from "../auth/RequireRole";
 import AdminLayout from "../features/admin/AdminLayout";
@@ -27,6 +28,7 @@ import DeliveryPage from "../features/delivery/DeliveryPage";
 import SrePage from "../features/delivery/SrePage";
 import IncidentDetailPage from "../features/incidents/IncidentDetailPage";
 import IncidentsPage from "../features/incidents/IncidentsPage";
+import { DataObsNotice } from "../features/monitor/DataObsNotice";
 import InventoryPage from "../features/monitor/InventoryPage";
 import LineagePage from "../features/monitor/LineagePage";
 import MonitorLayout from "../features/monitor/MonitorLayout";
@@ -34,6 +36,8 @@ import PipelinesPage from "../features/monitor/PipelinesPage";
 import QualityPage from "../features/monitor/QualityPage";
 import ResourcePage from "../features/monitor/ResourcePage";
 import StreamsPage from "../features/monitor/StreamsPage";
+import { useObservabilityStatus } from "../features/monitor/useObservabilityStatus";
+import type { DataObsView } from "../features/monitor/useObservabilityStatus";
 import HomePage from "../features/home/HomePage";
 import RunPage from "../features/runs/RunPage";
 import WizardPage from "../features/wizard/WizardPage";
@@ -59,7 +63,11 @@ function NotFoundPage() {
   );
 }
 
-export const ROUTER_FUTURE = { v7_startTransition: true, v7_relativeSplatPath: true } as const;
+/** Renders a DataObs-only view when the observability backend offers it, otherwise a notice. */
+function DataObsRoute({ view, children }: { view: DataObsView; children: ReactNode }) {
+  const obs = useObservabilityStatus();
+  return obs.has(view) ? <>{children}</> : <DataObsNotice view={view} />;
+}
 
 export function AppRoutes() {
   return (
@@ -86,9 +94,30 @@ export function AppRoutes() {
           <Route index element={<InventoryPage />} />
           <Route path="resources/:id" element={<ResourcePage />} />
           <Route path="streams" element={<StreamsPage />} />
-          <Route path="pipelines" element={<PipelinesPage />} />
-          <Route path="quality" element={<QualityPage />} />
-          <Route path="lineage" element={<LineagePage />} />
+          <Route
+            path="pipelines"
+            element={
+              <DataObsRoute view="pipelines">
+                <PipelinesPage />
+              </DataObsRoute>
+            }
+          />
+          <Route
+            path="quality"
+            element={
+              <DataObsRoute view="quality">
+                <QualityPage />
+              </DataObsRoute>
+            }
+          />
+          <Route
+            path="lineage"
+            element={
+              <DataObsRoute view="lineage">
+                <LineagePage />
+              </DataObsRoute>
+            }
+          />
         </Route>
         <Route path="connectors" element={<ConnectorsLayout />}>
           <Route index element={<CatalogPage />} />

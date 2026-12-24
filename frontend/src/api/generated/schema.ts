@@ -181,7 +181,8 @@ export interface paths {
             };
             cookie?: never;
         };
-        get?: never;
+        /** Read the state backend bound to an environment */
+        get: operations["getStateBackend"];
         /** Bind a state backend to an environment */
         put: operations["putStateBackend"];
         post?: never;
@@ -200,6 +201,26 @@ export interface paths {
         };
         /** Registry listing with capabilities */
         get: operations["listProviders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/observability/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Observability backend, Elasticsearch version and available capabilities
+         * @description Uses the Elasticsearch and Kibana 9.6 version gate. With backend `elasticsearch` quality, lineage and pipelines are false. Capabilities are all false unless status is `ok`. Contains no tenant data.
+         */
+        get: operations["getObservabilityStatus"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1346,6 +1367,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hooks/kibana/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Kibana alert signal (Elasticsearch observability backend). The tenant is resolved from `X-DPE-Registration` (a DataObs registration id). `X-DPE-Token` must equal the secret behind that registration's SecretRef (constant-time compare). Unknown registration, unresolvable secret and wrong token give the same 401; a wrong token for a known registration also appends `security.webhook_signature_invalid` (once per 5-minute window). Only `rule_id` is read from the body, and it must carry the tenant prefix (422 otherwise). DPE then pulls the rule's alerts from Elasticsearch and creates one incident per active alert (`source_ref` `kibana:<alert uuid>`); recovered alerts are marked on their incident. A suspended tenant gets 403, more than 120 valid signals per registration and window give 429, and a body over 256 KiB gives 413. */
+        post: operations["kibanaAlertSignal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hooks/dataobs/incidents": {
         parameters: {
             query?: never;
@@ -1460,6 +1498,7 @@ export interface components {
         SecretRef: {
             /** @enum {string} */
             backend: "aws_secrets_manager" | "gcp_secret_manager" | "azure_key_vault" | "env";
+            /** @description For aws-secretsmanager: dpe/tenants/<tenant id>/<name> */
             name: string;
             /** @description Tenant id */
             scope: string;
@@ -1532,10 +1571,27 @@ export interface components {
         ProviderInfo: {
             provider_id: string;
             contract_version: string;
+            /** @description False until the provider is validated on a real account. The console shows Preview when false. */
+            validated?: boolean;
             capabilities: {
                 component: components["schemas"]["ComponentType"];
                 modes: string[];
             }[];
+        };
+        ObservabilityStatus: {
+            /** @enum {string} */
+            backend: "elasticsearch" | "dataobs";
+            version: string | null;
+            /** @enum {string} */
+            status: "ok" | "degraded" | "unsupported_version";
+            capabilities: {
+                quality: boolean;
+                lineage: boolean;
+                pipelines: boolean;
+                slo: boolean;
+                alerting: boolean;
+                anomaly: boolean;
+            };
         };
         /** @enum {string} */
         ComponentType: "streaming" | "rdbms" | "search" | "object_storage" | "compute" | "observability";
@@ -2637,6 +2693,30 @@ export interface operations {
             409: components["responses"]["Conflict"];
         };
     };
+    getStateBackend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description State backend */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateBackend"];
+                };
+            };
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     putStateBackend: {
         parameters: {
             query?: never;
@@ -2663,6 +2743,7 @@ export interface operations {
             };
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             422: components["responses"]["Unprocessable"];
         };
     };
@@ -2684,6 +2765,27 @@ export interface operations {
                     "application/json": components["schemas"]["ProviderInfo"][];
                 };
             };
+        };
+    };
+    getObservabilityStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservabilityStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     createConnection: {
@@ -2740,6 +2842,13 @@ export interface operations {
                     "application/json": components["schemas"]["Check"];
                 };
             };
+            /** @description Queued for worker verification; the record stays `pending` (job queue mode only) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["NotFound"];
         };
     };
@@ -2789,6 +2898,13 @@ export interface operations {
                     "application/json": components["schemas"]["Check"];
                 };
             };
+            /** @description Queued for worker verification; the record stays `pending` (job queue mode only) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             404: components["responses"]["NotFound"];
         };
     };
@@ -2811,6 +2927,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Check"];
                 };
+            };
+            /** @description Queued for worker verification; the record stays `pending` (job queue mode only) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             404: components["responses"]["NotFound"];
         };
@@ -2990,6 +3113,15 @@ export interface operations {
         responses: {
             202: components["responses"]["Run"];
             403: components["responses"]["Forbidden"];
+            /** @description `state_backend_not_active`: the environment state backend is not active */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             422: components["responses"]["Unprocessable"];
             429: components["responses"]["QuotaExceeded"];
         };
@@ -4471,6 +4603,57 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             422: components["responses"]["Unprocessable"];
+        };
+    };
+    kibanaAlertSignal: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-DPE-Registration": string;
+                "X-DPE-Token": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    rule_id: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signal accepted. Counts of incidents opened and alerts marked recovered by this pull. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        status: "ok" | "degraded" | "unsupported_version";
+                        opened: number;
+                        recovered: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description Payload too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: components["responses"]["Unprocessable"];
+            /** @description Too many signals for this registration */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     dataobsIncidentWebhook: {

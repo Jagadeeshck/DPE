@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import { useClient } from "../../api/client";
 import { describeError } from "../../api/errors";
 import type { AccessRequest, ConnectorInfo } from "../../api/types";

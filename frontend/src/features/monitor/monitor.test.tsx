@@ -135,10 +135,10 @@ describe("monitor views", () => {
     const streams = renderApp("/monitor/streams");
     expect(await screen.findByText("orders")).toBeInTheDocument();
     streams.unmount();
-    const quality = renderApp("/monitor/quality");
+    const quality = renderApp("/monitor/quality", { signedIn: true, observabilityBackend: "dataobs" });
     expect(await screen.findByText("Failed")).toBeInTheDocument();
     quality.unmount();
-    renderApp("/monitor/lineage");
+    renderApp("/monitor/lineage", { signedIn: true, observabilityBackend: "dataobs" });
     expect(await screen.findByText("orders-stream feeds billing-db")).toBeInTheDocument();
   });
   it("shows no data for a stream list that is empty", async () => {

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useClient } from "../../api/client";
 import type { HealthState, ObservedResource } from "../../api/types";
 import { useRefreshInterval } from "../../auth/useRefreshInterval";

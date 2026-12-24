@@ -40,6 +40,7 @@ import type {
   PolicyResult,
   ObservedResource,
   Permission,
+  ObservabilityStatus,
   ProviderInfo,
   Role,
   SecurityFinding,
@@ -62,6 +63,7 @@ export const MOCK_PROVIDERS: ProviderInfo[] = [
   {
     provider_id: "aws",
     contract_version: "1.0",
+    validated: false,
     capabilities: [
       { component: "streaming", modes: ["managed", "self_managed"] },
       { component: "rdbms", modes: ["managed"] },
@@ -74,6 +76,7 @@ export const MOCK_PROVIDERS: ProviderInfo[] = [
   {
     provider_id: "gcp",
     contract_version: "1.0",
+    validated: false,
     capabilities: [
       { component: "streaming", modes: ["managed"] },
       { component: "rdbms", modes: ["managed"] },
@@ -85,6 +88,7 @@ export const MOCK_PROVIDERS: ProviderInfo[] = [
   {
     provider_id: "azure",
     contract_version: "1.0",
+    validated: false,
     capabilities: [
       { component: "streaming", modes: ["managed"] },
       { component: "rdbms", modes: ["managed"] },
@@ -94,6 +98,16 @@ export const MOCK_PROVIDERS: ProviderInfo[] = [
   },
 ];
 
+/** Status for each backend. With Elasticsearch directly, quality, lineage and pipelines are off until DataObs. */
+export function mockObservabilityStatus(backend: ObservabilityStatus["backend"]): ObservabilityStatus {
+  const dataobs = backend === "dataobs";
+  return {
+    backend,
+    version: "9.6.0",
+    status: "ok",
+    capabilities: { quality: dataobs, lineage: dataobs, pipelines: dataobs, slo: true, alerting: true, anomaly: true },
+  };
+}
 const OBSERVED_AT = "2026-01-15T10:00:00Z";
 const ev = (source: string, metric: string) => [{ source, observed_at: OBSERVED_AT, metric }];
 
@@ -316,6 +330,10 @@ export interface MockOptions {
   otherMemberships?: Membership[];
   /** When true the client starts with a session. Default false (signed out). */
   signedIn?: boolean;
+  /** Observability backend in GET /v1/observability/status. Default "elasticsearch" (quality, lineage, pipelines off). */
+  observabilityBackend?: ObservabilityStatus["backend"];
+  /** Provider ids reported as `validated: true`. Default none (every provider is Preview). */
+  validatedProviders?: string[];
 }
 
 export function createMockClient(options: MockOptions = {}): DpeClient {
@@ -406,7 +424,9 @@ export function createMockClient(options: MockOptions = {}): DpeClient {
         refresh_interval: 15,
       };
     },
-    listProviders: async () => MOCK_PROVIDERS,
+    listProviders: async () =>
+      MOCK_PROVIDERS.map((p) => ({ ...p, validated: (options.validatedProviders ?? []).includes(p.provider_id) })),
+    getObservabilityStatus: async () => mockObservabilityStatus(options.observabilityBackend ?? "elasticsearch"),
     createProject: async (name) => {
       requireWrite();
       return { id: nextId("proj"), name };

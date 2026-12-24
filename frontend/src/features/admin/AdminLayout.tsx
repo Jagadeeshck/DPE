@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet } from "react-router";
 const LINKS = [
   { to: "/admin", label: "Users and roles", end: true },
   { to: "/admin/connections", label: "Connections and accounts" },

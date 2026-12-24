@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router";
 import { Card, DataState, StatusBanner } from "../../design";
 import { Logo } from "../../shell/Logo";
 import { useSession } from "../SessionProvider";

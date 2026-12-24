@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { useClient } from "../../api/client";
 import type { Blueprint, BlueprintInput, SecurityFinding } from "../../api/types";
 import { useWritable } from "../../auth/SessionProvider";

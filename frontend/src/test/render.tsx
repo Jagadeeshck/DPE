@@ -1,7 +1,6 @@
 import { StrictMode } from "react";
 import { render } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { ROUTER_FUTURE } from "../routes";
+import { MemoryRouter } from "react-router";
 import App from "../App";
 import { ApiProvider } from "../api/client";
 import type { DpeClient } from "../api/client";
@@ -22,7 +21,7 @@ export function renderApp(
     <ThemeProvider>
       <ApiProvider client={client}>
         <SessionProvider oidc={extras.oidc ?? null}>
-          <MemoryRouter initialEntries={[route]} future={ROUTER_FUTURE}>
+          <MemoryRouter initialEntries={[route]}>
             <App />
           </MemoryRouter>
         </SessionProvider>

@@ -1,4 +1,4 @@
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation } from "react-router";
 import type { ReactNode } from "react";
 import type { Role } from "../api/types";
 import { DataState } from "../design";

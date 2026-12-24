@@ -373,18 +373,18 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - _Requirements: 24.9, 24.11_
 
 - [ ] 22. Pilot release on AWS (`v0.1.0-pilot`)
-  - [ ] 22.1 Elasticsearch-direct observability backend
+  - [x] 22.1 Elasticsearch-direct observability backend
     - `ObservabilityBackend` setting (`elasticsearch` default, `dataobs` later); collector exports straight to Elasticsearch 9.6; tenant index templates, data streams and Kibana space setup; Kibana alert rules call the signed DPE incident webhook; console hides data quality, lineage and pipeline views with a note
-    - Backend part done (setting, collector, tenant setup, alert-rule incident source, `GET /v1/observability/status`, HTTP adapters, backend selection, alert source wired in API and scheduled worker, `python -m dpe_obs.setup_cli`). Follow-up: call tenant setup automatically after apply. Frontend part (hide views, note) is open.
+    - Backend part done (setting, collector, tenant setup, alert-rule incident source, `GET /v1/observability/status`, HTTP adapters, backend selection, alert source wired in API and scheduled worker, `python -m dpe_obs.setup_cli`). Follow-up: call tenant setup automatically after apply. Frontend part done in w3/frontend-security-pilot (views hidden by `capabilities`, DataObs note, backend and version in About).
     - _Requirements: 9.1, 9.3, 9.11, 9.12, 9.13_
   - [x] 22.2 AWS pilot kit
     - State bootstrap for the tenant account, example Blueprint, step-by-step plan, approve and apply guide that the user runs (agents never apply), rollback and teardown runbook, sandbox validation checklist covering sign-in, observability, governance and AWS apply
     - _Requirements: 5.2, 17.4, 8.2_
-  - [ ] 22.3 Mark unvalidated providers as preview
+  - [x] 22.3 Mark unvalidated providers as preview
     - Provider registry carries a `validated` flag; Azure and GCP show as preview in the console until validated on real accounts
-    - Backend part done (`validated` on registry listings and `GET /v1/providers`, all false). Frontend Preview badge is open.
+    - Backend part done (`validated` on registry listings and `GET /v1/providers`, all false). Frontend Preview badge done in w3/frontend-security-pilot (build wizard and admin connections).
     - _Requirements: 6.6_
-  - [ ] 22.4 Frontend dependency security upgrades
+  - [x] 22.4 Frontend dependency security upgrades
     - Clear all open Dependabot alerts: React Router 7.18.3 or later, Vite 6.4.6 or later, Vitest and @vitest/mocker 4.1.12 or later, tinypool 2.1.2 or later, esbuild 0.25.0 or later; list in `.agents/tasks/packaging/dependabot-open.tsv`
     - _Requirements: 16.9_
   - [x] 22.5 Release preparation
