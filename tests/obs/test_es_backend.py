@@ -6,7 +6,7 @@ from dpe.secrets import SecretResolver
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_obs.backend import observability_backend, status_document
 from dpe_obs.collector import render_collector_config, render_elasticsearch_collector_config
-from dpe_obs.es_backend import ElasticsearchBackend, incident_payload
+from dpe_obs.es_backend import ElasticsearchBackend
 from dpe_obs.query import KINDS
 from dpe_obs.registration import ResourceRegistration
 from dpe_obs.sre.management import AlertRuleSpec
@@ -145,27 +145,29 @@ def test_register_resources_never_raises_and_redacts_failures(caplog):
 def rule_spec() -> AlertRuleSpec:
     return AlertRuleSpec(id="cpu-high", name="CPU saturation", metric="cpu", threshold=90, severity="high",
                          resource_id="res-1")
-def test_incident_rule_targets_tenant_space_and_signs_the_fixed_body():
+def test_incident_rule_sends_only_a_signal_and_keeps_the_token_in_connector_secrets():
     backend, _, kibana, repo = make()
     tenant_repo(repo, TENANT_A)
     ref = SecretRef(backend="env", name="HOOK_KEY", scope=TENANT_A)
-    resolver = SecretResolver({"env": FakeKeyBackend("test-only-hmac-key")}, dev_mode=True)
-    rule_id = backend.ensure_incident_rule(ctx(), rule_spec(), "https://dpe.example.com/", "reg-1", ref, resolver)
+    resolver = SecretResolver({"env": FakeKeyBackend("test-only-signal-token")}, dev_mode=True)
+    rule_id = backend.ensure_incident_rule(ctx(), rule_spec(), "https://dpe.example.com/", "reg-1", ref, resolver,
+                                           environment_id="env-1")
     assert rule_id == f"{TENANT_A}-cpu-high"
     (space, _), rule = next(iter(kibana.rules.items()))
     assert space == f"dpe-{TENANT_A}"
     assert {"term": {"dpe.tenant": TENANT_A}} in rule["params"]["query"]["bool"]["filter"]
     assert rule["params"]["index"] == f"dataobs-{TENANT_A}-metrics-*"
+    assert {TENANT_A, "severity:high", "resource:res-1", "environment:env-1"} <= set(rule["tags"])
+    assert {json.dumps(a["params"]["body"]) for a in rule["actions"]} == {json.dumps(json.dumps(
+        {"rule_id": rule_id}, separators=(",", ":")))}
     (cspace, _), connector = next(iter(kibana.connectors.items()))
     assert cspace == space and connector["connector_type_id"] == ".webhook"
-    assert connector["config"]["url"] == "https://dpe.example.com/v1/hooks/dataobs/incidents"
+    assert connector["config"]["url"] == "https://dpe.example.com/v1/hooks/kibana/alerts"
     assert connector["config"]["headers"]["X-DPE-Registration"] == "reg-1"
-    assert connector["secrets"] == {}
-    body = rule["actions"][0]["params"]["body"]
-    assert json.loads(body) == {"incident_id": f"es-{TENANT_A}-cpu-high", "title": "CPU saturation",
-                                "severity": "high", "resource_id": "res-1"}
-    assert "tenant_id" not in json.loads(body)
-    assert "test-only-hmac-key" not in str(kibana.rules) + str(kibana.connectors)
+    assert connector["secrets"] == {"secretHeaders": {"X-DPE-Token": "test-only-signal-token"}}
+    assert "test-only-signal-token" not in str(connector["config"]) + str(kibana.rules)
+    stored = repo.for_tenant(ctx()).platform_resources.list()
+    assert "test-only-signal-token" not in str([r.model_dump() for r in stored])
 def test_incident_rule_refuses_foreign_scope_suspended_and_bad_inputs():
     backend, _, kibana, _ = make()
     resolver = SecretResolver({"env": FakeKeyBackend("k")}, dev_mode=True)
@@ -177,9 +179,10 @@ def test_incident_rule_refuses_foreign_scope_suspended_and_bad_inputs():
         backend.ensure_incident_rule(ctx(status=TenantStatus.suspended), rule_spec(), "https://dpe.example.com",
                                      "reg-1", own, resolver)
     with pytest.raises(ValueError):
-        backend.ensure_incident_rule(ctx(), rule_spec(), "ftp://x", "reg-1", own, resolver)
+        backend.ensure_incident_rule(ctx(), rule_spec(), "http://dpe.example.com", "reg-1", own, resolver)
     with pytest.raises(ValueError):
-        incident_payload(ctx(), AlertRuleSpec(id="a", name="{{ctx.x}}", metric="m", threshold=1))
+        backend.ensure_incident_rule(ctx(), rule_spec(), "https://dpe.example.com", "reg-1", own, resolver,
+                                     environment_id="bad id")
     assert not kibana.rules and not kibana.connectors
 # --- collector -------------------------------------------------------------------------------------------------
 def test_elasticsearch_collector_config_has_attributes_no_secret_and_tenant_streams():
@@ -214,7 +217,8 @@ def test_aws_secret_refs_must_be_in_the_tenant_namespace():
     good = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{TENANT_A}/es-key", scope=TENANT_A)
     with pytest.raises(ValueError):
         render_elasticsearch_collector_config(ctx(), "p", "e", "c", "https://es.example.com", bad)
-    assert "elasticsearch" in render_elasticsearch_collector_config(ctx(), "p", "e", "c", "https://es.example.com", good)
+    rendered = render_elasticsearch_collector_config(ctx(), "p", "e", "c", "https://es.example.com", good)
+    assert "elasticsearch" in rendered
     backend, _, kibana, _ = make()
     with pytest.raises(ValueError):
         backend.ensure_incident_rule(ctx(), rule_spec(), "https://dpe.example.com", "reg-1", bad,

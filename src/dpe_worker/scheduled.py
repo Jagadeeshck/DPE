@@ -7,7 +7,8 @@ secret value resolved for one tenant is never registered in another tenant's scr
 
 Per tenant, per tick:
 * active tenant: grant ``approved`` requests (this is also the retry after ``ConnectorUnavailable``), process
-  ``revoke_requested_at`` grants, sweep expiry and reviews, evaluate incident clearance;
+  ``revoke_requested_at`` grants, sweep expiry and reviews, evaluate incident clearance, and (every
+  ``alert_poll_interval``, when an alert source is wired) pull Kibana alerts as a catch-up for lost webhook signals;
 * suspended tenant: only remove expired, unreviewed or revoke-requested permissions and audit the decision.
 """
 from __future__ import annotations
@@ -28,6 +29,7 @@ from dpe_worker.queue import Clock, utcnow
 logger = logging.getLogger(__name__)
 
 DEFAULT_INTERVAL = timedelta(seconds=30)
+DEFAULT_ALERT_POLL_INTERVAL = timedelta(seconds=300)
 
 
 @dataclass
@@ -38,6 +40,7 @@ class TenantTickResult:
     review_due: int = 0
     failed: int = 0
     cleared: int = 0
+    alerts_opened: int = 0
     error: str | None = None
 
 
@@ -48,13 +51,17 @@ class TickResult:
 
 class ScheduledTasks:
     def __init__(self, repository: Any, access: AccessService, observation: ObservationSource | None = None,
-                 clock: Clock = utcnow, interval: timedelta = DEFAULT_INTERVAL) -> None:
+                 clock: Clock = utcnow, interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None,
+                 alert_poll_interval: timedelta = DEFAULT_ALERT_POLL_INTERVAL) -> None:
         self.repository = repository
         self.access = access
         self.observation = observation
         self.clock = clock
         self.interval = interval
+        self.alert_source = alert_source
+        self.alert_poll_interval = alert_poll_interval
         self._next_run: datetime | None = None
+        self._next_alert_poll: datetime | None = None
 
     # ---- scheduling -------------------------------------------------------------------------------------
     def maybe_tick(self) -> TickResult | None:
@@ -67,11 +74,17 @@ class ScheduledTasks:
 
     def tick(self) -> TickResult:
         result = TickResult()
+        now = self.clock()
+        poll_alerts = self.alert_source is not None and (self._next_alert_poll is None or now >= self._next_alert_poll)
+        if poll_alerts:
+            self._next_alert_poll = now + self.alert_poll_interval
         for tenant in self.repository.platform.tenants.list():
             outcome = TenantTickResult()
             result.tenants[tenant.id] = outcome
             try:
                 self._tenant(tenant.id, tenant.status, outcome)
+                if poll_alerts and tenant.status != TenantStatus.suspended:
+                    outcome.alerts_opened = self._poll_alerts(tenant.id, tenant.status)
             except Exception as exc:  # noqa: BLE001 - one tenant must not stop the others
                 outcome.error = type(exc).__name__
                 logger.warning("scheduled tasks failed for tenant %s: %s", tenant.id, type(exc).__name__)
@@ -95,6 +108,14 @@ class ScheduledTasks:
         outcome.failed = swept.failed
         outcome.cleared = self._clearance(ctx, now)
 
+    def _poll_alerts(self, tenant_id: str, status: TenantStatus) -> int:
+        """Catch-up poll: pull the tenant's alerts so a lost Kibana webhook signal does not lose an incident."""
+        from dpe.secrets import Redactor
+        from dpe_api.incidents.alert_signal import pull_and_sync
+        ctx = system_ctx(tenant_id, status, WORKER_USER)
+        result = pull_and_sync(ctx, self.repository, self.alert_source, None, Redactor(), None, self.observation,
+                               self.clock())
+        return result.opened
     def _clearance(self, ctx: TenantContext, now: datetime) -> int:
         if self.observation is None:
             return 0

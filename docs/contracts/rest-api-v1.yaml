@@ -16,7 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
-    - 1.7.0 (additive): `GET /v1/observability/status` (backend, version, status, capabilities; pilot backend is Elasticsearch 9.6 direct, setting `DPE_OBSERVABILITY_BACKEND`). `ProviderInfo.validated` (boolean, false until the provider is validated on a real account); `GET /v1/providers` is implemented and returns it.
+    - 1.7.0 (additive): `GET /v1/observability/status` (backend, version, status, capabilities; pilot backend is Elasticsearch 9.6 direct, setting `DPE_OBSERVABILITY_BACKEND`). `ProviderInfo.validated` (boolean, false until the provider is validated on a real account); `GET /v1/providers` is implemented and returns it. New `POST /v1/hooks/kibana/alerts`: a Kibana alert signal (`rule_id` only, `X-DPE-Registration` and `X-DPE-Token` headers); DPE pulls the rule's alerts itself and creates one incident per alert.
     - 1.6.0 (tightening, no new fields): a `SecretRef` with backend `aws-secretsmanager` must name a secret under `dpe/tenants/<tenant_id>/` (no ARN, no `..`). `POST /v1/connections`, `PUT /v1/integrations/connectors/{platform}`, `PUT /v1/integrations/servicenow`, `PUT /v1/integrations/dataobs` and `POST /v1/notification-channels` return 422 `secret_name_not_in_tenant_namespace` for any other name. The scope check (403 `tenant_mismatch`) still runs first. Connection verification fails with `account_mismatch` when the role ARN account differs from the registered account, before any STS call.
     - 1.5.0 (additive): AWS pilot enablement. New `GET /v1/environments/{id}/state-backend` (builder and above). When the server runs with the job queue (`DPE_DATABASE_URL`), `POST /v1/connections/{id}/verify`, `/v1/accounts/{id}/verify` and `/v1/state-backends/{id}/verify` return 202 and leave the record `pending` for the worker to verify; `PUT /v1/environments/{id}/state-backend` documents 409 (account mismatch, existing backend); `POST /v1/deployments/plan`, `apply` and `destroy` return 409 `state_backend_not_active` until the state backend is active.
     - 1.4.0 (additive): `Me.memberships` lists the tenants of the caller (`tenant_id`, `name`, `role`, `tenant_status`, `oidc_issuer`, `oidc_client_id`) for tenant selection; it never selects scope. The OIDC bearer must be an access token whose `aud` equals the tenant `oidc_audience`; an ID token (a `nonce` claim, or `token_use`/`typ` of `id`/`id_token`) returns 401.
@@ -1528,6 +1528,49 @@ paths:
         "202": {description: Accepted}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "422": {$ref: "#/components/responses/Unprocessable"}
+  /v1/hooks/kibana/alerts:
+    post:
+      tags: [webhooks]
+      operationId: kibanaAlertSignal
+      summary: >
+        Kibana alert signal (Elasticsearch observability backend). The tenant is resolved from `X-DPE-Registration`
+        (a DataObs registration id). `X-DPE-Token` must equal the secret behind that registration's SecretRef
+        (constant-time compare). Unknown registration, unresolvable secret and wrong token give the same 401; a wrong
+        token for a known registration also appends `security.webhook_signature_invalid` (once per 5-minute window).
+        Only `rule_id` is read from the body, and it must carry the tenant prefix (422 otherwise). DPE then pulls the
+        rule's alerts from Elasticsearch and creates one incident per active alert (`source_ref` `kibana:<alert uuid>`);
+        recovered alerts are marked on their incident. A suspended tenant gets 403, more than 120 valid signals per
+        registration and window give 429, and a body over 256 KiB gives 413.
+      security: []
+      parameters:
+        - {name: X-DPE-Registration, in: header, required: true, schema: {type: string}}
+        - {name: X-DPE-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rule_id]
+              properties:
+                rule_id: {type: string, maxLength: 128}
+      responses:
+        "202":
+          description: Signal accepted. Counts of incidents opened and alerts marked recovered by this pull.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, opened, recovered]
+                properties:
+                  status: {type: string, enum: [ok, degraded, unsupported_version]}
+                  opened: {type: integer}
+                  recovered: {type: integer}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "413": {description: Payload too large}
+        "422": {$ref: "#/components/responses/Unprocessable"}
+        "429": {description: Too many signals for this registration}
   /v1/hooks/dataobs/incidents:
     post:
       tags: [webhooks]

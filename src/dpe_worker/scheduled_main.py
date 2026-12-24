@@ -19,7 +19,7 @@ from dpe_api.access.policy import DenyExternalWrite, ExternalWritePolicy
 from dpe_api.access.service import AccessService
 from dpe_api.incidents.notify import NoopSender, NotificationSender, NotificationService
 from dpe_worker.queue import Clock, utcnow
-from dpe_worker.scheduled import DEFAULT_INTERVAL, ScheduledTasks
+from dpe_worker.scheduled import DEFAULT_ALERT_POLL_INTERVAL, DEFAULT_INTERVAL, ScheduledTasks
 
 logger = logging.getLogger(__name__)
 
@@ -27,14 +27,23 @@ logger = logging.getLogger(__name__)
 def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = None,
                           provider: ConnectorProvider | None = None, write_policy: ExternalWritePolicy | None = None,
                           sender: NotificationSender | None = None, observation: Any = None, clock: Clock = utcnow,
-                          interval: timedelta = DEFAULT_INTERVAL) -> ScheduledTasks:
+                          interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None) -> ScheduledTasks:
     """Wire ``AccessService`` (provider, resolver, redactor, write policy, notifier) into ``ScheduledTasks``."""
     resolver = resolver or SecretResolver({}, dev_mode=os.getenv("DPE_DEV_MODE", "false").lower() == "true")
     redactor = Redactor()
     notifier = NotificationService(repository, resolver, redactor, sender or NoopSender())
     service = AccessService(repository, provider or default_provider(), resolver, redactor,
                             write_policy or DenyExternalWrite(), notifier, clock)
-    return ScheduledTasks(repository, service, observation, clock=clock, interval=interval)
+    return ScheduledTasks(repository, service, observation, clock=clock, interval=interval, alert_source=alert_source,
+                          alert_poll_interval=alert_poll_interval())
+def alert_poll_interval(environ: Any = None) -> timedelta:
+    """``DPE_ALERT_POLL_SECONDS`` (default 300, minimum 30): interval of the Kibana alert catch-up poll."""
+    raw = (environ if environ is not None else os.environ).get("DPE_ALERT_POLL_SECONDS", "").strip()
+    try:
+        seconds = int(raw) if raw else int(DEFAULT_ALERT_POLL_INTERVAL.total_seconds())
+    except ValueError:
+        raise ValueError("DPE_ALERT_POLL_SECONDS must be an integer") from None
+    return timedelta(seconds=max(seconds, 30))
 
 
 def run_forever(tasks: ScheduledTasks, stop: threading.Event, poll_seconds: float = 1.0,

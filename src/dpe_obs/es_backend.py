@@ -2,9 +2,9 @@
 
 ``ElasticsearchBackend`` sets up one tenant on Elasticsearch and Kibana 9.6: index templates and data streams for
 ``dataobs-{tenant}-*``, the tenant's Kibana space, roles with a tenant document filter, a role mapping, and Kibana
-alert rules that open DPE incidents through the signed incident webhook. Every call is idempotent and every name and
-body is built here from the ``TenantContext``. The two client protocols have one explicit method per operation; there
-is no generic request method.
+alert rules whose webhook only signals DPE to pull the rule's alerts (``dpe_obs.alerts``). Every call is idempotent
+and every name and body is built here from the ``TenantContext``. The two client protocols have one explicit method
+per operation; there is no generic request method.
 """
 from __future__ import annotations
 import json
@@ -22,10 +22,12 @@ logger = logging.getLogger(__name__)
 PROVIDER_ID = "elasticsearch"
 COMPONENT_TYPE = "observability"
 DATA_STREAM_KINDS = ("metrics", "logs", "traces")
-WEBHOOK_PATH = "/v1/hooks/dataobs/incidents"
+SIGNAL_PATH = "/v1/hooks/kibana/alerts"
+REGISTRATION_HEADER = "X-DPE-Registration"
+TOKEN_HEADER = "X-DPE-Token"
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
-_TITLE_RE = re.compile(r"^[^{}\x00-\x1f\x7f]{1,200}\Z")
-_URL_RE = re.compile(r"^https?://[^\s\"'{}]+\Z")
+_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+_URL_RE = re.compile(r"^https://[^\s\"'{}]+\Z")
 class ElasticsearchAdmin(Protocol):
     """The slice of the Elasticsearch API that tenant setup uses. Tests supply a fake."""
     def put_index_template(self, name: str, body: dict[str, Any]) -> None:
@@ -103,33 +105,18 @@ def space_body(ctx: TenantContext) -> dict[str, Any]:
     space = kibana_space_id(ctx)
     return {"id": space, "name": space, "description": "DPE observability space",
             "disabledFeatures": []}
-def incident_payload(ctx: TenantContext, spec: AlertRuleSpec, environment_id: str | None = None) -> dict[str, Any]:
-    """Map an alert rule to the incident body the DPE webhook expects. No tenant id is sent: the tenant comes from
-    the webhook registration."""
-    tenant = safe_tenant_id(ctx.tenant_id)
-    if not _TITLE_RE.match(spec.name):
-        raise ValueError("alert rule name cannot be used as an incident title")
-    if environment_id is not None and not _ID_RE.match(environment_id):
-        raise ValueError("invalid environment id")
-    payload: dict[str, Any] = {"incident_id": f"es-{tenant}-{spec.id}", "title": spec.name,
-                               "severity": spec.severity}
-    if spec.resource_id:
-        payload["resource_id"] = spec.resource_id
-    if environment_id:
-        payload["environment_id"] = environment_id
-    return payload
-def _canonical(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+def signal_body(rule_id: str) -> str:
+    """The only thing the Kibana webhook sends: which rule to re-check. DPE reads the alerts itself."""
+    return json.dumps({"rule_id": rule_id}, sort_keys=True, separators=(",", ":"))
+
+
 class ElasticsearchBackend:
     """Implements ``ObservabilityBackend`` for the direct Elasticsearch backend."""
     def __init__(self, es: ElasticsearchAdmin, kibana: KibanaSetupApi,
-                 resources_for: Callable[[TenantContext], PlatformResourceSink],
-                 sign: Callable[[bytes, bytes], str] | None = None) -> None:
-        from dpe_api.incidents.signature import sign as default_sign
+                 resources_for: Callable[[TenantContext], PlatformResourceSink]) -> None:
         self._es = es
         self._kibana = kibana
         self._resources_for = resources_for
-        self._sign = sign or default_sign
     # -- tenant setup -----------------------------------------------------------------------------------------
     def setup_tenant(self, ctx: TenantContext, environment_id: str | None = None) -> list[str]:
         """Create or update the tenant's templates, data streams, space, roles and role mapping. Returns the
@@ -174,31 +161,37 @@ class ElasticsearchBackend:
     def ensure_incident_rule(self, ctx: TenantContext, spec: AlertRuleSpec, dpe_base_url: str, registration_id: str,
                              secret_ref: SecretRef, resolver: SecretResolver,
                              environment_id: str | None = None) -> str:
-        """Create or replace a Kibana alert rule in the tenant's space whose action posts the incident body to the
-        signed DPE webhook. The HMAC key is resolved here, for this call only, with the tenant's context. The body
-        is fixed per rule, so it is signed once and only the signature goes into the connector. Because the body is
-        fixed, a rule maps to one ``incident_id``; repeated firings return the existing incident."""
+        """Create or replace a Kibana alert rule in the tenant's space and a webhook connector that sends a signal
+        to ``POST /v1/hooks/kibana/alerts``: the rule id in the body, the registration id and the per-tenant token
+        (the secret behind ``secret_ref``, resolved here for this call only) in headers. The token goes into the
+        connector's encrypted ``secrets.secretHeaders``, never into its config, the rule or a Platform_Resource.
+        The signal carries no alert content; DPE pulls the rule's alerts after a valid signal."""
         tenant = _check_tenant_ctx(ctx)
         if not _URL_RE.match(dpe_base_url or ""):
-            raise ValueError("invalid DPE base URL")
+            raise ValueError("the DPE base URL must be https")
         if not _ID_RE.match(registration_id or ""):
             raise ValueError("invalid registration id")
+        for value in (spec.resource_id, environment_id):
+            if value is not None and not _TAG_RE.match(value):
+                raise ValueError("invalid resource or environment id")
         check_secret_ref_scope(secret_ref, tenant)
-        body = _canonical(incident_payload(ctx, spec, environment_id))
-        key = resolver.resolve(secret_ref, tenant).reveal().encode()
-        signature = self._sign(key, body.encode())
         space = kibana_space_id(ctx)
         rule_id = SreManager._scoped_id(ctx, spec.id)
-        connector_id = f"{rule_id}-webhook"[:128]
+        connector_id = f"{rule_id}-signal"[:128]
+        token = resolver.resolve(secret_ref, tenant).reveal()
         self._kibana.put_webhook_connector(space, connector_id, {
-            "name": f"dpe-incident-{spec.id}", "connector_type_id": ".webhook",
-            "config": {"url": dpe_base_url.rstrip("/") + WEBHOOK_PATH, "method": "post", "hasAuth": False,
-                       "headers": {"Content-Type": "application/json", "X-DPE-Registration": registration_id,
-                                   "X-DPE-Signature": signature}},
-            "secrets": {},
+            "name": f"dpe-alert-signal-{spec.id}", "connector_type_id": ".webhook",
+            "config": {"url": dpe_base_url.rstrip("/") + SIGNAL_PATH, "method": "post", "hasAuth": False,
+                       "headers": {"Content-Type": "application/json", REGISTRATION_HEADER: registration_id}},
+            "secrets": {"secretHeaders": {TOKEN_HEADER: token}},
         })
         rule = SreManager._rule_body(ctx, rule_id, spec)
-        rule["actions"] = [{"group": "custom_threshold.fired", "id": connector_id, "params": {"body": body},
+        rule["tags"] = [*rule["tags"], *([f"resource:{spec.resource_id}"] if spec.resource_id else []),
+                        *([f"environment:{environment_id}"] if environment_id else [])]
+        rule["actions"] = [{"group": "custom_threshold.fired", "id": connector_id,
+                            "params": {"body": signal_body(rule_id)},
+                            "frequency": {"summary": False, "notify_when": "onActionGroupChange"}},
+                           {"group": "recovered", "id": connector_id, "params": {"body": signal_body(rule_id)},
                             "frequency": {"summary": False, "notify_when": "onActionGroupChange"}}]
         self._kibana.put_alert_rule(space, rule_id, rule)
         sink = self._resources_for(ctx)
