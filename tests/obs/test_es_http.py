@@ -105,3 +105,56 @@ def test_api_and_scheduled_worker_build_the_alert_source_from_the_environment(mo
     assert isinstance(alert_signal.get_alert_source(), DegradedAlertSource)
     assert build_scheduled_tasks(InMemoryRepository()).alert_source is None
     alert_signal._environment_source.clear()
+# --- bundled mode: mode setting, CA bundle, key file ---------------------------------------------------------------
+def test_mode_setting_defaults_to_external_and_rejects_unknown_without_echo():
+    from dpe_obs.backend import elasticsearch_mode, validate_observability_settings
+    assert elasticsearch_mode({}) == "external"
+    assert elasticsearch_mode({"DPE_ELASTICSEARCH_MODE": " Bundled "}) == "bundled"
+    with pytest.raises(ValueError, match="DPE_ELASTICSEARCH_MODE") as err:
+        elasticsearch_mode({"DPE_ELASTICSEARCH_MODE": "sneaky-value"})
+    assert "sneaky-value" not in str(err.value)
+    with pytest.raises(ValueError, match="DPE_OBSERVABILITY_BACKEND"):
+        validate_observability_settings({"DPE_OBSERVABILITY_BACKEND": "grafana"})
+    validate_observability_settings({"DPE_ELASTICSEARCH_MODE": "bundled"})
+def test_ca_bundle_builds_a_verifying_context_and_no_bundle_uses_the_default(monkeypatch):
+    import ssl
+    seen = []
+    real = ssl.create_default_context
+    monkeypatch.setattr(es_http.ssl, "create_default_context", lambda **kw: seen.append(kw) or real())
+    assert es_http._opener_for({}) is es_http._OPENER
+    opener = es_http._opener_for({"DPE_ELASTICSEARCH_CA_BUNDLE": "/etc/dpe/ca.pem"})
+    assert seen == [{"cafile": "/etc/dpe/ca.pem"}] and opener is not es_http._OPENER
+    assert any(isinstance(h, es_http._NoRedirect) for h in opener.handlers)
+def test_missing_ca_bundle_file_fails_the_call_not_the_check(tmp_path):
+    env = {**ENV, "DPE_ELASTICSEARCH_CA_BUNDLE": str(tmp_path / "missing.pem")}
+    with pytest.raises(OSError):
+        HttpElasticsearch("https://es.example.invalid:9200", env).info()
+def test_api_key_comes_from_the_file_when_the_variable_is_empty(opener, tmp_path):
+    key_file = tmp_path / "key"
+    key_file.write_text("file-key-value-777\n")
+    env = {"DPE_ELASTICSEARCH_URL": "https://es.example.invalid:9200", "DPE_ELASTICSEARCH_API_KEY_ENV": "MY_KEY",
+           "MY_KEY": "", "DPE_ELASTICSEARCH_API_KEY_FILE": str(key_file)}
+    HttpElasticsearch("https://es.example.invalid:9200", env).info()
+    assert opener.calls[0][1]["Authorization"] == "ApiKey file-key-value-777"
+    HttpElasticsearch("https://es.example.invalid:9200", {**env, "MY_KEY": "env-key"}).info()
+    assert opener.calls[1][1]["Authorization"] == "ApiKey env-key"  # the variable wins
+    HttpElasticsearch("https://es.example.invalid:9200", {**env, "DPE_ELASTICSEARCH_API_KEY_FILE": "/nonexistent"}).info()
+    assert "Authorization" not in opener.calls[2][1]
+def test_collector_requires_https_with_an_api_key_unless_dev_mode():
+    from dpe.tenancy import Role, TenantContext, TenantStatus
+    from dpe_obs.collector import render_elasticsearch_collector_config
+    from dpe_store.models import SecretRef
+    tenant = "aaaaaaaa-0000-4000-8000-000000000001"
+    ctx = TenantContext(tenant_id=tenant, user_id="u1", role=Role.admin, tenant_status=TenantStatus.active)
+    ref = SecretRef(backend="aws-secretsmanager", name=f"dpe/tenants/{tenant}/es-key", scope=tenant)
+    with pytest.raises(ValueError, match="https"):
+        render_elasticsearch_collector_config(ctx, "p", "e", "c", "http://es.example.com:9200", ref, environ={})
+    text = render_elasticsearch_collector_config(ctx, "p", "e", "c", "http://es.local:9200", ref,
+                                                 environ={"DPE_DEV_MODE": "true"})
+    assert "http://es.local:9200" in text and "tls:" not in text
+    text = render_elasticsearch_collector_config(ctx, "p", "e", "c", "https://es.example.com:9200", ref,
+                                                 ca_file="/etc/dpe/ca.pem", environ={})
+    assert "ca_file: \"/etc/dpe/ca.pem\"" in text and "${env:DPE_ES_API_KEY}" in text
+    with pytest.raises(ValueError, match="ca_file"):
+        render_elasticsearch_collector_config(ctx, "p", "e", "c", "https://es.example.com", ref,
+                                              ca_file="relative\nx: y", environ={})

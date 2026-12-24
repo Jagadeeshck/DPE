@@ -8,9 +8,9 @@ from dpe_api.incidents import alert_signal
 from dpe_api.incidents.alert_signal import get_alert_source
 from dpe_obs.alerts import DegradedAlertSource, KibanaAlertSource, build_alert_search
 from dpe_obs.es_backend import ElasticsearchBackend
+from dpe_obs.signal_token import signal_token_ref
 from dpe_obs.sre.management import AlertRuleSpec
 from dpe_obs.version import evaluate_versions
-from dpe_store.models import SecretRef
 from dpe_worker.scheduled_main import alert_poll_interval, build_scheduled_tasks
 from incident_helpers import BACKEND, admin_ctx, register
 OK = evaluate_versions("9.6.0", "9.6.0")
@@ -52,8 +52,8 @@ def install_rule(world, tenant: str = "a", spec_id: str = "cpu-high"):
     kibana = _Kibana()
     repo = world.repo
     backend = ElasticsearchBackend(_Es(), kibana, lambda c: repo.for_tenant(c).platform_resources)
-    ref = SecretRef(backend=BACKEND, name=f"dpe/tenants/{world.tenant_ids[tenant]}/dataobs-hook",
-                    scope=world.tenant_ids[tenant])
+    ref = signal_token_ref(world.tenant_ids[tenant], {})
+    world.backend.add(ref.name)  # the separate signal token, not the registration (HMAC) secret
     spec = AlertRuleSpec(id=spec_id, name="CPU saturation", metric="cpu", threshold=90, severity="high")
     backend.ensure_incident_rule(admin_ctx(world, tenant), spec, "https://dpe.example.com", reg, ref,
                                  SecretResolver({BACKEND: world.backend}))
@@ -99,6 +99,33 @@ def test_bad_or_missing_token_is_401_audited_and_pulls_nothing(world, es) -> Non
     assert es.calls == [] and incidents(world, "a") == []
     events = audit(world, "a", "security.webhook_signature_invalid")
     assert len(events) == 1 and events[0].metadata == {}
+def test_registration_hmac_secret_is_not_accepted_as_the_signal_token(world, es) -> None:
+    headers, body = install_rule(world)
+    registration_secret = world.backend.values[f"dpe/tenants/{world.tenant_ids['a']}/dataobs-hook"]
+    token = headers["X-DPE-Token"]
+    assert registration_secret != token
+    es.docs = [alert_doc(world, "a", "cpu-high", "u-1")]
+    assert signal(world, {**headers, "X-DPE-Token": registration_secret}, body).status_code == 401
+    assert es.calls == [] and incidents(world, "a") == []
+    assert len(audit(world, "a", "security.webhook_signature_invalid")) == 1
+    assert signal(world, headers, body).status_code == 202
+
+
+def test_signal_token_ref_settings() -> None:
+    ref = signal_token_ref("tenant-1", {})
+    assert (ref.backend, ref.name, ref.scope) == ("aws-secretsmanager", "dpe/tenants/tenant-1/kibana-signal-token",
+                                                  "tenant-1")
+    with pytest.raises(ValueError):  # env backend only in dev mode
+        signal_token_ref("tenant-1", {"DPE_KIBANA_SIGNAL_SECRET_BACKEND": "env"})
+    dev = signal_token_ref("tenant-1", {"DPE_KIBANA_SIGNAL_SECRET_BACKEND": "env", "DPE_DEV_MODE": "true",
+                                        "DPE_KIBANA_SIGNAL_SECRET_TEMPLATE": "SIGNAL_{tenant_id}"})
+    assert dev.name == "SIGNAL_tenant-1"
+    with pytest.raises(ValueError):  # a name outside the tenant namespace
+        signal_token_ref("tenant-1", {"DPE_KIBANA_SIGNAL_SECRET_TEMPLATE": "dpe/tenants/other/{tenant_id}"})
+    with pytest.raises(ValueError):
+        signal_token_ref("tenant-1", {"DPE_KIBANA_SIGNAL_SECRET_TEMPLATE": "no-placeholder"})
+
+
 def test_other_tenants_registration_or_rule_cannot_be_used(world, es) -> None:
     headers, body = install_rule(world, "a")
     headers_b, _ = install_rule(world, "b")

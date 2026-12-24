@@ -1,6 +1,6 @@
 # Observability Gateway Contract
 
-- **Version:** 1.2.0
+- **Version:** 1.4.0
 - **Producer:** WS7 (`src/dpe_obs/`)
 - **Consumers:** WS1 (API routes, incident intake), WS8 (agents, read only), WS9 (through REST), WS11 (connector telemetry)
 - **Requirements:** 11, 12, 13, 20, 16.7
@@ -66,7 +66,7 @@ See `README.md` common rules. Additionally:
 - Catch-up: the scheduled worker pulls every active tenant's alerts every `DPE_ALERT_POLL_SECONDS` (default 300, minimum 30) when an alert source is wired, so a lost signal does not lose an incident. The DataObs path `POST /v1/hooks/dataobs/incidents` (HMAC-signed incident body) is unchanged for later.
 - `ObservabilityBackend` protocol: `register_resources(ctx, project_id, environment, resources) -> RegistrationResult`. `DataObsRegistrationClient` and `ElasticsearchBackend` implement it.
 - Wiring (since 1.3.0): `dpe_obs.backend.build_backend` picks `ElasticsearchBackend` or `DataObsRegistrationClient` from the setting. `dpe_obs.es_http` holds the HTTP adapters (`HttpElasticsearch`, `HttpKibana`): one fixed call per protocol method, no generic request, API key read from the variable named by `DPE_ELASTICSEARCH_API_KEY_ENV`, no redirects, no response body in errors. `DPE_ELASTICSEARCH_URL` and `DPE_KIBANA_URL` must be https unless `DPE_DEV_MODE=true`; otherwise the status route reports `degraded` and nothing is sent. The API (`get_alert_source`) and the scheduled worker (`build_scheduled_tasks`) build a `KibanaAlertSource` from the environment when the backend is `elasticsearch`. `python -m dpe_obs.setup_cli --tenant-id <id>` runs `setup_tenant`. Not yet wired (follow-up): calling `register_resources` or `setup_tenant` automatically after an apply, and a CLI for `ensure_incident_rule`.
-- Status: `GET /v1/observability/status` returns `{backend, version, status, capabilities}` (REST API 1.5.0).
+- Status: `GET /v1/observability/status` returns `{backend, version, status, capabilities, mode, pilot_only, license, capability_reasons, reason}` (REST API 1.10.0). `mode` is `DPE_ELASTICSEARCH_MODE` (`external` default, `bundled` ships Elasticsearch and Kibana with DPE for the pilot). `alerting`, `slo` and `anomaly` need the 9.6 gate and an active trial, platinum or enterprise license (`dpe_obs.license`).
 
 ## Change log
 
@@ -74,3 +74,4 @@ See `README.md` common rules. Additionally:
 - 1.1.0 (additive): Elasticsearch-direct backend, `DPE_OBSERVABILITY_BACKEND`, `ObservabilityBackend` protocol, tenant setup and Kibana alert-rule incident source, status document.
 - 1.2.0 (additive): the Kibana incident source is "signal, then verify by pull" (`POST /v1/hooks/kibana/alerts`, `KibanaAlertSource`, one incident per Kibana alert, catch-up poll). It replaces the 1.1.0 fixed signed body per rule, which was never released.
 - 1.3.0 (additive): HTTP adapters, `build_backend`, https requirement for the Elasticsearch and Kibana URLs, alert source wiring in the API and the scheduled worker, `dpe_obs.setup_cli`.
+- 1.4.0 (additive): `DPE_ELASTICSEARCH_MODE`, `DPE_ELASTICSEARCH_CA_BUNDLE`, `DPE_ELASTICSEARCH_API_KEY_FILE`, license detection and license-aware capabilities in the status document, a separate Kibana signal token (`DPE_KIBANA_SIGNAL_SECRET_*`), `dpe_obs.post_apply` (registers resources and creates the default rules after a successful apply), `dpe_obs.license_cli`, `setup_cli --rules`. The collector renderer requires https for the Elasticsearch endpoint unless `DPE_DEV_MODE=true`.

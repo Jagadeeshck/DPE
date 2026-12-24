@@ -51,6 +51,10 @@ exporters:
   elasticsearch:
     endpoints: [{{ elasticsearch_endpoint | tojson }}]
     api_key: "${env:{{ elasticsearch_api_key_env }}}"
+{% if elasticsearch_ca_file is defined and elasticsearch_ca_file %}
+    tls:
+      ca_file: {{ elasticsearch_ca_file | tojson }}
+{% endif %}
     logs_index: {{ ('dataobs-' ~ dataobs_tenant ~ '-logs-default') | tojson }}
     metrics_index: {{ ('dataobs-' ~ dataobs_tenant ~ '-metrics-default') | tojson }}
     traces_index: {{ ('dataobs-' ~ dataobs_tenant ~ '-traces-default') | tojson }}

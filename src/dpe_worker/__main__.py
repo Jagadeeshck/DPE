@@ -18,6 +18,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 from dpe.secrets import TENANT_NAME_PREFIXES, AwsSecretsManagerBackend, SecretResolver
 from dpe.tenancy import ActorType, Role, TenantContext
+from dpe_obs.backend import validate_observability_settings
 from dpe_providers import default_registry
 from dpe_providers.registry import ProviderRegistry
 from dpe_state import BackendDeps, ModePolicy, build_backend, tenant_is_poc
@@ -122,8 +123,33 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
                                 policy, queue, settings.work_root, terraform_bin=settings.terraform_bin,
                                 terraform_root=settings.terraform_root, identity_verifier=identity)
     worker = Worker(queue, repository, runner, worker_id=settings.worker_id, secrets=resolver, scheduled=composite,
-                    idle_sleep=settings.poll_seconds, governance=governance)
+                    idle_sleep=settings.poll_seconds, governance=governance,
+                    observability=build_observability(resolver, repository, settings.dev_mode))
     return WorkerParts(worker, queue, repository, resolver, verification, composite)
+
+
+def build_observability(resolver: SecretResolver, repository: Any, dev_mode: bool,
+                        environ: Mapping[str, str] | None = None) -> Any:
+    """The post-apply provisioner for the Elasticsearch backend, or ``None`` (with one warning) when the backend is
+    not Elasticsearch, the Elasticsearch and Kibana URLs are not usable, or ``DPE_PUBLIC_URL`` is unset or not https
+    (outside dev mode)."""
+    from dpe_obs.backend import build_backend, observability_backend
+    from dpe_obs.es_backend import ElasticsearchBackend
+    from dpe_obs.post_apply import PUBLIC_URL_ENV, ObservabilityProvisioner
+    env = os.environ if environ is None else environ
+    if observability_backend(env) != "elasticsearch":
+        return None
+    public_url = env.get(PUBLIC_URL_ENV, "").strip()
+    if not (public_url.startswith("https://") or (dev_mode and public_url.startswith("http://"))):
+        logger.warning("%s is not set to an https URL; default alert rules will not be created after apply",
+                       PUBLIC_URL_ENV)
+        return None
+    backend = build_backend(env, resources_for=lambda c: repository.for_tenant(c).platform_resources)
+    if not isinstance(backend, ElasticsearchBackend):
+        logger.warning("Elasticsearch and Kibana URLs are not set or not https; observability setup after apply "
+                       "is off")
+        return None
+    return ObservabilityProvisioner(backend, resolver, env)
 
 
 def _stop_on_signals(stop: threading.Event) -> Callable[[], None]:
@@ -151,6 +177,11 @@ def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = N
         return EXIT_USAGE
     except SettingsError as exc:
         print(f"dpe_worker: invalid setting {exc.variable}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        validate_observability_settings(os.environ if env is None else env)
+    except ValueError as exc:
+        print(f"dpe_worker: {exc}", file=sys.stderr)
         return EXIT_USAGE
     logging.basicConfig(level=logging.INFO)
     parts = build(settings)

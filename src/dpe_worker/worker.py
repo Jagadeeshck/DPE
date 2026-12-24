@@ -35,6 +35,12 @@ class ScheduledTick(Protocol):
     def maybe_tick(self) -> object: ...
 
 
+class PostApplyObservability(Protocol):
+    """``dpe_obs.post_apply.ObservabilityProvisioner`` as the worker uses it. Must not raise."""
+
+    def after_apply(self, ctx: TenantContext, run: DeploymentRun, tenant_repo: TenantRepository) -> bool: ...
+
+
 class JobRunner(Protocol):
     def run(self, job: Job, ctx: TenantContext, secrets: SecretResolver) -> JobResult: ...
 
@@ -48,7 +54,8 @@ class Worker:
                  stale_after: float = 60.0, secrets: SecretResolver | None = None, idle_sleep: float = 1.0,
                  redactor: Redactor | None = None, scheduled: ScheduledTick | None = None,
                  telemetry: Telemetry | None = None, run_telemetry: RunTelemetry | None = None,
-                 governance: GovernanceFactory | None = None) -> None:
+                 governance: GovernanceFactory | None = None,
+                 observability: PostApplyObservability | None = None) -> None:
         self.queue = queue
         self.repository = repository
         self.runner = runner
@@ -63,6 +70,7 @@ class Worker:
         self._redactor = redactor or Redactor()
         self._scheduled = scheduled
         self._governance = governance
+        self._observability = observability
         self.scheduled_failures = 0
         self._telemetry = telemetry
         self._run_telemetry = run_telemetry or RunTelemetry()
@@ -188,6 +196,15 @@ class Worker:
         except Exception as exc:  # noqa: BLE001 - governance bookkeeping must never fail the job
             logger.error("governance finalize failed: %s", self._redactor.scrub_text(type(exc).__name__))
 
+    def _observe_after_apply(self, job: Job, tenant_repo: TenantRepository, run: DeploymentRun) -> None:
+        """Register resources and create the default alert rules after a successful apply. Never fails the job."""
+        if self._observability is None or job.action != RunAction.apply.value:
+            return
+        try:
+            self._observability.after_apply(job_context(job), run, tenant_repo)
+        except Exception as exc:  # noqa: BLE001 - observability setup must never fail the run
+            logger.error("observability after apply failed: %s", self._redactor.scrub_text(type(exc).__name__))
+
     def _emit(self, job: Job, run: DeploymentRun, from_state: RunStatus, to_state: RunStatus) -> None:
         """One run-state transition event through the existing ``RunTelemetry`` (it never raises)."""
         self._run_telemetry.record_transition(job_context(job), run.id, run.project_id, run.environment_id,
@@ -218,6 +235,7 @@ class Worker:
             self._outcome = "succeeded"
             self._emit(job, run, RunStatus.running, RunStatus.succeeded)
             self.queue.complete(job.id, JobStatus.succeeded)
+            self._observe_after_apply(job, tenant_repo, run)
             return
         code = result.error_code or INTERNAL_ERROR
         if result.change_started and result.retryable:

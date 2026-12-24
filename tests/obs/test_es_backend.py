@@ -7,6 +7,7 @@ from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_obs.backend import observability_backend, status_document
 from dpe_obs.collector import render_collector_config, render_elasticsearch_collector_config
 from dpe_obs.es_backend import ElasticsearchBackend
+from dpe_obs.license import LicenseStatus
 from dpe_obs.query import KINDS
 from dpe_obs.registration import ResourceRegistration
 from dpe_obs.sre.management import AlertRuleSpec
@@ -59,16 +60,20 @@ def test_backend_setting_defaults_to_elasticsearch_and_rejects_unknown():
     with pytest.raises(ValueError):
         observability_backend({"DPE_OBSERVABILITY_BACKEND": "grafana"})
 def test_status_document_elasticsearch_has_no_quality_lineage_pipelines():
-    doc = status_document("elasticsearch", evaluate_versions("9.6.0", "9.6.1"))
+    trial = LicenseStatus(type="trial", status="active", expires_at="2030-01-01T00:00:00Z")
+    doc = status_document("elasticsearch", evaluate_versions("9.6.0", "9.6.1"), trial)
     assert doc == {"backend": "elasticsearch", "version": "9.6.0", "status": "ok",
                    "capabilities": {"quality": False, "lineage": False, "pipelines": False, "slo": True,
-                                    "alerting": True, "anomaly": True}}
+                                    "alerting": True, "anomaly": True},
+                   "mode": "external", "pilot_only": False, "capability_reasons": {}, "reason": None,
+                   "license": {"type": "trial", "status": "active", "expires_at": "2030-01-01T00:00:00Z"}}
 def test_status_document_gates_everything_below_96():
     doc = status_document("dataobs", evaluate_versions("9.5.2", "9.6.0"))
     assert doc["status"] == "unsupported_version" and doc["version"] == "9.5.2"
     assert not any(doc["capabilities"].values())
 def test_status_document_dataobs_enables_all_when_ok():
-    assert all(status_document("dataobs", evaluate_versions("9.6.0", "9.6.0"))["capabilities"].values())
+    trial = LicenseStatus(type="trial", status="active")
+    assert all(status_document("dataobs", evaluate_versions("9.6.0", "9.6.0"), trial)["capabilities"].values())
 # --- tenant setup ----------------------------------------------------------------------------------------------
 def test_setup_creates_templates_streams_space_roles_and_records_resources():
     backend, es, kibana, repo = make()

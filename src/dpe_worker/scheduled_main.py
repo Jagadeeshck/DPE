@@ -20,6 +20,7 @@ from dpe_api.access.policy import DenyExternalWrite, ExternalWritePolicy
 from dpe_api.access.service import AccessService
 from dpe_api.governance.deps import build_governance_for_job
 from dpe_obs.alerts import alert_source_from_environment
+from dpe_obs.backend import validate_observability_settings
 from dpe_api.incidents.notify import NoopSender, NotificationSender, NotificationService
 from dpe_worker.queue import Clock, utcnow
 from dpe_worker.scheduled import DEFAULT_ALERT_POLL_INTERVAL, DEFAULT_INTERVAL, ScheduledTasks
@@ -74,6 +75,10 @@ def run_forever(tasks: ScheduledTasks, stop: threading.Event, poll_seconds: floa
 
 def main() -> None:
     from dpe_store.postgres import PostgresRepository
+    try:
+        validate_observability_settings()
+    except ValueError as exc:
+        raise SystemExit(f"dpe_scheduled_worker: {exc}") from None
 
     try:
         url = resolve_database_url()

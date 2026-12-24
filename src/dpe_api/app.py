@@ -42,6 +42,7 @@ from dpe_api.routes_observability import router as observability_router
 from dpe_api.routes_v1 import router as v1_router
 from dpe_api.store import InMemoryStore
 from dpe_api.telemetry import install_telemetry
+from dpe_obs.backend import validate_observability_settings
 from dpe_store import ConflictError, StoreError, TenantSuspendedError
 
 
@@ -51,6 +52,7 @@ class PolicyEvaluateRequest(BaseModel):
 
 
 def create_app() -> FastAPI:
+    validate_observability_settings()  # a bad DPE_OBSERVABILITY_BACKEND or DPE_ELASTICSEARCH_MODE stops startup
     app = FastAPI(title="DPE API", version="0.1.0")
     app.add_middleware(LegacyDeprecationMiddleware)
     app.include_router(v1_router)

@@ -1,7 +1,8 @@
 """Kibana alert signal: "signal, then verify by pull" for the Elasticsearch observability backend.
 
 The Kibana webhook connector sends only ``{"rule_id": ...}`` with ``X-DPE-Registration`` and ``X-DPE-Token`` (the
-secret behind the tenant's DataObs registration SecretRef). The tenant comes from the registration. Nothing in the
+secret behind ``dpe_obs.signal_token.signal_token_ref``, a per-tenant secret that is not the DataObs HMAC registration
+secret). The registration id only finds the tenant. Nothing in the
 body is trusted beyond the rule id, which must carry the tenant prefix: on a valid signal DPE pulls that rule's alerts
 through the tenant-scoped ``AlertSource`` and creates incidents from what it reads. A replayed or forged signal can
 at most cause a harmless re-check. ``sync_alerts`` is also what the scheduled catch-up poll runs.
@@ -28,6 +29,7 @@ from dpe_api.incidents.webhook import (
 )
 from dpe_obs.alerts import DegradedAlertSource, KibanaAlert, alert_source_from_environment, valid_rule_id
 from dpe_obs.models import GatewayResult
+from dpe_obs.signal_token import signal_token_ref
 from dpe_store import StoreError
 from dpe_store.models import IncidentState
 logger = logging.getLogger(__name__)
@@ -131,7 +133,7 @@ async def kibana_alert_signal(request: Request, repo=Depends(get_repository),
         raise unauthorized()
     ctx = TenantContext(tenant.id, SIGNAL_ACTOR, Role.admin, tenant.status, ActorType.system)
     try:
-        expected = resolver.resolve(registration.secret_ref, tenant.id).reveal().encode()
+        expected = resolver.resolve(signal_token_ref(tenant.id), tenant.id).reveal().encode()
     except Exception:  # noqa: BLE001 - same response as a bad token
         raise unauthorized() from None
     tenant_repo = repo.for_tenant(ctx)
