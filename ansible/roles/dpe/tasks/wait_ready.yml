@@ -1,0 +1,10 @@
+---
+- name: Wait until /readyz answers 200 (a bad release fails the play)
+  ansible.builtin.uri:
+    url: "http://{{ dpe_api_bind }}:{{ dpe_api_port }}/readyz"
+    status_code: 200
+  register: dpe_readyz
+  until: dpe_readyz.status == 200
+  retries: 30
+  delay: 2
+  changed_when: false

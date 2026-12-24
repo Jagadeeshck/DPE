@@ -51,3 +51,5 @@
     name: "{{ item }}"
     state: restarted
   loop: "{{ dpe_services }}"
+- name: Wait for the API to be ready on the old release
+  ansible.builtin.include_tasks: wait_ready.yml

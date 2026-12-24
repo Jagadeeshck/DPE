@@ -26,11 +26,28 @@
     quiet: true
   when: dpe_action == 'install'
 
-- name: Refuse raw secrets in dpe_settings
+- name: Refuse credential-like setting names in dpe_settings
   ansible.builtin.assert:
     that: >-
-      (dpe_settings.keys() | select('match', '(?i).*(PASSWORD|SECRET|PRIVATE_KEY).*')
+      (dpe_settings.keys()
+      | select('match', '(?i).*(PASSWORD|PASSWD|SECRET|PRIVATE_KEY|KEY|TOKEN|USERS|CREDENTIAL).*')
       | reject('match', '(?i).*(_REF|_ARN|_ENV|_REGION)$') | list | length) == 0
-    fail_msg: "dpe_settings holds settings and secret references only. Names with PASSWORD, SECRET or PRIVATE_KEY must end in _REF, _ARN, _ENV or _REGION."
+    fail_msg: >-
+      dpe_settings holds settings and secret references only. Names with PASSWORD, SECRET, KEY, TOKEN, USERS or
+      CREDENTIAL must end in _REF, _ARN, _ENV or _REGION. Use OIDC instead of DPE_API_USERS.
     quiet: true
+  when: dpe_action == 'install'
+- name: Refuse credential-like values in dpe_settings
+  ansible.builtin.assert:
+    that:
+      - item.value | string is not match('(?is).*://[^/\s@]+:[^/\s@]+@.*')
+      - item.value | string is not match('(?is).*(AKIA|ASIA)[0-9A-Z]{16}.*')
+      - item.value | string is not match('(?is).*BEGIN [A-Z ]*PRIVATE KEY.*')
+      - item.value | string is not match('(?i)^(bearer|basic) .+')
+      - (item.key is not match('(?i).*_ENV$')) or (item.value | string is match('^[A-Za-z_][A-Za-z0-9_]*$'))
+    fail_msg: "The value of {{ item.key }} looks like a raw credential. Store a reference instead."
+    quiet: true
+  loop: "{{ dpe_settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
   when: dpe_action == 'install'

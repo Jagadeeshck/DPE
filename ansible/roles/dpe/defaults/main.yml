@@ -32,7 +32,7 @@ dpe_api_port: 8000
 dpe_database_url: ""
 
 # Settings written to /etc/dpe/dpe.env. Values are settings or secret references, never raw secrets.
-# Example: {DPE_OBSERVABILITY_BACKEND: elasticsearch, DPE_API_USERS: "..."}
+# Example: {DPE_OBSERVABILITY_BACKEND: elasticsearch, DPE_ELASTICSEARCH_API_KEY_ENV: DPE_ES_API_KEY}
 dpe_settings: {}
 
 # Nginx and TLS. The certificate and key must already exist on the host (issued by your CA).

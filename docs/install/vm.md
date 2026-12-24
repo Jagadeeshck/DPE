@@ -60,7 +60,16 @@ dpe_settings:
   DPE_AWS_SECRETS_READER_ROLE_ARN: arn:aws:iam::<account>:role/dpe-secrets-reader
 ```
 
-`dpe_settings` holds settings and secret references only. The role refuses names that contain `PASSWORD`, `SECRET` or `PRIVATE_KEY` unless they end in `_REF`, `_ARN`, `_ENV` or `_REGION`. The database URL is the one value that carries a credential. It goes to its own root-only file `/etc/dpe/database.env`, never to `dpe.env`. Use a database login with only the privileges DPE needs. The Terraform archive checksums are pinned in `dpe_iac_sha256`. To use OpenTofu, set `dpe_iac_name`, `dpe_iac_version`, `dpe_iac_url` and `dpe_iac_sha256`.
+`dpe_settings` holds settings and secret references only. The role refuses names that contain `PASSWORD`, `SECRET`, `KEY`, `TOKEN`, `USERS` or `CREDENTIAL` unless they end in `_REF`, `_ARN`, `_ENV` or `_REGION`, so `DPE_API_USERS` (static tokens) cannot be set here. Use OIDC. It also refuses values that look like credentials (URLs with a password, AWS access key ids, private key blocks, `Bearer` or `Basic` strings) and requires the value of an `*_ENV` setting to be an environment variable name. The database URL is the one value that carries a credential. It goes to its own root-only file `/etc/dpe/database.env` (mode 0600), never to `dpe.env`. This is a known exception to the references-only rule, because the API reads `DPE_DATABASE_URL` directly. Follow-up: support a secret reference or password file for the database connection (needs a change in `src/`, outside this workstream). Use a database login with only the privileges DPE needs. The Terraform archive checksums are pinned in `dpe_iac_sha256`. The amd64 and arm64 Terraform 1.9.8 checksums match the HashiCorp `SHA256SUMS` file. To use OpenTofu, the binary inside the archive is `tofu`, so set all four variables (take the checksums from the `tofu_<version>_SHA256SUMS` file of the release):
+```yaml
+dpe_iac_name: tofu
+dpe_iac_version: "1.8.5"
+dpe_iac_url: "https://github.com/opentofu/opentofu/releases/download/v{{ dpe_iac_version }}/tofu_{{ dpe_iac_version }}_linux_{{ dpe_iac_arch }}.zip"
+dpe_iac_sha256:
+  amd64: <sha256 of tofu_1.8.5_linux_amd64.zip>
+  arm64: <sha256 of tofu_1.8.5_linux_arm64.zip>
+```
+The role links the binary as `/usr/local/bin/terraform`, which is the name the worker calls.
 
 The full list of settings is in `.env.example`.
 
@@ -70,7 +79,7 @@ The full list of settings is in `.env.example`.
 ansible-playbook -i inventory.ini ansible/dpe.yml
 ```
 
-Order of the run: packages, users, Terraform binary, release directory and virtual environment, configuration files, Nginx, systemd units, **migrations** (one-shot `dpe-migrate`), symlink switch, service restart. If the migration fails, the symlink is not switched and the running services keep the old release.
+Order of the run: packages, users, Terraform binary, release directory and virtual environment, configuration files, Nginx, systemd units, **migrations** (one-shot `dpe-migrate`), symlink switch, service restart, then a wait for `/readyz` (the play fails if the new release is not ready). The role reloads systemd but does not restart any DPE service before the migration. If the migration fails, the symlink is not switched and the running services keep the old release.
 
 Check it:
 
@@ -122,3 +131,6 @@ sudo userdel dpe-api; sudo userdel dpe-worker; sudo userdel dpe-sched; sudo grou
 ## Smoke test
 
 `ansible/roles/dpe/molecule/default` installs the role into an Ubuntu 24.04 systemd container, checks that the three services and Nginx are active, that the migration succeeded, that `/readyz` returns 200 directly and through Nginx over TLS, then upgrades to a second release and rolls back. Run it with `molecule test` from `ansible/roles/dpe` (Docker required). CI runs it in the `vm-install-smoke` job.
+
+## Verification status
+The Molecule smoke test runs on Ubuntu 24.04 only. RHEL 9 and Ubuntu 22.04 are **unverified**. For RHEL 9 the role installs `python3.11`, `python3.11-pip` and `libselinux-python3`. Confirm the venv creation and the SELinux step on a RHEL 9 host before relying on it. Rollback also waits for `/readyz`.

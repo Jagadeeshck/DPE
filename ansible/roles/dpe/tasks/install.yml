@@ -129,3 +129,5 @@
     name: "{{ item }}"
     state: started
   loop: "{{ dpe_services + ['nginx'] }}"
+- name: Wait for the API to be ready on the new release
+  ansible.builtin.include_tasks: wait_ready.yml
