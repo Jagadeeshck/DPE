@@ -21,6 +21,11 @@ differences from the original spec is in
   `409 capability_unavailable`, and the console shows "arrives with DataObs".
 - SLO, alert rule and anomaly job writes to Kibana are tested against a fake HTTP server only, not a live Kibana 9.6. A failed write shows as `sync_failed` and the worker retries it. Cases are not built yet.
   Those writes answer `503 observability_unavailable`.
+- Night_Shift runs in the scheduled worker when `DPE_NIGHTSHIFT_ENABLED` is true and the tenant enables it. No runbook
+  executor ships with this release, so a queued runbook job fails with `runbook_executor_unavailable` and the incident
+  stays open for a person. Escalations use the notification channels subscribed to `incident.opened`. A triage
+  reservation left by a crashed process is not retried. A standing approval use spent before a failed enqueue is not
+  refunded.
 - Drift detection is not scheduled and its findings are not exposed. When it is wired, it records findings and never applies.
 - Legacy unversioned routes (for example `/projects`) remain for the default tenant with `Deprecation` headers. Use `/v1`.
 ## Credentials and accounts

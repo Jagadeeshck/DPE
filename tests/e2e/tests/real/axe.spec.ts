@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../lib/fixtures";
 import { resetBackend } from "../../lib/api";
 import { expectNoAxeViolations, signInToken, spaGo } from "../../lib/console";
 

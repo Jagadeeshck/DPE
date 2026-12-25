@@ -168,6 +168,35 @@ Product incidents raised by observability (alerts through the signed webhook) ap
 Analysis and remediation proposals there are suggestions. A remediation becomes a normal Blueprint change that goes
 through plan, approval and apply.
 
+## Night_Shift
+
+Night_Shift triages incidents outside business hours, queues low-risk runbooks under a standing approval, escalates
+everything else to the on-call user, and writes a handover report at the end of each shift.
+
+To turn it on:
+
+1. Set `DPE_NIGHTSHIFT_ENABLED=true` (and optionally `DPE_NIGHTSHIFT_TICK_SECONDS`, default 60) for the scheduled
+   worker and the worker (see the install guide of your mode). Restart both.
+2. Enable it per tenant in the tenant setting `night_shift`:
+   `{"enabled": true, "timezone": "Europe/Berlin", "business_start": "09:00", "business_end": "17:00", "business_days": [0, 1, 2, 3, 4]}`
+   (Monday is 0). A missing or disabled setting means off. An invalid value is counted as a Night_Shift error for that
+   tenant.
+3. Create an on-call schedule and a notification channel subscribed to `incident.opened`. Approvers create standing
+   approvals for the runbooks they allow.
+
+When nothing is triaged, check that:
+
+- the scheduled worker log has no `night shift failed for tenant <id>: <ExceptionType>` lines. An invalid
+  `night_shift` setting shows as `ValidationError` or `ZoneInfoNotFoundError`;
+- the current time is outside the tenant's business hours in its time zone;
+- the incident is `open` and has no triage record yet. Each incident is triaged once;
+- escalations reach a person: a missing channel adds the pending decision "notification failed, contact them
+  directly" to the handover.
+
+Runbook jobs appear as apply runs with the incident id. Without a configured runbook executor they fail with
+`runbook_executor_unavailable`. Handle the incident by hand. A job that fails with `standing_approval_invalid` had
+an approval that expired or changed scope before the worker picked it up.
+
 ## Secret rotation
 
 Rotate on a schedule (at least every 90 days), after any suspected exposure, and when a person with access leaves.

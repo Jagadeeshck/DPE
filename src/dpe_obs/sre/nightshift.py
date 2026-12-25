@@ -84,17 +84,42 @@ class NightShiftScheduler:
                 self.repo.set_shift_start(now)
             for incident in self.incidents.list():
                 if _state(incident) == "open" and self._triage_store().get(incident.id) is None:
-                    if self._triage(incident, now):
+                    if self._triage_safely(incident, now):
                         result.triaged.append(incident.id)
             return result
         start = self.repo.get_shift_start()
         if start is not None:
-            report = build_handover(start, now, self._triage_store().list(), self.incidents.list())
-            result.handover = self.repo.handover_reports.create(report)
+            # The id comes from the stored shift start, so two processes ending the same shift write one report.
+            report_id = f"shift-{start.isoformat()}"
+            existing = self.repo.handover_reports.get(report_id)
+            if existing is None:
+                report = build_handover(start, now, self._triage_store().list(), self.incidents.list())
+                existing = self.repo.handover_reports.create(report.model_copy(update={"id": report_id}))
+            result.handover = existing
             self.repo.set_shift_start(None)
         return result
 
     # -- one incident -----------------------------------------------------------------------------------------
+    def _triage_safely(self, incident: Any, now: datetime) -> bool:
+        """One incident must not stop the others. After an unexpected failure the reserved incident is completed
+        with a pending decision, so it is neither retried (no second enqueue) nor left reserved forever."""
+        try:
+            return self._triage(incident, now)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("night shift triage failed (%s) for incident %s", type(exc).__name__, incident.id)
+            try:
+                self._triage_store().create(
+                    TriageRecord(
+                        id=incident.id,
+                        triaged_at=now,
+                        summary="triage failed",
+                        pending_decisions=[f"incident {incident.id}: triage failed, review manually"],
+                    )
+                )
+            except Exception as inner:  # noqa: BLE001
+                logger.warning("night shift triage record failed (%s)", type(inner).__name__)
+            return False
+
     def _triage_store(self) -> Any:
         return self.triage if self.triage is not None else self.repo.triage
 
@@ -227,8 +252,8 @@ class NightShiftScheduler:
         return True
 
     def _analyze(self, incident: Any, now: datetime) -> list[dict[str, Any]]:
-        evidence = self._evidence(incident, now)
         try:
+            evidence = self._evidence(incident, now)
             task = self.analyzer.run(
                 "incident_analysis",
                 {"incident_id": incident.id, "title": incident.title, "evidence": evidence},

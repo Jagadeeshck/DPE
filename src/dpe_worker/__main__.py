@@ -117,14 +117,17 @@ def build_worker(settings: WorkerSettings, repository: Any = None, queue: Any = 
     ticks: list[Any] = [verification]
     if settings.run_scheduled:
         from dpe_worker.scheduled_main import build_scheduled_tasks
-        ticks.append(build_scheduled_tasks(repository, resolver, governance=governance))
+        ticks.append(build_scheduled_tasks(repository, resolver, governance=governance, queue=queue))
     else:
         from dpe_worker.scheduled import GovernanceCatchUp
         ticks.append(GovernanceCatchUp(repository, governance))
     composite = CompositeTick(*ticks)
-    runner = TerraformJobRunner(repository, registry, executor or SubprocessExecutor(), issuer, backend_factory,
-                                policy, queue, settings.work_root, terraform_bin=settings.terraform_bin,
-                                terraform_root=settings.terraform_root, identity_verifier=identity)
+    from dpe_worker.nightshift import RunbookDispatchRunner
+    # Runbook runs (Night_Shift) never reach Terraform: the wrapper hands them to a runbook executor.
+    runner = RunbookDispatchRunner(repository, TerraformJobRunner(
+        repository, registry, executor or SubprocessExecutor(), issuer, backend_factory, policy, queue,
+        settings.work_root, terraform_bin=settings.terraform_bin, terraform_root=settings.terraform_root,
+        identity_verifier=identity))
     worker = Worker(queue, repository, runner, worker_id=settings.worker_id, secrets=resolver, scheduled=composite,
                     idle_sleep=settings.poll_seconds, governance=governance,
                     observability=build_observability(resolver, repository, settings.dev_mode))

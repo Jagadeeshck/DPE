@@ -75,6 +75,13 @@ The role links the binary as `/usr/local/bin/terraform`, which is the name the w
 The full list of settings is in `.env.example`.
 Nginx accepts request bodies up to `dpe_nginx_max_body_size` (default 10m). It forwards `/v1`, `/projects`, `/health`, `/healthz` and `/readyz` to the API and serves the console for every other path. When a release adds a new top-level API prefix, update the location regex in `templates/nginx-dpe.conf.j2`, or that path returns the console page instead of the API. The worker runs Terraform with `HOME=/work`, `TF_PLUGIN_CACHE_DIR=/work/.plugin-cache` and `TF_DATA_DIR=/work/.terraform-data`, the only writable paths.
 
+### Night_Shift
+
+Night_Shift is off by default. Add `DPE_NIGHTSHIFT_ENABLED: "true"` and, optionally, `DPE_NIGHTSHIFT_TICK_SECONDS: "60"`
+(default 60, minimum 10) to `dpe_settings` and re-run the playbook. `dpe-scheduled-worker` triages and writes handover
+reports. `dpe-worker` runs the queued runbook jobs after checking the standing approval again. Each tenant opts in
+with the tenant setting `night_shift` (see [../operations/runbooks.md](../operations/runbooks.md#night_shift)).
+
 ## Install
 
 ```bash

@@ -48,8 +48,15 @@ audited.
 A standing approval is an advance approval for low-risk runbook actions, with an expiry and a maximum count. It is refused
 (`409 standing_approval_prohibited`) where the profile has `allow_standing_approvals` false. `POST /v1/standing-approvals` creates one. The
 scope needs environment ids, resource types and runbook ids, and the console form sends only environment ids, so create it
-through the API. Records are held in process memory in this release, and Night_Shift is not running. Plan on approving each
-change individually.
+through the API.
+
+Approvers and admins create them, for non-production environments whose profile allows them, with risk ceiling `low`,
+an expiry in the future and `max_uses` of at least 1. An empty scope list covers nothing. Records are stored in
+PostgreSQL. When an operator has turned Night_Shift on (`DPE_NIGHTSHIFT_ENABLED`) and the tenant has enabled it,
+each runbook job spends exactly one use, even with several scheduled workers. The worker checks the approval again
+(unexpired and in scope) before it runs the job. An incident without a covering approval is escalated to the on-call
+user and nothing runs. A spent use is not refunded if queuing the job fails. Expire or delete an approval to stop
+further use.
 
 ## Drift
 Drift detection code exists and never applies, but nothing schedules it in this release, and findings are not exposed.

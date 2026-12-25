@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../../lib/fixtures";
 import { expectNoAxeViolations, signInDemo, spaGo } from "../../lib/console";
 
 // axe on every main page, in both themes for the home page.

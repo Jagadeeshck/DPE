@@ -180,6 +180,48 @@ The scheduled worker also evaluates clearance and runs a catch-up poll (`DPE_ALE
 lost. Incidents can also arrive from the signed `POST /v1/hooks/dataobs/incidents` webhook when DataObs is the backend.
 Day-2 changes (`POST /v1/environments/{id}/day2-changes`) create the next Blueprint version and a plan run the same way.
 
+## Night_Shift
+
+The scheduled worker runs Night_Shift every `DPE_NIGHTSHIFT_TICK_SECONDS` when `DPE_NIGHTSHIFT_ENABLED` is true.
+Each tenant is handled separately, under a system TenantContext, with its own configuration from the tenant
+setting `night_shift` (business hours, days and time zone). A failure is logged by exception type, counted for that
+tenant, and does not stop the other tenants.
+
+```mermaid
+sequenceDiagram
+    participant S as Scheduled worker
+    participant P as PostgreSQL
+    participant G as Agents
+    participant E as Elasticsearch
+    participant N as Notification channels
+    participant W as Worker
+    S->>P: Tenants; settings night_shift (skip when absent or disabled)
+    Note over S: Outside the tenant's business hours only
+    S->>P: Record shift start (first tick of the shift)
+    S->>P: Reserve the open incident (one winner across processes)
+    S->>E: Evidence through the tenant-scoped gateway
+    S->>G: incident_analysis agent (read and generate only)
+    S->>S: Runbook for the cause, resource to environment, profile allows standing approvals
+    alt Covering standing approval
+        S->>P: Consume one use (conditional UPDATE, one winner)
+        S->>P: Run (apply, incident id, runbook marker) and a normal job
+        W->>P: Claim the job
+        W->>P: Re-check: tenant active, approval spent, unexpired, scope covers the run
+        W->>W: Runbook executor (never Terraform, never an agent)
+        W->>P: Run succeeded or failed
+    else No approval, no runbook, suspended tenant or enqueue failure
+        S->>N: Notify the on-call user (event incident.opened, kind nightshift)
+        Note over S: Nothing is queued or executed
+    end
+    S->>P: Complete the triage record, audit nightshift.* events
+    Note over S: First tick inside business hours
+    S->>P: Handover report with id shift-<start>, written once
+```
+
+A suspended tenant is triaged and escalated with reason `tenant_suspended`. No runbook is queued and no approval use
+is spent. If the analysis or the gateway fails, the incident is escalated. Any other failure after the reservation
+completes the triage record with a pending decision, so the incident is never queued twice.
+
 ## Snowflake access request
 
 ```mermaid

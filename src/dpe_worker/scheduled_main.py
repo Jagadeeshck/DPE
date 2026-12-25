@@ -27,6 +27,7 @@ from dpe_obs.sre.management import SreManager
 from dpe_obs.sre.sync import SreSync
 from dpe_api.incidents.notify import NoopSender, NotificationSender, NotificationService
 from dpe_worker.queue import Clock, utcnow
+from dpe_worker.settings import SettingsError, _flag
 from dpe_worker.scheduled import DEFAULT_ALERT_POLL_INTERVAL, DEFAULT_INTERVAL, ScheduledTasks
 
 logger = logging.getLogger(__name__)
@@ -52,8 +53,10 @@ def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = Non
                           provider: ConnectorProvider | None = None, write_policy: ExternalWritePolicy | None = None,
                           sender: NotificationSender | None = None, observation: Any = None, clock: Clock = utcnow,
                           interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None,
-                          governance: Any = None, sre_sync: Any = None) -> ScheduledTasks:
-    """Wire ``AccessService`` (provider, resolver, redactor, write policy, notifier) into ``ScheduledTasks``."""
+                          governance: Any = None, sre_sync: Any = None, nightshift: Any = None,
+                          queue: Any = None, environ: Any = None) -> ScheduledTasks:
+    """Wire ``AccessService`` (provider, resolver, redactor, write policy, notifier) into ``ScheduledTasks``.
+    Night_Shift is added when ``DPE_NIGHTSHIFT_ENABLED`` is true (it needs ``queue``) or ``nightshift`` is given."""
     resolver = resolver or SecretResolver({}, dev_mode=parse_dev_mode())
     redactor = Redactor()
     notifier = NotificationService(repository, resolver, redactor, sender or NoopSender())
@@ -65,8 +68,14 @@ def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = Non
         governance = governance_factory(repository, resolver)
     if sre_sync is None:
         sre_sync = sre_sync_from_environment(repository)
+    if nightshift is None and nightshift_enabled(environ):
+        if queue is None:
+            raise ValueError("DPE_NIGHTSHIFT_ENABLED needs a job queue")
+        from dpe_worker.nightshift import build_nightshift
+        nightshift = build_nightshift(repository, queue, notifier, environ)
     return ScheduledTasks(repository, service, observation, clock=clock, interval=interval, alert_source=alert_source,
-                          alert_poll_interval=alert_poll_interval(), governance=governance, sre_sync=sre_sync)
+                          alert_poll_interval=alert_poll_interval(), governance=governance, sre_sync=sre_sync,
+                          nightshift=nightshift, nightshift_interval=nightshift_interval(environ))
 def alert_poll_interval(environ: Any = None) -> timedelta:
     """``DPE_ALERT_POLL_SECONDS`` (default 300, minimum 30): interval of the Kibana alert catch-up poll."""
     raw = (environ if environ is not None else os.environ).get("DPE_ALERT_POLL_SECONDS", "").strip()
@@ -75,6 +84,24 @@ def alert_poll_interval(environ: Any = None) -> timedelta:
     except ValueError:
         raise ValueError("DPE_ALERT_POLL_SECONDS must be an integer") from None
     return timedelta(seconds=max(seconds, 30))
+
+
+def nightshift_enabled(environ: Any = None) -> bool:
+    """``DPE_NIGHTSHIFT_ENABLED`` (true or false, default false): run Night_Shift in the scheduled worker."""
+    try:
+        return _flag(environ if environ is not None else os.environ, "DPE_NIGHTSHIFT_ENABLED", False)
+    except SettingsError:
+        raise ValueError("DPE_NIGHTSHIFT_ENABLED must be true or false") from None
+
+
+def nightshift_interval(environ: Any = None) -> timedelta:
+    """``DPE_NIGHTSHIFT_TICK_SECONDS`` (default 60, minimum 10): how often Night_Shift runs."""
+    raw = (environ if environ is not None else os.environ).get("DPE_NIGHTSHIFT_TICK_SECONDS", "").strip()
+    try:
+        seconds = int(raw) if raw else 60
+    except ValueError:
+        raise ValueError("DPE_NIGHTSHIFT_TICK_SECONDS must be an integer") from None
+    return timedelta(seconds=max(seconds, 10))
 
 
 def run_forever(tasks: ScheduledTasks, stop: threading.Event, poll_seconds: float = 1.0,
@@ -107,7 +134,13 @@ def main() -> None:
     stop = threading.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
-    run_forever(build_scheduled_tasks(PostgresRepository(url)), stop)
+    from dpe_worker.queue_pg import PostgresJobQueue
+    repository = PostgresRepository(url)
+    try:
+        tasks = build_scheduled_tasks(repository, queue=PostgresJobQueue(repository))
+    except ValueError as exc:
+        raise SystemExit(f"dpe_scheduled_worker: {exc}") from None
+    run_forever(tasks, stop)
 
 
 if __name__ == "__main__":

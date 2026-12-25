@@ -416,6 +416,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.13 SRE persistence and Kibana sync
     - SRE records in PostgreSQL (migration 0012, repository 1.11.0) shared by the API and the scheduled worker, atomic standing-approval use, `HttpKibana` SLO, rule and ML job writes and deletes, desired-state PUT with per-item `sync_failed` marks and worker retry, fail-closed capability gate on quality and lineage
     - _Requirements: 20, 22_
+  - [x] 22.14 Night_Shift scheduled wiring
+    - Night_Shift in the scheduled worker tick (`DPE_NIGHTSHIFT_ENABLED`, `DPE_NIGHTSHIFT_TICK_SECONDS`, tenant setting `night_shift`), runbook runs and jobs under a consumed standing approval re-verified by `RunbookDispatchRunner`, one handover per shift, exactly once across two scheduled workers on PostgreSQL, axe e2e teardown budget
+    - _Requirements: 20, 22_
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account
     - _Requirements: 5.2, 5.9_

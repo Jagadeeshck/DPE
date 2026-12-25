@@ -13,7 +13,7 @@ The `docker-compose.yml` at the repository root is for local development and is 
 | `dpe-api` | Control plane. Also runs the one-shot `migrations` service. |
 | `dpe-frontend` | Static console on unprivileged nginx (port 8080). Proxies `/api/` to the API. |
 | `dpe-worker` | Job worker with a pinned Terraform binary (checksum verified at build). |
-| `dpe-scheduled-worker` | Access grants, revokes, sweeps and incident clearance. |
+| `dpe-scheduled-worker` | Access grants, revokes, sweeps, incident clearance and, with `DPE_NIGHTSHIFT_ENABLED=true`, Night_Shift triage and handovers. |
 
 Tags are `<version>` and `<version>-<short git sha>`, for example `0.1.0-alpha.1` and `0.1.0-alpha.1-f94a9b241c5f`. `latest` is never used.
 Build and tag them with `scripts/build_images.sh` (set `REGISTRY=` and `PUSH=true` to publish). The images carry the
@@ -21,6 +21,14 @@ labels `org.opencontainers.image.vendor=KJC InfoTech Limited` and `org.openconta
 
 All containers run as a non-root user with a read-only root filesystem, all capabilities dropped and
 `no-new-privileges`. The worker writes only to the `dpe-work` volume and `/tmp`.
+
+### Night_Shift
+
+Night_Shift is off by default. To turn it on, set `DPE_NIGHTSHIFT_ENABLED=true` and, optionally,
+`DPE_NIGHTSHIFT_TICK_SECONDS` (default 60, minimum 10) in `.env`, then recreate the `scheduled-worker` and `worker`
+containers. The scheduled worker triages incidents and writes handover reports. It queues runbook actions as normal
+jobs, and the `worker` container runs them after checking the standing approval again. Each tenant opts in with
+the tenant setting `night_shift` (see [../operations/runbooks.md](../operations/runbooks.md#night_shift)).
 
 ## Requirements
 

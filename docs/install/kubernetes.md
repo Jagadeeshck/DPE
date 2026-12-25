@@ -55,6 +55,22 @@ The frontend uses `/nginx-health`. The workers use an exec probe on a heartbeat 
 | `serviceAccount.annotations` | For example a cloud role annotation for the worker's identity. |
 | `networkPolicy.*` | Ingress controller namespace labels, PostgreSQL CIDR and port. |
 
+### Night_Shift
+
+Night_Shift is off by default. Turn it on with `extraEnv` (the chart has no dedicated value):
+
+```yaml
+extraEnv:
+  - name: DPE_NIGHTSHIFT_ENABLED
+    value: "true"
+  - name: DPE_NIGHTSHIFT_TICK_SECONDS   # optional, default 60, minimum 10
+    value: "60"
+```
+
+The `scheduled-worker` triages and writes handover reports. The `worker` runs the queued runbook jobs after checking
+the standing approval again. Each tenant opts in with the tenant setting `night_shift`
+(see [../operations/runbooks.md](../operations/runbooks.md#night_shift)).
+
 ## Upgrade
 
 1. Back up the database.

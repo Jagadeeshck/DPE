@@ -697,8 +697,7 @@ def test_night_shift_audit_failure_after_reservation_never_enqueues_twice():
     rig = Rig()
     rig.grant(max_uses=5)
     scheduler = _failing_audit_scheduler(rig)
-    with pytest.raises(RuntimeError):
-        scheduler.tick(NIGHT)
+    assert scheduler.tick(NIGHT).triaged == []  # the failure is contained and the triage is completed for review
     assert len(rig.queue.jobs) == 1
     scheduler.tick(NIGHT + timedelta(minutes=5))
     assert len(rig.queue.jobs) == 1
@@ -717,12 +716,12 @@ def test_night_shift_reserves_in_the_store_before_enqueue_and_never_enqueues_twi
         return original(ctx, job)
     rig.queue.enqueue_runbook = enqueue
     scheduler = _failing_audit_scheduler(rig, triage=StoreTriage(rig.view.triage))
-    with pytest.raises(RuntimeError):
-        scheduler.tick(NIGHT)
+    scheduler.tick(NIGHT)
     assert [e.state if e else None for e in seen] == ["reserved"]  # reservation existed before the enqueue
     scheduler.tick(NIGHT + timedelta(minutes=5))
     assert len(rig.queue.jobs) == 1
-    assert rig.view.triage.get(rig.incident.id).state == "reserved"
+    entry = rig.view.triage.get(rig.incident.id)
+    assert entry.state == "done" and any("review manually" in d for d in entry.pending_decisions)
     healthy = rig.scheduler()
     healthy.triage = StoreTriage(rig.view.triage)
     assert healthy.tick(NIGHT + timedelta(minutes=10)).triaged == []
@@ -737,3 +736,53 @@ def test_night_shift_second_scheduler_cannot_take_a_reserved_incident():
     scheduler = rig.scheduler()
     scheduler.triage = store
     assert scheduler.tick(NIGHT).triaged == [] and rig.queue.jobs == []
+
+
+class RaisingGateway:
+    def metrics(self, ctx, query):
+        raise RuntimeError("gateway down password=hunter2 api_key=abc123SECRET")
+
+
+def test_a_gateway_failure_escalates_and_leaves_no_reserved_incident():
+    rig = Rig()
+    rig.grant()
+    rig.gateway = RaisingGateway()
+    result = rig.scheduler().tick(NIGHT)
+    assert result.triaged == [rig.incident.id]
+    record = rig.sre.for_tenant(rig.ctx).triage.get(rig.incident.id)
+    assert record is not None and record.summary != "reserved" and record.pending_decisions
+    assert rig.queue.jobs == [] and "nightshift.escalated" in rig.actions()
+
+
+def test_an_unexpected_failure_after_reservation_completes_the_triage_and_continues(caplog):
+    caplog.set_level(logging.WARNING)
+    rig = Rig()
+    second = rig.view.incidents.create("high", "Second", "kafka-1")
+    scheduler = rig.scheduler()
+    original = scheduler.audit.append
+
+    def flaky(action, resource_type, resource_id, metadata):
+        if action == "nightshift.triage" and resource_id == rig.incident.id:
+            raise RuntimeError("audit down password=hunter2")
+        return original(action, resource_type, resource_id, metadata)
+
+    scheduler.audit.append = flaky
+    result = scheduler.tick(NIGHT)
+    assert result.triaged == [second.id]
+    record = rig.sre.for_tenant(rig.ctx).triage.get(rig.incident.id)
+    assert record is not None and any("review manually" in d for d in record.pending_decisions)
+    assert "hunter2" not in caplog.text and "RuntimeError" in caplog.text
+    assert scheduler.tick(NIGHT + timedelta(minutes=5)).triaged == []
+
+
+def test_the_end_of_shift_tick_writes_one_handover_report_even_when_run_twice():
+    rig = Rig()
+    rig.grant()
+    scheduler = rig.scheduler()
+    scheduler.tick(NIGHT)
+    first = scheduler.tick(DAY).handover
+    assert first is not None and first.id.startswith("shift-")
+    rig.sre_view.set_shift_start(NIGHT)  # a second process still sees the same stored shift start
+    second = scheduler.tick(DAY).handover
+    assert second.id == first.id
+    assert len(rig.sre.for_tenant(rig.ctx).handover_reports.list()) == 1

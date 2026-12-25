@@ -12,6 +12,11 @@ Per tenant, per tick:
   ``alert_poll_interval``, when an alert source is wired) pull Kibana alerts as a catch-up for lost webhook signals;
 * suspended tenant: only remove expired, unreviewed or revoke-requested permissions and audit the decision.
 
+Night_Shift: when a ``nightshift`` task set is given, every tenant that enabled it (tenant settings key ``night_shift``)
+is triaged outside its business hours and gets its handover at the end of the shift, every ``nightshift_interval``.
+It runs for suspended tenants too, which are only escalated: nothing is queued or executed. The step has its own
+error handling, so a failing tenant is counted and logged by exception type and never stops the others.
+
 Governance catch-up: when a ``governance`` factory is given, every tenant also gets ``GovernanceService.reconcile``
 (close change requests whose apply run ended, store evidence, retry ServiceNow updates, flag overdue break-glass
 tickets). It is idempotent. It also runs for suspended tenants because it is bookkeeping of work that was approved
@@ -49,6 +54,8 @@ class TenantTickResult:
     alerts_opened: int = 0
     reconciled: int = 0
     sre_retried: int = 0
+    nightshift_triaged: int = 0
+    nightshift_errors: int = 0
     error: str | None = None
 
 
@@ -61,7 +68,11 @@ class ScheduledTasks:
     def __init__(self, repository: Any, access: AccessService | None, observation: ObservationSource | None = None,
                  clock: Clock = utcnow, interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None,
                  alert_poll_interval: timedelta = DEFAULT_ALERT_POLL_INTERVAL,
-                 governance: Callable[[str], Any] | None = None, sre_sync: Any = None) -> None:
+                 governance: Callable[[str], Any] | None = None, sre_sync: Any = None,
+                 nightshift: Any = None, nightshift_interval: timedelta = DEFAULT_INTERVAL) -> None:
+        self.nightshift = nightshift
+        self.nightshift_interval = nightshift_interval
+        self._next_nightshift: datetime | None = None
         self.repository = repository
         self.sre_sync = sre_sync
         self.governance = governance
@@ -89,6 +100,10 @@ class ScheduledTasks:
         poll_alerts = self.alert_source is not None and (self._next_alert_poll is None or now >= self._next_alert_poll)
         if poll_alerts:
             self._next_alert_poll = now + self.alert_poll_interval
+        run_nightshift = self.nightshift is not None and (
+            self._next_nightshift is None or now >= self._next_nightshift)
+        if run_nightshift:
+            self._next_nightshift = now + self.nightshift_interval
         for tenant in self.repository.platform.tenants.list():
             outcome = TenantTickResult()
             result.tenants[tenant.id] = outcome
@@ -101,6 +116,14 @@ class ScheduledTasks:
             except Exception as exc:  # noqa: BLE001 - one tenant must not stop the others
                 outcome.error = type(exc).__name__
                 logger.warning("scheduled tasks failed for tenant %s: %s", tenant.id, type(exc).__name__)
+            if run_nightshift:
+                try:
+                    outcome.nightshift_triaged = self.nightshift.tick(
+                        tenant, system_ctx(tenant.id, tenant.status, WORKER_USER), now)
+                except Exception as exc:  # noqa: BLE001 - one tenant's Night_Shift must not stop the others
+                    outcome.nightshift_errors += 1
+                    outcome.error = outcome.error or type(exc).__name__
+                    logger.warning("night shift failed for tenant %s: %s", tenant.id, type(exc).__name__)
             try:
                 self._reconcile(tenant.id, outcome)
             except Exception as exc:  # noqa: BLE001 - a governance failure is retried on the next tick
