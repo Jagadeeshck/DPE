@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import threading
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 from types import SimpleNamespace
@@ -8,6 +10,7 @@ from hypothesis import given, settings, strategies as st
 
 from dpe.notice import notice
 from dpe.tenancy import Role, TenantContext
+from dpe_obs.sre.persistent import RepositorySre
 from dpe_obs.sre import (
     Alert,
     AlertCorrelator,
@@ -238,6 +241,94 @@ def test_property_40_standing_approval_scope(data):
         assert approval_id is None and reason
 
 
+# Property 40 on the persistent store: the scope check and the use count hold when approvals are read from and spent in
+# the repository (in memory and, when DPE_TEST_DATABASE_URL is set, PostgreSQL), also under concurrent use.
+_PG: dict = {}
+def _stores():
+    """Fresh tenant on each available backend: ``(repository, ctx)`` pairs."""
+    from dpe_store import InMemoryRepository
+    repos = [InMemoryRepository()]
+    url = os.environ.get("DPE_TEST_DATABASE_URL")
+    if url:
+        if "repo" not in _PG:
+            from dpe_store.migrate import upgrade
+            from dpe_store.postgres import PostgresRepository
+            upgrade(url)
+            _PG["repo"] = PostgresRepository(url)
+        repos.append(_PG["repo"])
+    out = []
+    for repo in repos:
+        tenant = repo.platform.tenants.create("p40")
+        out.append((repo, TenantContext(tenant_id=tenant.id, user_id="u1", role=Role.admin)))
+    return out
+@st.composite
+def stored_approvals_and_action(draw):
+    approvals = [
+        dict(
+            scope=StandingScope(
+                environment_ids=draw(st.lists(st.sampled_from(ENVS), max_size=3)),
+                resource_types=draw(st.lists(st.sampled_from(TYPES), max_size=2)),
+                runbook_ids=draw(st.lists(st.sampled_from(BOOKS), max_size=2)),
+            ),
+            risk_ceiling=draw(st.sampled_from(RISKS)),
+            expires_at=minutes(draw(st.integers(-60, 60))),
+            max_uses=draw(st.integers(1, 3)),
+        )
+        for _ in range(draw(st.integers(0, 4)))
+    ]
+    action = RunbookAction(
+        environment_id=draw(st.sampled_from(ENVS)),
+        resource_type=draw(st.sampled_from(TYPES)),
+        runbook_id=draw(st.sampled_from(BOOKS)),
+        risk=draw(st.sampled_from(RISKS)),
+    )
+    return approvals, action, draw(st.integers(1, 8))
+@settings(max_examples=100, deadline=None)
+@given(data=stored_approvals_and_action())
+def test_property_40_standing_approval_scope_on_the_persistent_store(data):
+    # Feature: dpe-multitenant-platform, Property 40: Standing approval scope
+    specs, action, attempts = data
+    order = {"low": 0, "medium": 1, "high": 2}
+    for repo, ctx in _stores():
+        sre = RepositorySre(repo).for_tenant(ctx)
+        ids = [sre.standing_approvals.create(StandingApproval(created_by="u1", **spec)).id for spec in specs]
+        spent: dict[str, int] = {i: 0 for i in ids}
+        for _ in range(attempts):
+            decision = authorize_runbook_action(action, sre.standing_approvals.list(), True, BASE)
+            if not decision.executed:
+                break
+            chosen = sre.standing_approvals.get(decision.approval_id)
+            spec = specs[ids.index(decision.approval_id)]
+            assert action.environment_id in chosen.scope.environment_ids and spec["expires_at"] > BASE
+            assert order[chosen.risk_ceiling] >= order[action.risk]
+            consumed = sre.standing_approvals.consume(decision.approval_id, BASE)
+            assert consumed is not None and consumed.uses == spent[decision.approval_id] + 1
+            spent[decision.approval_id] += 1
+        for approval_id, count in spent.items():
+            stored = sre.standing_approvals.get(approval_id)
+            assert stored.uses == count <= stored.max_uses
+        for approval_id, spec in zip(ids, specs):  # an expired or used-up approval can never be spent
+            if spec["expires_at"] <= BASE or spent[approval_id] >= spec["max_uses"]:
+                assert sre.standing_approvals.consume(approval_id, BASE) is None
+@settings(max_examples=100, deadline=None)
+@given(max_uses=st.integers(1, 4), threads=st.integers(2, 8))
+def test_property_40_concurrent_use_never_exceeds_max_uses(max_uses, threads):
+    # Feature: dpe-multitenant-platform, Property 40: Standing approval scope
+    for repo, ctx in _stores():
+        approvals = RepositorySre(repo).for_tenant(ctx).standing_approvals
+        approval = approvals.create(StandingApproval(
+            scope=StandingScope(environment_ids=["dev"], resource_types=["kafka"], runbook_ids=["lag-high"]),
+            expires_at=minutes(30), max_uses=max_uses, created_by="u1"))
+        gate, results = threading.Barrier(threads), []
+        def spend():
+            gate.wait()
+            results.append(approvals.consume(approval.id, BASE))
+        workers = [threading.Thread(target=spend) for _ in range(threads)]
+        [w.start() for w in workers]
+        [w.join() for w in workers]
+        assert sum(r is not None for r in results) == min(max_uses, threads)
+        assert approvals.get(approval.id).uses == min(max_uses, threads)
+        assert approvals.consume(approval.id, minutes(31)) is None  # after expiry nothing is spent
 # --- Property 41 -----------------------------------------------------------------------------------------------
 
 

@@ -413,6 +413,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
     - Serve the observability reads, delivery and security routes, the signed delivery webhook, the SRE routes and the agents routes; contract 1.12.0 documents the five served-but-missing operations; `tests/contract/test_contract_conformance.py` compares served and documented operations per method; generated client and docs regenerated
     - _Requirements: 7, 20, 22_
 
+  - [x] 22.13 SRE persistence and Kibana sync
+    - SRE records in PostgreSQL (migration 0012, repository 1.11.0) shared by the API and the scheduled worker, atomic standing-approval use, `HttpKibana` SLO, rule and ML job writes and deletes, desired-state PUT with per-item `sync_failed` marks and worker retry, fail-closed capability gate on quality and lineage
+    - _Requirements: 20, 22_
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account
     - _Requirements: 5.2, 5.9_

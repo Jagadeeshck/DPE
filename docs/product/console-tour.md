@@ -50,7 +50,7 @@ access reviews. Plugins (admin) installs signed connector plugins.
 
 ## Delivery and SRE
 Delivery: deployment state, DORA metrics, pipeline runs, security findings. SRE: SLOs, Alert_Zero metrics, anomaly jobs,
-on-call schedules, standing approvals and night-shift handovers. SRE records are held in process memory in this release.
+on-call schedules, standing approvals and night-shift handovers. SRE records are stored in PostgreSQL and shared with the worker.
 
 ## Approvals
 Pending runs and access decisions for approvers.

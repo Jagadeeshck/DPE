@@ -47,11 +47,41 @@ class AlertCorrelator:
     groups: list[AlertGroup] = field(default_factory=list)
     suppressed: list[SuppressedAlert] = field(default_factory=list)
     volume: int = 0
+    store: Any = None  # ``tenant_repo.sre``: when set, groups and counters are loaded from and saved to it
+    _suppressed_total: int = 0
+
+    def _reload(self) -> None:
+        state = self.store.state_get()
+        self.volume, self._suppressed_total = state.alert_volume, state.alert_suppressed
+        self.groups = [AlertGroup(r.body["fingerprint"], r.body["incident_id"], int(r.body["count"]),
+                                  datetime.fromisoformat(r.body["first_seen"]),
+                                  datetime.fromisoformat(r.body["last_seen"]))
+                       for r in self.store.record_list("alert_group")]
+
+    def _save_group(self, group: AlertGroup) -> None:
+        self.store.record_put("alert_group", f"{group.fingerprint}:{group.incident_id}", {
+            "fingerprint": group.fingerprint, "incident_id": group.incident_id, "count": group.count,
+            "first_seen": group.first_seen.isoformat(), "last_seen": group.last_seen.isoformat()})
 
     def ingest(self, alerts: list[Alert]) -> None:
         """Process alerts in time order. If any alert belongs to another tenant, none is processed."""
         if any(a.tenant_id != self.ctx.tenant_id for a in alerts):
             raise ValueError("alert tenant_id does not match the caller's tenant")
+        if self.store is None:
+            self._ingest(alerts)
+            return
+        self._reload()
+        before_groups = {(g.fingerprint, g.incident_id): (g.count, g.last_seen) for g in self.groups}
+        before_volume, before_suppressed = self.volume, len(self.suppressed)
+        self._ingest(alerts)
+        for group in self.groups:
+            if before_groups.get((group.fingerprint, group.incident_id)) != (group.count, group.last_seen):
+                self._save_group(group)
+        state = self.store.state_add_alert_counts(self.volume - before_volume,
+                                                  len(self.suppressed) - before_suppressed)
+        self.volume, self._suppressed_total = state.alert_volume, state.alert_suppressed
+
+    def _ingest(self, alerts: list[Alert]) -> None:
         windows = self.change_windows.approved_windows(self.ctx)
         latest: dict[str, AlertGroup] = {}
         for group in self.groups:
@@ -92,7 +122,10 @@ class AlertCorrelator:
     def metrics(self) -> AlertZeroMetrics:
         # Interpretation of Property 39: suppressed alerts never reach grouping, so they are excluded from the
         # denominator. Equals 1 - incidents/alerts when nothing is suppressed. Spec owner to confirm (WS10 contract).
-        grouped = self.volume - len(self.suppressed)
+        if self.store is not None:
+            self._reload()
+        suppressed = self._suppressed_total if self.store is not None else len(self.suppressed)
+        grouped = self.volume - suppressed
         ratio = None if grouped == 0 else 1 - len(self.groups) / grouped
         backlog = 0
         for group in self.groups:
@@ -103,7 +136,7 @@ class AlertCorrelator:
         return AlertZeroMetrics(
             volume=self.volume,
             deduplication_ratio=ratio,
-            suppressed_count=len(self.suppressed),
+            suppressed_count=suppressed,
             actionable_backlog=backlog,
         )
 

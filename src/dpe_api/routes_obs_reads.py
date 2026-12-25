@@ -46,11 +46,15 @@ def _capability_unavailable(name: str) -> HTTPException:
         "message": f"{name} arrives with DataObs"})
 def require_capability(name: str, versions: VersionStatus, license: LicenseStatus | None) -> None:
     """409 when the configured backend cannot serve ``name``. Version or connection problems are not a missing
-    capability: they pass through so the gateway reports ``unsupported_version`` or ``degraded``."""
+    capability: they pass through so the gateway reports ``unsupported_version`` or ``degraded``. Fails closed: when
+    the status cannot be computed (for example an invalid backend setting) the answer is 503
+    ``observability_status_unavailable``, never data."""
     try:
         document = status_document(observability_backend(), versions, license, elasticsearch_mode())
-    except ValueError:
-        return
+    except Exception:  # noqa: BLE001 - whatever the reason, no data is served without a computed status
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={
+            "code": "observability_status_unavailable",
+            "message": "The observability status could not be computed"}) from None
     if versions.status == "ok" and not document["capabilities"].get(name, False):
         raise _capability_unavailable(name)
 def _filters(**fields: Any) -> list[FieldFilter]:

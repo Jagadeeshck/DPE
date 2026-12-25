@@ -6,6 +6,7 @@ every body is built here from structured input, carries the ``dpe.tenant`` term 
 """
 
 from __future__ import annotations
+import hashlib
 import logging
 import re
 from typing import Any, Callable, Literal, Protocol
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 _REDACTOR = Redactor()
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}\Z")
 _WRITE_ROLES = (Role.builder, Role.approver, Role.admin)
+MAX_KIBANA_SLO_ID = 36  # the Kibana SLO API accepts ids of 8 to 36 characters
 
 
 class KibanaApi(Protocol):
@@ -36,6 +38,12 @@ class KibanaApi(Protocol):
     def put_slo(self, space_id: str, slo_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """Create or replace an SLO."""
 
+    def delete_alert_rule(self, space_id: str, rule_id: str) -> dict[str, Any]:
+        """Delete an alert rule. A rule that does not exist is not an error."""
+    def delete_ml_job(self, space_id: str, job_id: str) -> dict[str, Any]:
+        """Delete an anomaly detection job and its datafeed. A job that does not exist is not an error."""
+    def delete_slo(self, space_id: str, slo_id: str) -> dict[str, Any]:
+        """Delete an SLO. An SLO that does not exist is not an error."""
     def create_case(self, space_id: str, body: dict[str, Any]) -> dict[str, Any]:
         """Open a case."""
 
@@ -119,45 +127,69 @@ class SreManager:
     def upsert_slo(self, ctx: TenantContext, slo: Slo) -> GatewayResult[dict[str, Any]]:
         """Create or update the SLO and its burn-rate alert rule."""
         slo_id = self._scoped_id(ctx, slo.id)
+        kibana_slo_id = self._kibana_slo_id(slo_id)
+        tenant = safe_tenant_id(ctx.tenant_id)
+        count = lambda field: {"metrics": [{"name": "A", "aggregation": "sum", "field": field}], "equation": "A"}  # noqa: E731
         slo_body = {
-            "id": slo_id,
-            "name": slo.indicator,
+            "id": kibana_slo_id,
+            "name": f"{slo.id}: {slo.indicator}"[:128],
+            "description": f"DPE SLO {slo.id} of tenant {tenant}",
             "objective": {"target": slo.target},
-            "time_window": {"duration": slo.window, "type": "rolling"},
-            "budgeting_method": "occurrences",
+            "timeWindow": {"duration": slo.window, "type": "rolling"},
+            "budgetingMethod": "occurrences",
             "indicator": {
-                "type": "sli.custom",
+                "type": "sli.metric.custom",
                 "params": {
                     "index": index_pattern(ctx, "slo"),
-                    "filter": {"bool": {"filter": [tenant_filter(ctx)], "must": _must(slo.resource_id)}},
-                    "good": "slo.good",
-                    "total": "slo.total",
+                    "filter": {"kqlQuery": "", "filters": [{"meta": {}, **query_filter} for query_filter in (
+                        {"query": tenant_filter(ctx)}, *({"query": f} for f in _must(slo.resource_id)))]},
+                    "good": count("slo.good"),
+                    "total": count("slo.total"),
                     "timestampField": "@timestamp",
                 },
             },
-            "tags": ["dpe", safe_tenant_id(ctx.tenant_id)],
+            "tags": ["dpe", tenant],
         }
-        rule_id = f"{safe_tenant_id(ctx.tenant_id)}-slo-burn-{_valid_id(slo.id)}"[:128]
+        rule_id = f"{tenant}-slo-burn-{_valid_id(slo.id)}"[:128]
         rule_body = {
             "id": rule_id,
             "name": f"SLO burn rate: {slo.id}",
             "rule_type_id": "slo.rules.burnRate",
-            "tags": ["dpe", safe_tenant_id(ctx.tenant_id)],
+            "consumer": "slo",
+            "schedule": {"interval": "1m"},
+            "actions": [],
+            "tags": ["dpe", tenant],
             "params": {
-                "sloId": slo_id,
-                "burnRateThreshold": slo.burn_threshold,
-                "query": {"bool": {"filter": [tenant_filter(ctx)]}},
-                "index": index_pattern(ctx, "slo"),
+                "sloId": kibana_slo_id,
+                "windows": [{
+                    "id": "dpe-burn",
+                    "burnRateThreshold": slo.burn_threshold,
+                    "maxBurnRateThreshold": max(slo.burn_threshold, round(1 / (1 - slo.target), 3)),
+                    "longWindow": {"value": 1, "unit": "h"},
+                    "shortWindow": {"value": 5, "unit": "m"},
+                    "actionGroup": "slo.burnRate.alert",
+                }],
             },
         }
-
         def op(space: str) -> dict[str, Any]:
-            created = self._client.put_slo(space, slo_id, slo_body)
+            created = self._client.put_slo(space, kibana_slo_id, slo_body)
             self._client.put_alert_rule(space, rule_id, rule_body)
             return created
-
         return self._call(ctx, ("slo", "alerting"), op, slo_id)
-
+    def delete_alert_rule(self, ctx: TenantContext, raw_id: str) -> GatewayResult[dict[str, Any]]:
+        rule_id = self._scoped_id(ctx, raw_id)
+        return self._call(ctx, ("alerting",), lambda space: self._client.delete_alert_rule(space, rule_id), rule_id)
+    def delete_anomaly_job(self, ctx: TenantContext, raw_id: str) -> GatewayResult[dict[str, Any]]:
+        job_id = self._scoped_id(ctx, raw_id)
+        return self._call(ctx, ("ml",), lambda space: self._client.delete_ml_job(space, job_id), job_id)
+    def delete_slo(self, ctx: TenantContext, raw_id: str) -> GatewayResult[dict[str, Any]]:
+        """Delete the SLO and its burn-rate rule."""
+        slo_id = self._scoped_id(ctx, raw_id)
+        rule_id = f"{safe_tenant_id(ctx.tenant_id)}-slo-burn-{_valid_id(raw_id)}"[:128]
+        def op(space: str) -> dict[str, Any]:
+            self._client.delete_alert_rule(space, rule_id)
+            return self._client.delete_slo(space, self._kibana_slo_id(slo_id))
+        return self._call(ctx, ("slo", "alerting"), op, slo_id)
     def open_case(self, ctx: TenantContext, spec: CaseSpec) -> GatewayResult[dict[str, Any]]:
         tenant = safe_tenant_id(ctx.tenant_id)
         body = {
@@ -178,12 +210,21 @@ class SreManager:
         return f"{safe_tenant_id(ctx.tenant_id)}-{_valid_id(raw_id)}"[:128]
 
     @staticmethod
+    def _kibana_slo_id(scoped_id: str) -> str:
+        """The scoped id when Kibana accepts it, else a stable digest of it (still one id per tenant and SLO)."""
+        if len(scoped_id) <= MAX_KIBANA_SLO_ID:
+            return scoped_id
+        return "dpe-" + hashlib.sha256(scoped_id.encode()).hexdigest()[: MAX_KIBANA_SLO_ID - 4]
+    @staticmethod
     def _rule_body(ctx: TenantContext, rule_id: str, spec: AlertRuleSpec) -> dict[str, Any]:
         tenant = safe_tenant_id(ctx.tenant_id)
         return {
             "id": rule_id,
             "name": spec.name,
             "rule_type_id": "observability.rules.custom_threshold",
+            "consumer": "alerts",
+            "schedule": {"interval": "1m"},
+            "actions": [],
             "tags": ["dpe", tenant, f"severity:{spec.severity}"],
             "params": {
                 "index": index_pattern(ctx, "metrics"),

@@ -18,18 +18,18 @@ from dpe_api.obs_dependencies import get_clock, get_obs_gateway
 from dpe_api.routes_obs_reads import From, To, time_range
 from dpe_api.routes_observability import get_license_status, get_version_status
 from dpe_api.sre_dependencies import (
-    RepositoryProfileLookup, SreConfigStore, TenantAuditSink, TenantConfigTable, get_profile_lookup, get_sre_config,
-    get_sre_manager, get_sre_repository,
+    RepositoryProfileLookup, TenantAuditSink, get_profile_lookup, get_sre_repository, get_sre_sync,
 )
 from dpe_obs.backend import elasticsearch_mode, observability_backend, status_document
 from dpe_obs.license import LicenseStatus
-from dpe_obs.models import GatewayResult, TimeRange
+from dpe_obs.models import TimeRange
 from dpe_obs.sre.alert_zero import AlertCorrelator
 from dpe_obs.sre.approvals import StandingApprovalProhibited, create_standing_approval
 from dpe_obs.sre.management import AlertRuleSpec, AnomalyJobSpec, SreManager
-from dpe_obs.sre.memory import InMemorySreRepository
+from dpe_obs.sre.persistent import RepositorySre
 from dpe_obs.sre.models import Alert, OnCallSchedule, Slo, StandingApprovalRequest
 from dpe_obs.sre.slo import compute_slo, parse_window
+from dpe_obs.sre.sync import SreSync
 from dpe_obs.version import VersionStatus
 router = APIRouter(prefix="/v1")
 MAX_ITEMS = 100
@@ -67,41 +67,43 @@ def _require_capabilities(names: tuple[str, ...], versions: VersionStatus, licen
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
                 "code": "capability_unavailable", "capability": name, "reason": reason,
                 "message": f"{name} is not available" + (f" ({reason})" if reason else "")})
-def _applied(result: GatewayResult[Any]) -> None:
-    if result.observability_status == "ok":
-        return
-    if result.observability_status == "unsupported_version":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
-            "code": "capability_unavailable", "reason": "version_unsupported",
-            "message": "Elasticsearch and Kibana 9.6 or later are required"})
-    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail={
-        "code": "observability_unavailable", "message": "Observability backend is not available"})
-def _save(ctx: TenantContext, repo: Any, table: TenantConfigTable[Any], items: list[Any],
-          apply: Callable[[Any], GatewayResult[Any]], kind: str) -> list[dict[str, Any]]:
-    for item in items:  # reject a bad id before anything is sent
+def _view(tenant_repo: Any, kind: str, with_deleted: bool = True) -> list[dict[str, Any]]:
+    """Stored items as the API shows them: the definition plus ``sync_state`` and ``sync_error``. An item that was
+    removed from the list but is not yet deleted in Kibana shows ``pending_delete: true``."""
+    out = []
+    for record in tenant_repo.sre.config_list(kind):
+        if record.pending_delete and not with_deleted:
+            continue
+        out.append({**record.body, "sync_state": record.sync_state, "sync_error": record.sync_error,
+                    **({"pending_delete": True} if record.pending_delete else {})})
+    return out
+def _save(ctx: TenantContext, repo: Any, sync: SreSync, items: list[Any], kind: str) -> list[dict[str, Any]]:
+    for item in items:  # reject a bad id before anything is stored or sent
         try:
             SreManager._scoped_id(ctx, item.id)
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
-    for item in items:
-        try:
-            _applied(apply(item))
-        except PermissionError:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role") from None
-    saved = table.replace(ctx, items)
-    TenantAuditSink(repo.for_tenant(ctx)).append(f"{kind}.updated", kind, ctx.tenant_id,
-                                                 {"ids": sorted(i.id for i in saved)})
-    return [i.model_dump(mode="json") for i in saved]
+    if ctx.is_suspended:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="tenant_suspended")
+    try:
+        results = sync.reconcile(ctx, kind, items)
+    except PermissionError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="insufficient_role") from None
+    tenant_repo = repo.for_tenant(ctx)
+    TenantAuditSink(tenant_repo).append(f"{kind}.updated", kind, ctx.tenant_id, {
+        "ids": sorted(i.id for i in items),
+        "sync_failed": sorted(r.item_id for r in results if r.status == "sync_failed")})
+    return _view(tenant_repo, kind)
 # -- SLOs ---------------------------------------------------------------------------------------------------------
 @router.get("/slos")
-def list_slos(ctx: TenantContext = Depends(require(Permission.read)), config: SreConfigStore = Depends(get_sre_config),
+def list_slos(ctx: TenantContext = Depends(require(Permission.read)), repo=Depends(get_repository),
               gateway: Any = Depends(get_obs_gateway), clock: Callable[[], datetime] = Depends(get_clock),
               versions: VersionStatus = Depends(get_version_status),
               license: LicenseStatus | None = Depends(get_license_status)) -> list[dict[str, Any]]:
     _require_capabilities(("slo",), versions, license)
     now, out = clock(), []
-    for slo in config.slos.list(ctx):
-        body = slo.model_dump(mode="json")
+    for body in _view(repo.for_tenant(ctx), "slo", with_deleted=False):
+        slo = Slo.model_validate({k: v for k, v in body.items() if k in Slo.model_fields})
         status_body: dict[str, Any] = {"status": "no_data"}
         try:
             window = parse_window(slo.window)
@@ -116,38 +118,36 @@ def list_slos(ctx: TenantContext = Depends(require(Permission.read)), config: Sr
     return out
 @router.put("/slos")
 def put_slos(items: Items, ctx: TenantContext = Depends(require(Permission.admin)), repo=Depends(get_repository),
-             config: SreConfigStore = Depends(get_sre_config), manager: SreManager = Depends(get_sre_manager),
-             versions: VersionStatus = Depends(get_version_status),
+             sync: SreSync = Depends(get_sre_sync), versions: VersionStatus = Depends(get_version_status),
              license: LicenseStatus | None = Depends(get_license_status)) -> list[dict[str, Any]]:
     slos = _parse_items(ctx, items, Slo)
     _require_capabilities(("slo", "alerting"), versions, license)
-    return _save(ctx, repo, config.slos, slos, lambda s: manager.upsert_slo(ctx, s), "slo")
+    return _save(ctx, repo, sync, slos, "slo")
 # -- alert rules and anomaly jobs ---------------------------------------------------------------------------------
 @router.get("/alert-rules")
 def list_alert_rules(ctx: TenantContext = Depends(require(Permission.read)),
-                     config: SreConfigStore = Depends(get_sre_config)) -> list[dict[str, Any]]:
-    return [r.model_dump(mode="json") for r in config.alert_rules.list(ctx)]
+                     repo=Depends(get_repository)) -> list[dict[str, Any]]:
+    return _view(repo.for_tenant(ctx), "alert_rule")
 @router.put("/alert-rules")
 def put_alert_rules(items: Items, ctx: TenantContext = Depends(require(Permission.admin)),
-                    repo=Depends(get_repository), config: SreConfigStore = Depends(get_sre_config),
-                    manager: SreManager = Depends(get_sre_manager), versions: VersionStatus = Depends(get_version_status),
+                    repo=Depends(get_repository), sync: SreSync = Depends(get_sre_sync),
+                    versions: VersionStatus = Depends(get_version_status),
                     license: LicenseStatus | None = Depends(get_license_status)) -> list[dict[str, Any]]:
     rules = _parse_items(ctx, items, AlertRuleSpec)
     _require_capabilities(("alerting",), versions, license)
-    return _save(ctx, repo, config.alert_rules, rules, lambda r: manager.upsert_alert_rule(ctx, r), "alert_rule")
+    return _save(ctx, repo, sync, rules, "alert_rule")
 @router.get("/anomaly-jobs")
 def list_anomaly_jobs(ctx: TenantContext = Depends(require(Permission.read)),
-                      config: SreConfigStore = Depends(get_sre_config)) -> list[dict[str, Any]]:
-    return [j.model_dump(mode="json") for j in config.anomaly_jobs.list(ctx)]
+                      repo=Depends(get_repository)) -> list[dict[str, Any]]:
+    return _view(repo.for_tenant(ctx), "anomaly_job")
 @router.put("/anomaly-jobs")
 def put_anomaly_jobs(items: Items, ctx: TenantContext = Depends(require(Permission.admin)),
-                     repo=Depends(get_repository), config: SreConfigStore = Depends(get_sre_config),
-                     manager: SreManager = Depends(get_sre_manager),
+                     repo=Depends(get_repository), sync: SreSync = Depends(get_sre_sync),
                      versions: VersionStatus = Depends(get_version_status),
                      license: LicenseStatus | None = Depends(get_license_status)) -> list[dict[str, Any]]:
     jobs = _parse_items(ctx, items, AnomalyJobSpec)
     _require_capabilities(("anomaly",), versions, license)
-    return _save(ctx, repo, config.anomaly_jobs, jobs, lambda j: manager.create_anomaly_job(ctx, j), "anomaly_job")
+    return _save(ctx, repo, sync, jobs, "anomaly_job")
 # -- Alert_Zero ---------------------------------------------------------------------------------------------------
 class _ScratchIncidents:
     """Incident sink for a metrics read: counts groups in memory and opens no real incident."""
@@ -191,7 +191,7 @@ def get_alert_zero_metrics(start: From = None, end: To = None, ctx: TenantContex
 @router.put("/oncall/schedules")
 def put_oncall_schedules(items: Items, ctx: TenantContext = Depends(require(Permission.admin)),
                          repo=Depends(get_repository),
-                         sre: InMemorySreRepository = Depends(get_sre_repository)) -> list[dict[str, Any]]:
+                         sre: RepositorySre = Depends(get_sre_repository)) -> list[dict[str, Any]]:
     schedules = _parse_items(ctx, items, OnCallSchedule)
     table = sre.for_tenant(ctx).oncall_schedules
     try:
@@ -208,7 +208,7 @@ def put_oncall_schedules(items: Items, ctx: TenantContext = Depends(require(Perm
 @router.post("/standing-approvals", status_code=status.HTTP_201_CREATED)
 def post_standing_approval(body: Annotated[dict[str, Any], Body()],
                            ctx: TenantContext = Depends(require(Permission.approve)), repo=Depends(get_repository),
-                           sre: InMemorySreRepository = Depends(get_sre_repository),
+                           sre: RepositorySre = Depends(get_sre_repository),
                            profiles: RepositoryProfileLookup = Depends(get_profile_lookup),
                            clock: Callable[[], datetime] = Depends(get_clock)) -> dict[str, Any]:
     check_body_tenant(ctx, body.get("tenant_id"))
@@ -230,5 +230,5 @@ def post_standing_approval(body: Annotated[dict[str, Any], Body()],
     return approval.model_dump(mode="json")
 @router.get("/nightshift/handovers")
 def list_handovers(ctx: TenantContext = Depends(require(Permission.read)),
-                   sre: InMemorySreRepository = Depends(get_sre_repository)) -> list[dict[str, Any]]:
+                   sre: RepositorySre = Depends(get_sre_repository)) -> list[dict[str, Any]]:
     return [r.model_dump(mode="json") for r in sre.for_tenant(ctx).handover_reports.list()]

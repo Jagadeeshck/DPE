@@ -1,6 +1,6 @@
 # Repository Contract
 
-- **Version:** 1.10.0
+- **Version:** 1.11.0
 - **Producer:** WS2 (`src/dpe_store/`, `migrations/`)
 - **Consumers:** WS1, WS3, WS7, WS8, WS11
 - **Requirements:** 1.3, 1.4, 3, 14
@@ -259,3 +259,4 @@ See `README.md` common rules. Additionally:
 - 1.8.0: `StateBackendRepo.replace(environment_id, strategy, config)` changes the one backend of an environment in place (status back to `pending`, `verified_at` cleared, audit `state_backend.replaced`), returns `None` for a missing or other-tenant environment and raises `ConflictError` when there is no backend. No schema change.
 - 1.9.0: add authentication realms: `realms`, `role_mappings`, `local_users`, `auth_sessions` on the tenant repository, `realms` and `signing_keys` on the platform repository, and migration 0009.
 - 1.10.0 (additive, migration 0010): `LocalUser.password_expires_at`; `LocalUserRepo.create` and `update_password` take an optional `password_expires_at` (stored only with `must_change_password`); `LocalUserRepo.consume_recovery_code(user_id, code_hash) -> bool` removes one recovery hash atomically (row lock in PostgreSQL), so only one concurrent caller gets True. Migration 0010 rewrites `local:<username>` mappings to `realm_id` and `subject` rules and copies remaining legacy tenant OIDC settings into `oidc-migrated` realms.
+- 1.11.0 (additive, migration 0012): `TenantRepository.sre` (`SreRepo`): desired state of SLOs, alert rules and anomaly jobs with the Kibana sync result per item (`sync_state` `pending`, `synced` or `sync_failed`, `sync_error` code, `pending_delete`), JSON documents for on-call schedules, runbooks, handover reports and alert groups, standing approvals with `approval_consume` (one conditional UPDATE in PostgreSQL, so concurrent callers cannot spend more than `max_uses`; expiry is checked in the same statement), and the per-tenant Night_Shift shift start and Alert_Zero counters. Tables `sre_configs`, `sre_records`, `standing_approvals`, `sre_state`, each with `tenant_id` and forced row-level security. Writes of configs, schedules, runbooks and approvals raise `TenantSuspendedError` for a suspended tenant; handover reports, alert groups, sync marks, counters and shift start stay writable (system bookkeeping).

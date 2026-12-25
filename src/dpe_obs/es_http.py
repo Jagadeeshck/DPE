@@ -150,10 +150,15 @@ class HttpElasticsearch:
         _, parsed = self._http.call("POST", "/_license/start_trial?acknowledge=true")
         return parsed if isinstance(parsed, dict) else {}
 class HttpKibana:
-    """``KibanaSetupApi`` over the Kibana REST API. Create-or-update is done as update, then create on 404."""
+    """``KibanaSetupApi`` and ``KibanaApi`` (SRE management) over the Kibana REST API. Create-or-update is done as
+    update, then create on 404. Anomaly detection jobs live in Elasticsearch (``/_ml``), so ``elasticsearch`` is the
+    sibling ``HttpElasticsearch`` that ``build_clients`` passes in; without it ``put_ml_job`` and ``delete_ml_job``
+    raise. Every operation is one fixed path; ids are quoted as single path segments and every Kibana path carries the
+    caller's space."""
     def __init__(self, base_url: str, environ: Mapping[str, str] | None = None,
-                 timeout: float = DEFAULT_TIMEOUT_SECONDS) -> None:
+                 timeout: float = DEFAULT_TIMEOUT_SECONDS, elasticsearch: HttpElasticsearch | None = None) -> None:
         self._http = _Http(base_url, environ, timeout, kibana=True)
+        self._es = elasticsearch
     def _upsert(self, update_path: str, create_path: str, body: dict[str, Any], update_body: dict[str, Any],
                 create_method: str = "POST") -> None:
         status, _ = self._http.call("PUT", update_path, update_body, ok_statuses=(404,))
@@ -165,10 +170,54 @@ class HttpKibana:
         base = f"/s/{_seg(space_id)}/api/actions/connector/{_seg(connector_id)}"
         update = {k: v for k, v in body.items() if k != "connector_type_id"}
         self._upsert(base, base, body, update)
-    def put_alert_rule(self, space_id: str, rule_id: str, body: dict[str, Any]) -> None:
+    def put_alert_rule(self, space_id: str, rule_id: str, body: dict[str, Any]) -> dict[str, Any]:
         base = f"/s/{_seg(space_id)}/api/alerting/rule/{_seg(rule_id)}"
         keep = ("name", "tags", "schedule", "params", "actions", "throttle", "notify_when", "alert_delay")
-        self._upsert(base, base, body, {k: v for k, v in body.items() if k in keep})
+        # the id is in the path; the create body does not accept it
+        self._upsert(base, base, {k: v for k, v in body.items() if k != "id"},
+                     {k: v for k, v in body.items() if k in keep})
+        return {"id": rule_id}
+    def delete_alert_rule(self, space_id: str, rule_id: str) -> dict[str, Any]:
+        self._http.call("DELETE", f"/s/{_seg(space_id)}/api/alerting/rule/{_seg(rule_id)}", ok_statuses=(404,))
+        return {"id": rule_id}
+    def put_slo(self, space_id: str, slo_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Update the SLO, or create it with this id on 404 (the id is only accepted on create)."""
+        base = f"/s/{_seg(space_id)}/api/observability/slos"
+        self._upsert(f"{base}/{_seg(slo_id)}", base, {**body, "id": slo_id},
+                     {k: v for k, v in body.items() if k != "id"})
+        return {"id": slo_id}
+    def delete_slo(self, space_id: str, slo_id: str) -> dict[str, Any]:
+        self._http.call("DELETE", f"/s/{_seg(space_id)}/api/observability/slos/{_seg(slo_id)}", ok_statuses=(404,))
+        return {"id": slo_id}
+    def _ml(self) -> _Http:
+        if self._es is None:
+            raise RuntimeError("anomaly detection needs the Elasticsearch client")
+        return self._es._http
+    def put_ml_job(self, space_id: str, job_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Create the job and its datafeed, then open the job and start the datafeed. An existing job is deleted
+        first, because its analysis config cannot be changed in place (its learned model starts again). The body is
+        the job config with a nested ``datafeed_config``; the space is not used for ES-level ML objects, tenant scope
+        comes from the prefixed id, the tenant group, the tenant term filter and the tenant index pattern."""
+        http = self._ml()
+        job = {k: v for k, v in body.items() if k not in ("datafeed_config", "job_id")}
+        feed = dict(body.get("datafeed_config") or {})
+        feed_id = str(feed.pop("datafeed_id", f"datafeed-{job_id}"))
+        job_path, feed_path = f"/_ml/anomaly_detectors/{_seg(job_id)}", f"/_ml/datafeeds/{_seg(feed_id)}"
+        status, _ = http.call("GET", job_path, ok_statuses=(404,))
+        if status != 404:
+            http.call("DELETE", f"{feed_path}?force=true", ok_statuses=(404,))
+            http.call("DELETE", f"{job_path}?force=true&wait_for_completion=true", ok_statuses=(404,))
+        http.call("PUT", job_path, job)
+        http.call("PUT", feed_path, {**feed, "job_id": job_id})
+        http.call("POST", f"{job_path}/_open")
+        http.call("POST", f"{feed_path}/_start", ok_statuses=(409,))
+        return {"job_id": job_id, "datafeed_id": feed_id}
+    def delete_ml_job(self, space_id: str, job_id: str) -> dict[str, Any]:
+        http = self._ml()
+        http.call("DELETE", f"/_ml/datafeeds/{_seg('datafeed-' + job_id)}?force=true", ok_statuses=(404,))
+        http.call("DELETE", f"/_ml/anomaly_detectors/{_seg(job_id)}?force=true&wait_for_completion=true",
+                  ok_statuses=(404,))
+        return {"job_id": job_id}
     def version_info(self) -> dict[str, Any]:
         _, parsed = self._http.call("GET", "/api/status")
         return parsed if isinstance(parsed, dict) else {}
@@ -179,7 +228,8 @@ def build_clients(environ: Mapping[str, str] | None = None) -> tuple[HttpElastic
     es_url, kibana_url = configured_url(ES_URL_ENV, env), configured_url(KIBANA_URL_ENV, env)
     if es_url is None or kibana_url is None:
         return None
-    return HttpElasticsearch(es_url, env), HttpKibana(kibana_url, env)
+    elasticsearch = HttpElasticsearch(es_url, env)
+    return elasticsearch, HttpKibana(kibana_url, env, elasticsearch=elasticsearch)
 def fetch_json(url_env: str, path: str, environ: Mapping[str, str] | None = None) -> Callable[[], dict[str, Any]]:
     """A version probe: GET ``path`` on ``url_env``. An unset or non-https URL raises, which the gate reports as
     degraded."""

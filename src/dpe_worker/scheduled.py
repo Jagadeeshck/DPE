@@ -6,7 +6,8 @@ Every tenant gets its own ``AccessService.for_job()`` copy (own Redactor fork) a
 secret value resolved for one tenant is never registered in another tenant's scrubbing state.
 
 Per tenant, per tick:
-* active tenant: grant ``approved`` requests (this is also the retry after ``ConnectorUnavailable``), process
+* active tenant: re-apply SLOs, alert rules and anomaly jobs whose Kibana sync failed (``sre_sync``, with backoff),
+  grant ``approved`` requests (this is also the retry after ``ConnectorUnavailable``), process
   ``revoke_requested_at`` grants, sweep expiry and reviews, evaluate incident clearance, and (every
   ``alert_poll_interval``, when an alert source is wired) pull Kibana alerts as a catch-up for lost webhook signals;
 * suspended tenant: only remove expired, unreviewed or revoke-requested permissions and audit the decision.
@@ -47,6 +48,7 @@ class TenantTickResult:
     cleared: int = 0
     alerts_opened: int = 0
     reconciled: int = 0
+    sre_retried: int = 0
     error: str | None = None
 
 
@@ -59,8 +61,9 @@ class ScheduledTasks:
     def __init__(self, repository: Any, access: AccessService | None, observation: ObservationSource | None = None,
                  clock: Clock = utcnow, interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None,
                  alert_poll_interval: timedelta = DEFAULT_ALERT_POLL_INTERVAL,
-                 governance: Callable[[str], Any] | None = None) -> None:
+                 governance: Callable[[str], Any] | None = None, sre_sync: Any = None) -> None:
         self.repository = repository
+        self.sre_sync = sre_sync
         self.governance = governance
         self.access = access
         self.observation = observation
@@ -91,6 +94,8 @@ class ScheduledTasks:
             result.tenants[tenant.id] = outcome
             try:
                 self._tenant(tenant.id, tenant.status, outcome)
+                if tenant.status != TenantStatus.suspended:
+                    outcome.sre_retried = self._sre_retry(tenant.id, tenant.status)
                 if poll_alerts and tenant.status != TenantStatus.suspended:
                     outcome.alerts_opened = self._poll_alerts(tenant.id, tenant.status)
             except Exception as exc:  # noqa: BLE001 - one tenant must not stop the others
@@ -131,6 +136,11 @@ class ScheduledTasks:
         result = pull_and_sync(ctx, self.repository, self.alert_source, None, Redactor(), None, self.observation,
                                self.clock())
         return result.opened
+    def _sre_retry(self, tenant_id: str, status: TenantStatus) -> int:
+        """Re-apply this tenant's failed SRE syncs. A failure of one item is recorded on it by ``SreSync``."""
+        if self.sre_sync is None:
+            return 0
+        return len(self.sre_sync.retry(system_ctx(tenant_id, status, WORKER_USER)))
     def _reconcile(self, tenant_id: str, outcome: TenantTickResult) -> None:
         if self.governance is None:
             return

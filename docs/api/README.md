@@ -1,6 +1,6 @@
 # API reference
 
-Control plane REST API v1, contract version 1.12.0. Generated from [`docs/contracts/rest-api-v1.yaml`](../contracts/rest-api-v1.yaml). Do not edit by hand: run `python scripts/docs_tools.py build-api`.
+Control plane REST API v1, contract version 1.13.0. Generated from [`docs/contracts/rest-api-v1.yaml`](../contracts/rest-api-v1.yaml). Do not edit by hand: run `python scripts/docs_tools.py build-api`.
 
 - Full reference with schemas: [index.html](index.html) (static page, open it in a browser).
 - Every route is tenant-scoped. The tenant comes from the credential only. Another tenant's resource returns 404. A suspended tenant gets 403 on every non-GET method.

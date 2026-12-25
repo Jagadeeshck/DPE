@@ -71,6 +71,7 @@ from dpe_store.protocol_ext import (
     RealmRepo,
     RemediationRepo,
     RoleMappingRepo,
+    SreRepo,
     SessionRepo,
     SigningKeyRepo,
     TriageRepo,
@@ -442,6 +443,7 @@ class TenantRepository(Protocol):
     role_mappings: RoleMappingRepo
     local_users: LocalUserRepo
     auth_sessions: SessionRepo
+    sre: SreRepo                         # added in 1.11.0
 
 
 class Repository(Protocol):

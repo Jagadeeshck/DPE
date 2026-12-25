@@ -73,7 +73,7 @@ from dpe_api.incidents.dependencies import get_clock, get_gateway  # noqa: E402
 from dpe_api.obs_dependencies import get_clock as get_obs_clock  # noqa: E402
 from dpe_api.obs_dependencies import get_delivery_indexer, get_obs_gateway  # noqa: E402
 from dpe_api.routes_observability import get_license_status, get_version_status  # noqa: E402
-from dpe_api.sre_dependencies import get_sre_config, get_sre_repository  # noqa: E402
+from dpe_api.sre_dependencies import get_sre_repository  # noqa: E402
 from dpe_obs.delivery.models import DeliveryEvent, SecurityFinding  # noqa: E402
 from dpe_obs.license import LicenseStatus  # noqa: E402
 from dpe_obs.models import (  # noqa: E402
@@ -89,7 +89,6 @@ from dpe_obs.sre.handover import build_handover  # noqa: E402
 from dpe_obs.sre.memory import InMemorySreRepository  # noqa: E402
 from dpe_obs.sre.models import TriageRecord  # noqa: E402
 from dpe_obs.version import VersionStatus  # noqa: E402
-from dpe_api.sre_dependencies import SreConfigStore  # noqa: E402
 from dpe_api.incidents.notify import NotificationService, get_notification_sender  # noqa: E402
 from dpe_store import InMemoryRepository  # noqa: E402
 from dpe_store.models import EnvironmentType  # noqa: E402
@@ -220,7 +219,6 @@ class World:
         self.obs = FakeObsGateway()
         self.indexer = FakeIndexer()
         self.sre = InMemorySreRepository()
-        self.sre_config = SreConfigStore()
         self.snowflake = PermissionTrackingClient()
         self.provider, _ = make_provider(self.snowflake)
         self.secrets = SecretBackendFake()
@@ -478,7 +476,6 @@ def build_app() -> FastAPI:
     app.dependency_overrides[get_obs_gateway] = lambda: world().obs
     app.dependency_overrides[get_delivery_indexer] = lambda: world().indexer
     app.dependency_overrides[get_sre_repository] = lambda: world().sre
-    app.dependency_overrides[get_sre_config] = lambda: world().sre_config
     app.dependency_overrides[get_version_status] = lambda: VersionStatus(
         status="ok", elasticsearch_version="9.6.0", kibana_version="9.6.0")
     app.dependency_overrides[get_license_status] = lambda: LicenseStatus(type="trial", status="active")

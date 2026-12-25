@@ -79,6 +79,7 @@ from dpe_store.memory_ext import (
     _TriageRepo,
     _WebhookThrottleRepo,
 )
+from dpe_store.memory_sre import _SreRepo
 from dpe_store.protocol import (
     ConflictError,
     ImmutableRecordError,
@@ -1265,6 +1266,7 @@ class InMemoryTenantRepository:
         self.role_mappings = _RoleMappingRepo(scope)
         self.local_users = _LocalUserRepo(scope)
         self.auth_sessions = _SessionRepo(scope)
+        self.sre = _SreRepo(scope)
 
 
 class _TenantAdminRepo:

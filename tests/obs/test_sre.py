@@ -76,6 +76,12 @@ class FakeKibana:
 
     def put_slo(self, space_id, slo_id, body):
         return self._record("slo", space_id, slo_id, body)
+    def delete_alert_rule(self, space_id, rule_id):
+        return self._record("rule-delete", space_id, rule_id, None)
+    def delete_ml_job(self, space_id, job_id):
+        return self._record("ml-delete", space_id, job_id, None)
+    def delete_slo(self, space_id, slo_id):
+        return self._record("slo-delete", space_id, slo_id, None)
 
     def create_case(self, space_id, body):
         return self._record("case", space_id, None, body)
@@ -182,16 +188,33 @@ def test_every_body_carries_tenant_filter_index_space_and_prefixed_ids():
         text = json.dumps(body)
         assert space == f"dpe-{TENANT_A}"
         assert TENANT_B not in text
-        assert f'"dpe.tenant": "{TENANT_A}"' in text or name == "case"
-        if name != "case":
+        # the burn-rate rule has no query of its own: it points at the tenant's SLO (whose indicator carries the
+        # tenant filter and index) inside the tenant's space, and Kibana's rule schema has no place for a filter
+        burn_rule = name == "rule" and "slo-burn" in ident
+        assert f'"dpe.tenant": "{TENANT_A}"' in text or name == "case" or burn_rule
+        if name != "case" and not burn_rule:
             assert f"dataobs-{TENANT_A}-" in text
-            assert ident.startswith(f"{TENANT_A}-")
+            if name == "slo":  # Kibana accepts 8 to 36 characters; a tenant UUID plus id is longer, so it is hashed
+                assert ident == SreManager._kibana_slo_id(f"{TENANT_A}-orders") and len(ident) <= 36
+            else:
+                assert ident.startswith(f"{TENANT_A}-")
         else:
             assert TENANT_A in body["tags"]
     assert results[2].data["id"] == f"{TENANT_A}-orders"
     assert client.calls[3][2] == f"{TENANT_A}-slo-burn-orders"
 
 
+def test_deletes_go_to_the_tenant_space_with_the_same_scoped_ids():
+    mgr, client = manager()
+    results = [mgr.delete_alert_rule(ctx(), "lag"), mgr.delete_anomaly_job(ctx(), "lag-anomaly"),
+               mgr.delete_slo(ctx(), "orders")]
+    assert all(r.observability_status == "ok" for r in results)
+    assert [(c[0], c[1]) for c in client.calls] == [("rule-delete", f"dpe-{TENANT_A}"), ("ml-delete", f"dpe-{TENANT_A}"),
+                                                    ("rule-delete", f"dpe-{TENANT_A}"), ("slo-delete", f"dpe-{TENANT_A}")]
+    assert client.calls[0][2] == f"{TENANT_A}-lag" and client.calls[1][2] == f"{TENANT_A}-lag-anomaly"
+    assert client.calls[2][2] == f"{TENANT_A}-slo-burn-orders"
+    assert client.calls[3][2] == SreManager._kibana_slo_id(f"{TENANT_A}-orders")
+    assert manager(OLD_VERSION)[0].delete_slo(ctx(), "orders").observability_status == "unsupported_version"
 def test_invalid_ids_are_rejected_and_backend_failures_degrade_without_raising():
     mgr, client = manager()
     with pytest.raises(ValueError):

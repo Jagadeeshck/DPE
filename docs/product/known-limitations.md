@@ -15,13 +15,11 @@ differences from the original spec is in
 ## Features that are served with limits
 - Monitor, Delivery, SRE and the agents API are served by the control plane. Without a configured Elasticsearch endpoint the
   Monitor and Delivery reads answer `degraded` and the console shows "no data". Nothing is invented.
-- SRE records (SLOs, alert rules, anomaly jobs, on-call schedules, standing approvals and night-shift handovers) are held in
-  process memory until the PostgreSQL tables arrive. They are lost on restart and are not shared between API replicas.
 - There are no list routes for standing approvals and on-call schedules, so those two cards in the SRE page cannot load. The
   create form for a standing approval sends only environment ids, and the API also requires resource types and runbook ids.
 - Data quality, lineage and pipelines arrive with DataObs. On the Elasticsearch backend the quality and lineage routes answer
   `409 capability_unavailable`, and the console shows "arrives with DataObs".
-- Putting SLOs and anomaly jobs against a real Kibana needs a Kibana client for SLOs, ML jobs and cases that is not built yet.
+- SLO, alert rule and anomaly job writes to Kibana are tested against a fake HTTP server only, not a live Kibana 9.6. A failed write shows as `sync_failed` and the worker retries it. Cases are not built yet.
   Those writes answer `503 observability_unavailable`.
 - Drift detection is not scheduled and its findings are not exposed. When it is wired, it records findings and never applies.
 - Legacy unversioned routes (for example `/projects`) remain for the default tenant with `Deprecation` headers. Use `/v1`.

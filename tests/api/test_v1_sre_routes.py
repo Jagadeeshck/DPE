@@ -1,19 +1,23 @@
 from __future__ import annotations
+import os
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any
 import pytest
+from repo_world import world  # noqa: F401  (memory and PostgreSQL)
 from dpe.tenancy import Role, TenantContext, TenantStatus
 from dpe_api.incidents.alert_signal import get_alert_source
 from dpe_api.obs_dependencies import get_clock, get_obs_gateway
 from dpe_api.routes_observability import get_license_status, get_version_status
-from dpe_api.sre_dependencies import get_sre_config, get_sre_manager, get_sre_repository, SreConfigStore
+from dpe_api.sre_dependencies import get_sre_manager
 from dpe_obs.alerts import KibanaAlert
 from dpe_obs.gateway import ElasticsearchGateway
 from dpe_obs.license import LicenseStatus
 from dpe_obs.models import GatewayResult, TENANT_FIELD
+from dpe_obs.sre.alert_zero import AlertCorrelator
 from dpe_obs.sre.management import SreManager
-from dpe_obs.sre.memory import InMemorySreRepository
-from dpe_obs.sre.models import HandoverContent, HandoverReport
+from dpe_obs.sre.persistent import RepositorySre
+from dpe_obs.sre.models import Alert, HandoverContent, HandoverReport
 from dpe_obs.version import evaluate_versions
 from dpe_store.models import EnvironmentType
 NOW = datetime(2025, 3, 10, 12, 0, tzinfo=timezone.utc)
@@ -32,6 +36,15 @@ class FakeKibana:
     def put_slo(self, space_id, slo_id, body):
         self.calls.append(("slo", space_id, slo_id))
         return {"ok": True}
+    def delete_alert_rule(self, space_id, rule_id):
+        self.calls.append(("rule-delete", space_id, rule_id))
+        return {"ok": True}
+    def delete_ml_job(self, space_id, job_id):
+        self.calls.append(("ml-delete", space_id, job_id))
+        return {"ok": True}
+    def delete_slo(self, space_id, slo_id):
+        self.calls.append(("slo-delete", space_id, slo_id))
+        return {"ok": True}
     def create_case(self, space_id, body):
         return {"ok": True}
 class FakeSearch:
@@ -48,9 +61,7 @@ class Env:
     def __init__(self, world, hits=None, license=TRIAL, versions=OK) -> None:
         self.world, self.kibana = world, FakeKibana()
         app = world.client.app
-        self.config, self.sre = SreConfigStore(), InMemorySreRepository()
-        app.dependency_overrides[get_sre_config] = lambda: self.config
-        app.dependency_overrides[get_sre_repository] = lambda: self.sre
+        self.sre = RepositorySre(world.repo)
         app.dependency_overrides[get_version_status] = lambda: versions
         app.dependency_overrides[get_license_status] = lambda: license
         app.dependency_overrides[get_clock] = lambda: (lambda: NOW)
@@ -95,7 +106,12 @@ def test_put_applies_through_the_manager_stores_and_audits(world, path, item, ki
     assert resp.status_code == 200, resp.text
     assert [r["id"] for r in resp.json()] == [item["id"]]
     tenant = world.tenant_ids["a"]
-    assert env.kibana.calls[0] == (kind, f"dpe-{tenant}", f"{tenant}-{item['id']}")
+    name, space, ident = env.kibana.calls[0]
+    assert (name, space) == (kind, f"dpe-{tenant}")
+    if kind == "slo":  # a tenant UUID plus the id exceeds the 36 characters Kibana accepts for an SLO id
+        assert ident == SreManager._kibana_slo_id(f"{tenant}-{item['id']}") and 8 <= len(ident) <= 36
+    else:
+        assert ident == f"{tenant}-{item['id']}"
     assert [r["id"] for r in call(world, "GET", path, role="viewer").json()] == [item["id"]]
     audit = world.repo.for_tenant(env.ctx()).audit.list()
     assert any(e.action.endswith(".updated") for e in audit)
@@ -143,12 +159,15 @@ def test_unlicensed_backend_is_409_capability_unavailable_with_reason(world, pat
     assert resp.json()["detail"]["code"] == "capability_unavailable"
     assert resp.json()["detail"]["reason"] == "license_basic"
     assert env.kibana.calls == []
-def test_unconfigured_kibana_is_503_and_stores_nothing(world) -> None:
+def test_kibana_failure_keeps_the_record_marked_sync_failed(world) -> None:
     env = Env(world)
-    env.kibana.put_alert_rule = lambda *a: (_ for _ in ()).throw(RuntimeError("down"))
+    env.kibana.put_alert_rule = lambda *a: (_ for _ in ()).throw(RuntimeError("down api_key=abc123SECRET"))
     resp = call(world, "PUT", "/v1/alert-rules", json=[RULE])
-    assert resp.status_code == 503 and resp.json()["detail"]["code"] == "observability_unavailable"
-    assert call(world, "GET", "/v1/alert-rules").json() == []
+    assert resp.status_code == 200
+    [item] = resp.json()
+    assert item["id"] == RULE["id"] and item["sync_state"] == "sync_failed"
+    assert item["sync_error"] == "observability_unavailable" and "abc123SECRET" not in resp.text
+    assert [r["sync_state"] for r in call(world, "GET", "/v1/alert-rules").json()] == ["sync_failed"]
 # -- SLO reading ---------------------------------------------------------------------------------------------------
 def slo_doc(world, good: int, total: int, tenant: str = "a") -> dict[str, Any]:
     return {TENANT_FIELD: world.tenant_ids[tenant], "@timestamp": "2025-03-10T11:00:00+00:00",
@@ -277,4 +296,121 @@ def test_handovers_list_only_the_tenants_reports(world) -> None:
     assert reports[0]["tenant_id"] == world.tenant_ids["a"]
     assert call(world, "GET", f"/v1/nightshift/handovers?tenant_id={world.tenant_ids['b']}",
                 role="viewer").status_code == 403
-    assert call(world, "GET", "/v1/nightshift/handovers", tenant="default", role="viewer").json() == []
+    world.add_tenant("c")
+    assert call(world, "GET", "/v1/nightshift/handovers", tenant="c", role="viewer").json() == []
+# -- API and worker share the records ------------------------------------------------------------------------------
+class _Analyzer:
+    def run(self, agent_type, task_input, ctx):
+        class Task:
+            output = {"causes": [{"kind": "throughput", "description": "consumer lag"}]}
+        return Task()
+class _Queue:
+    def __init__(self) -> None:
+        self.jobs: list[Any] = []
+    def enqueue_runbook(self, ctx, job):
+        self.jobs.append(job)
+        return f"job-{len(self.jobs)}"
+class _Quiet:
+    def notify(self, ctx, user_id, subject, body) -> None:
+        return None
+class _NoMetrics:
+    def metrics(self, ctx, query):
+        return GatewayResult(data=None, observability_status="ok")
+class _Locator:
+    def __init__(self, environment_id: str) -> None:
+        self.environment_id = environment_id
+    def locate(self, ctx, resource_id):
+        from dpe_obs.sre.models import ResourceInfo
+        return ResourceInfo(environment_id=self.environment_id, resource_type="kafka")
+def _worker_repository(world):
+    """A second repository instance on the same database, as a separate worker process would open it. The
+    in-memory store cannot be opened twice, so there it is the same instance."""
+    url = os.environ.get("DPE_TEST_DATABASE_URL")
+    if type(world.repo).__name__ != "PostgresRepository":
+        return world.repo, lambda: None
+    from dpe_store.postgres import PostgresRepository
+    other = PostgresRepository(url)
+    return other, other.dispose
+def _night_scheduler(repository, ctx, environment_id, queue):
+    from dpe_api.sre_dependencies import RepositoryProfileLookup
+    from dpe_obs.sre.nightshift import NightShiftConfig, NightShiftScheduler
+    from dpe_obs.sre.runbooks import RunbookCatalog
+    view = repository.for_tenant(ctx)
+    return NightShiftScheduler(
+        ctx=ctx, config=NightShiftConfig(enabled=True), analyzer=_Analyzer(), incidents=view.incidents,
+        gateway=_NoMetrics(), runbooks=RunbookCatalog(), profiles=RepositoryProfileLookup(repository),
+        locator=_Locator(environment_id), worker_queue=queue, notifier=_Quiet(), audit=view.audit,
+        repo=RepositorySre(repository).for_tenant(ctx))
+def test_worker_instance_sees_the_api_standing_approval_and_each_use_is_spent_once(world) -> None:
+    env = Env(world)
+    env_id = env.environment()
+    body = {**approval_body(env_id), "scope": {"environment_ids": [env_id], "resource_types": ["kafka"],
+                                               "runbook_ids": ["lag-high"]}, "max_uses": 1}
+    created = call(world, "POST", "/v1/standing-approvals", role="approver", json=body)
+    assert created.status_code == 201, created.text
+    worker_repo, close = _worker_repository(world)
+    try:
+        ctx = TenantContext(world.tenant_ids["a"], "night-worker", Role.admin, TenantStatus.active)
+        incidents = [worker_repo.for_tenant(ctx).incidents.create("high", f"lag {n}", "kafka-1") for n in range(2)]
+        assert [a.id for a in RepositorySre(worker_repo).for_tenant(ctx).standing_approvals.list()] == [created.json()["id"]]
+        queue, night = _Queue(), NOW + timedelta(hours=15)  # Tuesday 03:00 UTC, before the approval expires
+        schedulers = [_night_scheduler(worker_repo, ctx, env_id, queue) for _ in incidents]
+        gate = threading.Barrier(len(schedulers))
+        def tick(scheduler):
+            gate.wait()
+            scheduler.tick(night)
+        threads = [threading.Thread(target=tick, args=(s,)) for s in schedulers]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        assert len(queue.jobs) == 1 and queue.jobs[0].standing_approval_id == created.json()["id"]
+        assert queue.jobs[0].tenant_id == world.tenant_ids["a"]
+        escalated = [e for e in worker_repo.for_tenant(ctx).audit.list() if e.action == "nightshift.escalated"]
+        # which reason the loser sees depends on whether it read the approval before or after the winner's update
+        assert [e.metadata["reason"] for e in escalated] in (["standing_approval_exhausted"],
+                                                              ["no_covering_standing_approval"])
+        spent = RepositorySre(world.repo).for_tenant(ctx).standing_approvals.get(created.json()["id"])
+        assert spent.uses == 1  # the API process reads what the worker wrote
+    finally:
+        close()
+def test_runbooks_triage_and_handovers_written_by_the_worker_are_read_by_the_api(world) -> None:
+    env = Env(world)
+    env_id = env.environment()
+    worker_repo, close = _worker_repository(world)
+    try:
+        ctx = TenantContext(world.tenant_ids["a"], "night-worker", Role.admin, TenantStatus.active)
+        call(world, "PUT", "/v1/oncall/schedules", json=[SCHEDULE])
+        scheduler = _night_scheduler(worker_repo, ctx, env_id, _Queue())
+        worker_repo.for_tenant(ctx).incidents.create("high", "lag", "kafka-1")
+        night = NOW + timedelta(hours=15)
+        assert scheduler.tick(night).triaged
+        assert scheduler.tick(night + timedelta(hours=9)).handover is not None  # business hours: handover is built
+        reports = call(world, "GET", "/v1/nightshift/handovers", role="viewer").json()
+        assert len(reports) == 1 and reports[0]["tenant_id"] == world.tenant_ids["a"]
+        assert call(world, "GET", "/v1/nightshift/handovers", tenant="b", role="viewer").json() == []
+    finally:
+        close()
+def test_alert_groups_and_counters_persist_across_correlators(world) -> None:
+    env = Env(world)
+    ctx = env.ctx()
+    worker_repo, close = _worker_repository(world)
+    try:
+        def correlator(repository):
+            view = repository.for_tenant(ctx)
+            return AlertCorrelator(ctx, view.incidents, _NoWindowsSource(), view.audit, store=view.sre)
+        def alert(minutes, resource="res"):
+            return Alert(tenant_id=ctx.tenant_id, rule_id="r", resource_id=resource, severity="high",
+                         observed_at=NOW + timedelta(minutes=minutes))
+        correlator(world.repo).ingest([alert(0), alert(1)])
+        second = correlator(worker_repo)  # another process: loads the stored group and counters
+        second.ingest([alert(2), alert(300, "res-2")])
+        metrics = second.metrics()
+        assert (metrics.volume, metrics.suppressed_count) == (4, 0)
+        assert sorted(g.count for g in second.groups) == [1, 3]
+        assert correlator(world.repo).metrics().volume == 4
+        other = world.repo.for_tenant(env.ctx("b")).sre
+        assert other.state_get().alert_volume == 0 and other.record_list("alert_group") == []
+    finally:
+        close()
+class _NoWindowsSource:
+    def approved_windows(self, ctx):
+        return []

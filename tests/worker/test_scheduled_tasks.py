@@ -153,3 +153,30 @@ def test_suspended_tenants_are_not_evaluated_for_clearance() -> None:
     ScheduledTasks(repo, _service(repo, clock), source, clock=lambda: datetime.now(timezone.utc)
                    + timedelta(hours=1)).tick()
     assert source.calls == 0
+def test_tick_retries_failed_sre_syncs_for_active_tenants_only() -> None:
+    from dpe_obs.sre.management import AlertRuleSpec, SreManager
+    from dpe_obs.sre.sync import SreSync
+    from dpe_obs.version import evaluate_versions
+    class Kibana:
+        def __init__(self) -> None:
+            self.rules: list[str] = []
+        def put_alert_rule(self, space, rule_id, body):
+            self.rules.append(rule_id)
+            return {}
+    repo, clock, kibana = InMemoryRepository(), Clock(), Kibana()
+    active, suspended = repo.platform.tenants.create("active"), repo.platform.tenants.create("suspended")
+    spec = AlertRuleSpec(id="cpu", name="cpu", metric="cpu", threshold=1.0).model_dump(mode="json")
+    for tenant in (active, suspended):
+        ctx = TenantContext(tenant.id, "api", Role.admin, TenantStatus.active)
+        store = repo.for_tenant(ctx).sre
+        store.config_put("alert_rule", "cpu", spec)
+        store.config_mark("alert_rule", "cpu", "observability_unavailable")
+    repo.platform.tenants.set_status(suspended.id, TenantStatus.suspended)
+    sync = SreSync(SreManager(kibana, lambda: evaluate_versions("9.6.1", "9.6.1")),
+                   lambda c: repo.for_tenant(c).sre, clock=lambda: datetime.now(timezone.utc) + timedelta(hours=1))
+    result = ScheduledTasks(repo, _service(repo, clock), clock=clock, sre_sync=sync).tick()
+    assert result.tenants[active.id].sre_retried == 1 and result.tenants[suspended.id].sre_retried == 0
+    assert kibana.rules == [f"{active.id}-cpu"]
+    for tenant, state in ((active, "synced"), (suspended, "sync_failed")):
+        ctx = TenantContext(tenant.id, "api", Role.admin, TenantStatus.active)
+        assert repo.for_tenant(ctx).sre.config_get("alert_rule", "cpu").sync_state == state

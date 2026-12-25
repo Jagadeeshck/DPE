@@ -20,7 +20,11 @@ from dpe_api.access.policy import DenyExternalWrite, ExternalWritePolicy
 from dpe_api.access.service import AccessService
 from dpe_api.governance.deps import build_governance_for_job
 from dpe_obs.alerts import alert_source_from_environment
-from dpe_obs.backend import validate_observability_settings
+from dpe_obs.backend import observability_backend, validate_observability_settings
+from dpe_obs.es_http import build_clients, cached_version_status
+from dpe_obs.gateway import CircuitBreaker
+from dpe_obs.sre.management import SreManager
+from dpe_obs.sre.sync import SreSync
 from dpe_api.incidents.notify import NoopSender, NotificationSender, NotificationService
 from dpe_worker.queue import Clock, utcnow
 from dpe_worker.scheduled import DEFAULT_ALERT_POLL_INTERVAL, DEFAULT_INTERVAL, ScheduledTasks
@@ -33,11 +37,22 @@ def governance_factory(repository: Any, resolver: SecretResolver) -> Callable[[s
     return lambda tenant_id: build_governance_for_job(repository, tenant_id, resolver, Redactor())
 
 
+def sre_sync_from_environment(repository: Any, environ: Any = None) -> SreSync | None:
+    """``SreSync`` on the Kibana named by the environment, or ``None`` when the backend is not ``elasticsearch`` or
+    the URLs are unset or not https (outside dev mode). The worker retries failed Kibana syncs with it."""
+    env = environ if environ is not None else os.environ
+    if observability_backend(env) != "elasticsearch":
+        return None
+    clients = build_clients(env)
+    if clients is None:
+        return None
+    manager = SreManager(clients[1], cached_version_status(env), CircuitBreaker())
+    return SreSync(manager, lambda ctx: repository.for_tenant(ctx).sre)
 def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = None,
                           provider: ConnectorProvider | None = None, write_policy: ExternalWritePolicy | None = None,
                           sender: NotificationSender | None = None, observation: Any = None, clock: Clock = utcnow,
                           interval: timedelta = DEFAULT_INTERVAL, alert_source: Any = None,
-                          governance: Any = None) -> ScheduledTasks:
+                          governance: Any = None, sre_sync: Any = None) -> ScheduledTasks:
     """Wire ``AccessService`` (provider, resolver, redactor, write policy, notifier) into ``ScheduledTasks``."""
     resolver = resolver or SecretResolver({}, dev_mode=parse_dev_mode())
     redactor = Redactor()
@@ -48,8 +63,10 @@ def build_scheduled_tasks(repository: Any, resolver: SecretResolver | None = Non
         alert_source = alert_source_from_environment()
     if governance is None:
         governance = governance_factory(repository, resolver)
+    if sre_sync is None:
+        sre_sync = sre_sync_from_environment(repository)
     return ScheduledTasks(repository, service, observation, clock=clock, interval=interval, alert_source=alert_source,
-                          alert_poll_interval=alert_poll_interval(), governance=governance)
+                          alert_poll_interval=alert_poll_interval(), governance=governance, sre_sync=sre_sync)
 def alert_poll_interval(environ: Any = None) -> timedelta:
     """``DPE_ALERT_POLL_SECONDS`` (default 300, minimum 30): interval of the Kibana alert catch-up poll."""
     raw = (environ if environ is not None else os.environ).get("DPE_ALERT_POLL_SECONDS", "").strip()

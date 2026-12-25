@@ -93,6 +93,19 @@ def test_quality_and_lineage_are_served_with_dataobs(world, monkeypatch) -> None
     use(world, FakeSearch([{TENANT_FIELD: world.tenant_ids["a"], "check": "x"}]))
     assert get(world, "quality").json()["data"] == {"checks": [{TENANT_FIELD: world.tenant_ids["a"], "check": "x"}]}
     assert get(world, "lineage").json()["observability_status"] == "ok"
+@pytest.mark.parametrize("path", ["quality", "lineage"])
+def test_capability_gate_fails_closed_when_the_status_cannot_be_computed(world, monkeypatch, path) -> None:
+    monkeypatch.setenv("DPE_OBSERVABILITY_BACKEND", "not-a-backend")
+    client = use(world, FakeSearch([{TENANT_FIELD: world.tenant_ids["a"], "check": "x"}]))
+    resp = get(world, path)
+    assert resp.status_code == 503
+    assert resp.json()["detail"]["code"] == "observability_status_unavailable"
+    assert "data" not in resp.json() and client.calls == []
+def test_app_startup_rejects_an_invalid_backend_setting(monkeypatch) -> None:
+    from dpe_api.app import create_app
+    monkeypatch.setenv("DPE_OBSERVABILITY_BACKEND", "not-a-backend")
+    with pytest.raises(ValueError):
+        create_app()
 def test_unsupported_version_is_not_reported_as_missing_capability(world, monkeypatch) -> None:
     monkeypatch.setenv("DPE_OBSERVABILITY_BACKEND", "elasticsearch")
     use(world, versions=evaluate_versions("9.5.0", "9.5.0"))

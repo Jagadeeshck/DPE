@@ -1,6 +1,6 @@
 # Observability Gateway Contract
 
-- **Version:** 1.4.0
+- **Version:** 1.5.0
 - **Producer:** WS7 (`src/dpe_obs/`)
 - **Consumers:** WS1 (API routes, incident intake), WS8 (agents, read only), WS9 (through REST), WS11 (connector telemetry)
 - **Requirements:** 11, 12, 13, 20, 16.7
@@ -75,3 +75,4 @@ See `README.md` common rules. Additionally:
 - 1.2.0 (additive): the Kibana incident source is "signal, then verify by pull" (`POST /v1/hooks/kibana/alerts`, `KibanaAlertSource`, one incident per Kibana alert, catch-up poll). It replaces the 1.1.0 fixed signed body per rule, which was never released.
 - 1.3.0 (additive): HTTP adapters, `build_backend`, https requirement for the Elasticsearch and Kibana URLs, alert source wiring in the API and the scheduled worker, `dpe_obs.setup_cli`.
 - 1.4.0 (additive): `DPE_ELASTICSEARCH_MODE`, `DPE_ELASTICSEARCH_CA_BUNDLE`, `DPE_ELASTICSEARCH_API_KEY_FILE`, license detection and license-aware capabilities in the status document, a separate Kibana signal token (`DPE_KIBANA_SIGNAL_SECRET_*`), `dpe_obs.post_apply` (registers resources and creates the default rules after a successful apply), `dpe_obs.license_cli`, `setup_cli --rules`. The collector renderer requires https for the Elasticsearch endpoint unless `DPE_DEV_MODE=true`.
+- 1.5.0 (additive): SRE desired-state sync. `PUT /v1/slos`, `/v1/alert-rules` and `/v1/anomaly-jobs` take the full desired list. DPE stores it, diffs it against the stored records and applies creates, updates and deletes to Kibana in that order (`SreSync`). Each item records `sync_state` (`synced` or `sync_failed`) and `sync_error`, a fixed code (`observability_unavailable`, `version_unsupported`, `invalid_definition`, `sync_error`), never a response body. A Kibana failure keeps the DPE record. An item removed from the list whose delete failed stays with `pending_delete: true` until Kibana deletes it. The scheduled worker retries `sync_failed` items (backoff 30 seconds doubling to 15 minutes) and `pending` items left by a crashed request. `HttpKibana` gains `put_slo`, `delete_slo`, `delete_alert_rule`, `put_ml_job` (job and datafeed, then open and start; an existing job is replaced) and `delete_ml_job`; ML calls go to Elasticsearch `/_ml`. SLO ids longer than 36 characters are replaced by a stable digest because Kibana limits them. Quality and lineage reads return 503 `observability_status_unavailable` when the status cannot be computed. Request bodies follow the Kibana 9.6 APIs but were tested against a fake HTTP server only, not a live Kibana.

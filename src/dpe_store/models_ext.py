@@ -267,3 +267,55 @@ class SigningKey(_Record):
     status: SigningKeyStatus = "active"
     not_before: datetime
     retire_after: datetime | None = None
+
+
+# SRE records (contract 1.11.0) -------------------------------------------------------------------------------
+
+SreConfigKind = Literal["slo", "alert_rule", "anomaly_job"]
+SreRecordKind = Literal["oncall_schedule", "runbook", "handover_report", "alert_group"]
+SreSyncState = Literal["pending", "synced", "sync_failed"]
+SRE_CONFIG_KINDS = frozenset(get_args(SreConfigKind))
+SRE_RECORD_KINDS = frozenset(get_args(SreRecordKind))
+SRE_BOOKKEEPING_KINDS = frozenset({"handover_report", "alert_group"})  # writable while the tenant is suspended
+
+
+class SreConfigRecord(TenantRecord):
+    """DPE's desired state of one SLO, alert rule or anomaly job and the result of the last Kibana sync.
+    ``pending_delete`` means the item was removed from the desired list and Kibana still has to delete it."""
+
+    kind: SreConfigKind
+    item_id: str
+    body: dict[str, Any] = Field(default_factory=dict)
+    sync_state: SreSyncState = "pending"
+    sync_error: str | None = None
+    sync_attempts: int = 0
+    pending_delete: bool = False
+    updated_at: datetime
+    synced_at: datetime | None = None
+
+
+class SreRecord(TenantRecord):
+    """A schedule, runbook, handover report or alert group, stored as one JSON document per ``(kind, item_id)``."""
+
+    kind: SreRecordKind
+    item_id: str
+    body: dict[str, Any] = Field(default_factory=dict)
+
+
+class StandingApprovalRecord(TenantRecord):
+    scope: dict[str, Any] = Field(default_factory=dict)
+    risk_ceiling: Literal["low", "medium", "high"] = "low"
+    expires_at: datetime
+    max_uses: int = Field(ge=1)
+    uses: int = Field(default=0, ge=0)
+    created_by: str = ""
+
+
+class SreState(BaseModel):
+    """Per-tenant Night_Shift shift start and the Alert_Zero counters."""
+
+    model_config = ConfigDict(frozen=True)
+
+    shift_start: datetime | None = None
+    alert_volume: int = 0
+    alert_suppressed: int = 0
