@@ -10,6 +10,7 @@ Model: shared control plane, `tenant_id` on every row, enforced in the repositor
 
 1. **`tenant_id` on every record.** Every tenant-owned table, document, index entry, job, log line and audit event carries exactly one `tenant_id`.
 2. **Tenant comes from the credential only.** Derive `TenantContext(tenant_id, user_id, role, tenant_status)` in the authenticator. Routes get it only through the `tenant_ctx` dependency. Never read the tenant from a body, query string, header or path to decide scope.
+2a. **Roles may span Tenants, tokens never do.** A Role's scope is one Tenant, a list or `*`. A token is issued for exactly one Tenant chosen from the user's grants; switching Tenant issues a new token. Tenant admins create Roles for their own Tenant only; multi-tenant Roles are platform-only.
 3. **Mismatched tenant id is rejected.** If a request carries a `tenant_id` that differs from the context, return 403.
 4. **Cross-tenant access looks like 404.** Reading, updating or deleting another tenant's resource must return the same response as a nonexistent id. Repositories return `None` and routes map it to 404. Never return 403 for "exists but not yours".
 5. **Repositories are tenant-bound.** Use `repository.for_tenant(ctx)`. No query without the tenant filter, no `get_by_id` across tenants.

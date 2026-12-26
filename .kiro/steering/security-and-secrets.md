@@ -26,7 +26,8 @@ inclusion: always
 
 ## Other rules
 
-- Authentication: ordered realms per tenant (native local accounts with argon2id and admin TOTP, customer OIDC, JWT service accounts) plus hashed static API tokens. Unauthenticated access exists only in the explicit local development setting.
+- MFA: platform operators always need TOTP. From task 22.15 (pilot), Tenant users (admins included) enrol TOTP optionally from their profile, unless the Tenant `mfa_policy.required_roles` names one of their Roles.
+- Authentication: ordered realms per tenant (native local accounts with argon2id and TOTP, customer OIDC, JWT service accounts) plus hashed static API tokens. Unauthenticated access exists only in the explicit local development setting.
 - Validate input at API boundaries. Use parameterized queries. No string-built SQL or Elasticsearch queries from user input.
 - Cloud networking defaults to private access.
 - Webhooks verify an HMAC signature using a per-tenant secret reference. Invalid signature returns 401 and writes a security audit event.

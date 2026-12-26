@@ -419,6 +419,41 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.14 Night_Shift scheduled wiring
     - Night_Shift in the scheduled worker tick (`DPE_NIGHTSHIFT_ENABLED`, `DPE_NIGHTSHIFT_TICK_SECONDS`, tenant setting `night_shift`), runbook runs and jobs under a consumed standing approval re-verified by `RunbookDispatchRunner`, one handover per shift, exactly once across two scheduled workers on PostgreSQL, axe e2e teardown budget
     - _Requirements: 20, 22_
+  - [ ] 22.15 Sign-in fixes and optional MFA for the pilot
+    - Install modes pass `DPE_AUTH_*`, `DPE_BOOTSTRAP_*`, `DPE_TRUSTED_PROXIES` and `DPE_NIGHTSHIFT_*` as documented settings (compose, Helm values, VM `dpe_settings`); a non-AWS auth secret backend so local login works without AWS Secrets Manager; generic sign-in error for an unknown tenant; QR code on MFA enrolment; MFA optional for Tenant users with enrolment from the profile, Tenant `mfa_policy.required_roles`, MFA still required for platform operators
+    - Property 50 (MFA policy is in 24.2)
+    - _Requirements: 2.13, 2.20, 2.21, 2.22, 15_
+- [ ] 24. Release 0.2: roles, admin console, onboarding (not started)
+  - [ ] 24.1 Roles and Role_Grants with tenant scope
+    - `roles` and `role_grants` tables and migration, built-in Roles as records, custom Roles from the permission list, permissions in `TenantContext`, role mappings naming Roles, Tenant picker and `POST /v1/auth/session/tenant`, Tenant admins limited to own-Tenant scope, platform routes for cross-tenant Roles, admin screens
+    - _Requirements: 2.2, 2.6, 2.10, 2.18, 2.19_
+  - [ ]* 24.2 Property tests for MFA policy and role scope
+    - **Property 50: MFA policy**, **Property 51: Role scope bounds access**
+    - **Validates: Requirements 2.2, 2.13, 2.18, 2.19, 2.20**
+  - [ ] 24.3 Admin console and DPE self-observability
+    - `/admin` Tenant and platform sections, OpenTelemetry SDK in API, worker and scheduler, `dpe-platform-*` indices, platform gateway routes, DPE health view, default platform alerts
+    - _Requirements: 25_
+  - [ ] 24.4 Capability catalog
+    - `docs/contracts/capability-catalog.yaml`, adapter declarations, `GET /v1/providers/{id}/capabilities`, Baseline_Platform resolution, AWS entries implemented as Terraform modules (S3, MSK, EMR Serverless, RDS, OpenSearch first; Bedrock, SageMaker, Athena, Glue, EKS, ECS next)
+    - _Requirements: 28_
+  - [ ] 24.5 AWS secure network model
+    - Routable_VPC and Isolated_VPC modules, private NAT, Transit Gateway or peering attachment, gateway and interface endpoints per selected service, deny-by-default security groups, KMS per Environment, flow logs, policy rules `network.no_public_ip`, `network.no_igw_in_isolated`, `network.cidr_valid`
+    - _Requirements: 27_
+  - [ ] 24.6 Onboarding wizard and AWS account vending
+    - Wizard with saved progress, existing-account path, `account_vending` Change_Request through a management-account Cloud_Connection, roles installed in the vended account, Blueprint and plan from the selections, submit for approval only
+    - _Requirements: 17.1, 26_
+  - [ ] 24.7 Telemetry profiles for AWS services
+    - Telemetry_Profile per service in the plan, CloudWatch metric streams and log subscriptions through Firehose or the Elastic AWS integration, EDOT collector for hosts and containers, per-service dashboards, Alert_Rules and SLO templates, telemetry-arrival status per Platform_Resource
+    - _Requirements: 29_
+  - [ ]* 24.8 Property tests for network, catalog and telemetry
+    - **Property 52**, **Property 53**, **Property 54**
+    - **Validates: Requirements 26, 27, 28, 29**
+  - [ ] 24.9 Marketplace extension point
+    - `docs/contracts/marketplace-manifest.md`, validator, signature check shared with Connector_Plugin, registry, governed install; no products or UI
+    - **Property 55**
+    - _Requirements: 30_
+  - [ ] 24.10 Catalog mappings for Azure, GCP, IBM Cloud, Oracle Cloud and VMware (preview)
+    - _Requirements: 28.3_
 - [ ] 23. Provider roadmap after the pilot (not started)
   - [ ] 23.1 Validate the Azure adapter on a real account
     - _Requirements: 5.2, 5.9_

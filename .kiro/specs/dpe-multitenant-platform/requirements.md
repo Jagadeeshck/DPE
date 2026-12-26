@@ -43,7 +43,17 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 - **Install_Mode**: A supported way to run DPE itself: Kubernetes with the Helm chart, a single host with docker-compose, or a self-managed installation on virtual machines without containers.
 - **Incident**: A DataObs-detected problem on a Component or data asset.
 - **Remediation_Action**: A proposed, approvable change that addresses an Incident, such as a scale-up, restart or configuration change, executed as a Deployment_Run.
-- **Tenant_Account**: A customer-owned cloud account, subscription, project or on-premises endpoint that a Tenant supplies as input. DPE does not create Tenant_Accounts.
+- **Tenant_Account**: A customer-owned cloud account, subscription, project or on-premises endpoint. A Tenant either supplies an existing one or has DPE create one through Account_Vending.
+- **Account_Vending**: The governed creation of a new Tenant_Account inside the customer's own organization (for AWS, AWS Organizations or Control Tower in the customer's management account), run as plan, approval and apply.
+- **Role**: A named set of permissions with a tenant scope (one Tenant, a list of Tenants, or all Tenants), as in Elasticsearch roles. Built-in roles are viewer, builder, approver and admin.
+- **Role_Grant**: The assignment of a Role to a user, either directly or through a role mapping rule.
+- **Admin_Console**: The part of the Frontend for platform and Tenant administration, configuration and DPE's own monitoring.
+- **Routable_VPC**: The network that uses a customer-supplied CIDR routable from the customer network and holds only ingress, egress and connectivity endpoints.
+- **Isolated_VPC**: The network with a non-routable CIDR (default `100.64.0.0/16`) that holds all provisioned infrastructure.
+- **Capability_Catalog**: The list of platform capabilities (streaming, object storage, processing, relational database, search, AI and machine learning, query, ETL, containers) mapped to the native service of each cloud.
+- **Baseline_Platform**: The set of capabilities DPE builds when a Tenant selects no services: streaming, object storage, processing, relational database and search.
+- **Telemetry_Profile**: The generated collection and shipping configuration that sends a provisioned service's metrics, logs and traces to the Tenant's Elasticsearch indices.
+- **Marketplace_Product**: An installable add-on packaged with a signed manifest and offered through the marketplace.
 - **State_Backend**: The location and mechanism holding Terraform state and execution for one Tenant_Account and Environment. Supported strategies are tenant-account storage, a Tenant-supplied Terraform workspace, and platform-managed storage for local development.
 - **Governance_Profile**: A per-Environment set of rules for approvals, change windows, promotion and evidence requirements.
 - **Change_Request**: A governed record that proposes a change to an Environment and carries its Blueprint version, plan, policy results, cost estimate and approvals.
@@ -98,22 +108,27 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 #### Acceptance Criteria
 
 1. THE Control_Plane SHALL authenticate users through OpenID Connect, local accounts, JWT bearer tokens and static API tokens, through ordered authentication realms.
-2. THE Control_Plane SHALL enforce the roles viewer, builder, approver and admin within each Tenant.
+2. THE Control_Plane SHALL provide the built-in Roles viewer, builder, approver and admin, and SHALL let administrators create custom Roles from the permission list. Each Role carries a tenant scope, and a user SHALL access only the data of the Tenants in the scope of the user's Role_Grants.
 3. WHEN a user without the approver role attempts to approve a Deployment_Run, THE Control_Plane SHALL reject the request with an authorization error.
 4. WHERE a Tenant enables separation of duties, THE Control_Plane SHALL reject an Approval made by the same user who requested the Deployment_Run.
 5. IF a credential is missing, expired or invalid, THEN THE Control_Plane SHALL reject the request with an authentication error.
-6. WHERE a Tenant configures a single sign-on identity provider, THE Control_Plane SHALL map identity provider group claims to Tenant roles.
+6. WHERE a Tenant configures a single sign-on identity provider, THE Control_Plane SHALL map identity provider group claims to Roles.
 7. THE Control_Plane SHALL disable unauthenticated access in every deployment mode except an explicit local development setting.
 8. THE Control_Plane SHALL identify the Tenant first, then run only that Tenant's authentication realms in their configured order, trying only the realms that handle the credential type. WHEN a realm recognises a credential and finds it invalid, THE Control_Plane SHALL stop the chain and reject the request, and a credential that no realm recognises SHALL receive the same generic authentication error.
 9. THE Control_Plane SHALL derive the Tenant of a bearer token from the realm record bound to its issuer and audience, never from the request.
 10. THE Control_Plane SHALL map realm identities to Tenant roles through role mapping rules over realm name, user name, email and claims, SHALL grant the highest role among the matching rules, and SHALL grant no access to an identity that matches no rule.
 11. THE native realm SHALL store passwords as argon2id hashes, require at least 12 characters, compare in constant time, lock an account after repeated failures, rate limit attempts per account and per address, and return the same response for an unknown user as for a wrong password.
 12. THE native realm SHALL issue access tokens that expire within 15 minutes and refresh tokens that rotate on every use, and WHEN a rotated refresh token is presented again THE Control_Plane SHALL revoke the whole token family. A password change SHALL revoke the user's sessions.
-13. THE Control_Plane SHALL require TOTP and recovery codes for local users with the admin role, and SHALL never store, log or return a password, token, TOTP secret or recovery code after the one-time display.
+13. THE Control_Plane SHALL let every local user enrol TOTP and recovery codes later from the user profile, and SHALL NOT require MFA for Tenant users unless the Tenant's MFA policy names one of their Roles. THE Control_Plane SHALL require MFA for platform operators. THE Control_Plane SHALL never store, log or return a password, token, TOTP secret or recovery code after the one-time display.
 14. WHERE a Tenant sets its native login policy to `enabled`, `break_glass_only` or `disabled`, THE Control_Plane SHALL apply it to local login, and an invalid stored value SHALL be treated as `disabled`.
 15. THE Control_Plane SHALL run a separate platform realm chain for platform operators, and a platform token SHALL never be accepted for a Tenant route or the reverse.
 16. THE Control_Plane SHALL require every OIDC and JWT realm to have an (issuer, audience) pair that is unique across all Tenants, and WHEN a pair is already bound THE Control_Plane SHALL reject the realm with a generic 409 that does not name the other Tenant.
 17. THE Control_Plane SHALL create the first platform administrator and the default Tenant's first administrator at install with a one-time password that is shown once and must be changed at first login, and SHALL provide a host-side password reset that needs database access, has no HTTP route and writes an audit event.
+18. THE Control_Plane SHALL sign users in with a user name and password only. WHEN a user has Role_Grants for more than one Tenant, THE Frontend SHALL let the user pick the active Tenant from those grants, and each issued token SHALL be bound to exactly one Tenant.
+19. A Tenant administrator SHALL create Roles scoped only to the administrator's own Tenant. Only a platform administrator SHALL create a Role whose scope covers more than one Tenant or all Tenants.
+20. WHERE a Tenant sets an MFA policy that requires MFA for named Roles, THE Control_Plane SHALL require MFA enrolment before issuing a token to a user holding one of those Roles.
+21. IF a user enters a Tenant that does not exist, THEN THE Frontend SHALL show a generic sign-in error that does not reveal whether the Tenant exists.
+22. THE Frontend SHALL show MFA enrolment as a QR code together with the manual key.
 
 ### Requirement 3: Persistent State and Audit Trail
 
@@ -340,7 +355,7 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 
 #### Acceptance Criteria
 
-1. THE Control_Plane SHALL accept a Tenant_Account as input for each Environment and SHALL NOT create cloud accounts, subscriptions or projects.
+1. THE Control_Plane SHALL accept an existing Tenant_Account for each Environment, or create one through Account_Vending. Account_Vending SHALL run only in the customer's own organization, only as a Deployment_Run with plan, approval and apply, and never from the Agent_Layer.
 2. THE Control_Plane SHALL associate each Environment with exactly one Tenant_Account and one State_Backend.
 3. THE DPE_Platform SHALL support the State_Backend strategies tenant-account storage, Tenant-supplied Terraform workspace and platform-managed storage.
 4. WHERE the State_Backend is tenant-account storage, THE Worker_Layer SHALL store Terraform state and locks in the Tenant_Account using role-assumption or federated credentials.
@@ -495,3 +510,82 @@ This spec turns DPE into a full product: a multi-tenant platform that lets any o
 11. THE Frontend SHALL reach first meaningful paint within 2 seconds on a reference desktop profile for the console home page.
 12. THE Frontend SHALL support Tenant-level display of the Tenant name and logo alongside the KJC InfoTech branding.
 13. THE DPE_Platform SHALL keep the KJC InfoTech branding assets in one versioned location so that all surfaces use the same assets.
+
+### Requirement 25: Admin Console and DPE Self-Observability
+
+**User Story:** As a platform or Tenant administrator, I want one admin page for configuration and for monitoring DPE itself, so that I can run DPE without going to other tools.
+
+#### Acceptance Criteria
+
+1. THE Frontend SHALL provide an Admin_Console reachable only by users with an administration permission.
+2. THE Admin_Console SHALL let a Tenant administrator manage users, Roles, Role_Grants, role mappings, realms, the MFA policy, Cloud_Connections, State_Backends, Governance_Profiles, notification channels and integrations of that Tenant.
+3. THE Admin_Console SHALL let a platform administrator manage Tenants, platform realms, platform operators, cross-tenant Roles, the Observability_Backend connection and license status.
+4. THE DPE_Platform SHALL send its own metrics, logs and traces (API, worker, queue, database and Observability_Backend connection) through OpenTelemetry to a platform index pattern `dpe-platform-*` that is separate from every Tenant index.
+5. THE Admin_Console SHALL show, for platform administrators, DPE health: API latency and error rate, queue depth and age, worker status, failed jobs, database health, migration version, signing-key age, license expiry and Observability_Backend status.
+6. THE Admin_Console SHALL show a Tenant administrator only the usage, jobs and audit events of that Tenant, never platform telemetry of other Tenants.
+7. WHEN a DPE health indicator crosses its threshold, THE DPE_Platform SHALL raise a platform alert to the platform notification channels.
+
+### Requirement 26: Tenant Onboarding
+
+**User Story:** As a new Tenant administrator, I want a guided onboarding, so that I can go from no setup to a working data platform in one flow.
+
+#### Acceptance Criteria
+
+1. THE Frontend SHALL provide an onboarding wizard that asks whether the Tenant already has a Tenant_Account.
+2. WHEN the Tenant has a Tenant_Account, THE wizard SHALL create a Cloud_Connection through role assumption and verify it with a read-only check.
+3. WHEN the Tenant has no Tenant_Account, THE wizard SHALL create an Account_Vending Change_Request in the customer's management account, which runs only after plan and approval.
+4. THE wizard SHALL ask for the Routable_VPC CIDR, validate that it is a private range of size /16 to /24 that does not overlap the Isolated_VPC CIDR, and accept an optional Isolated_VPC CIDR from the shared address space `100.64.0.0/10`.
+5. THE wizard SHALL list the services of the Capability_Catalog for the selected cloud and let the user select any subset.
+6. WHEN the user selects no services, THE wizard SHALL select the Baseline_Platform.
+7. THE wizard SHALL produce a Blueprint and a plan, show cost and policy results, and submit the plan for approval. THE wizard SHALL NOT apply.
+8. THE wizard SHALL let the user save progress and resume later.
+
+### Requirement 27: Secure Network Model
+
+**User Story:** As a security owner, I want all provisioned infrastructure in a network that cannot be reached from outside, so that the data platform has the smallest possible exposure.
+
+#### Acceptance Criteria
+
+1. THE Provider_Adapter SHALL place every data, compute and service endpoint in the Isolated_VPC and SHALL place only load balancers, private NAT gateways and transit or peering attachments in the Routable_VPC.
+2. THE Isolated_VPC SHALL have no internet gateway and no route to an internet gateway.
+3. THE Provider_Adapter SHALL reach cloud services from the Isolated_VPC through private endpoints (for AWS, VPC gateway and interface endpoints) and SHALL reach the customer network only through the Routable_VPC.
+4. THE Provider_Adapter SHALL create security rules that deny by default and allow only the ports each selected service needs, between the subnets that need them.
+5. THE Provider_Adapter SHALL encrypt data at rest with customer-managed keys and data in transit with TLS for every service that supports it.
+6. THE Provider_Adapter SHALL enable network flow logs for both networks and send them to the Tenant's observability indices.
+7. THE Policy_Engine SHALL block a Blueprint that places a resource with a public address or a public endpoint in either network unless a Governance_Profile exception allows it.
+
+### Requirement 28: Capability Catalog Across Clouds
+
+**User Story:** As a platform builder, I want to pick capabilities and get each cloud's native service, so that the same choices work on AWS, Azure, GCP, IBM Cloud, Oracle Cloud and VMware.
+
+#### Acceptance Criteria
+
+1. THE DPE_Platform SHALL define a Capability_Catalog in which each capability maps to one native service per provider, or is marked unavailable for that provider.
+2. THE Capability_Catalog for AWS SHALL cover at least Amazon S3, Amazon MSK, Amazon EMR Serverless, Amazon RDS, Amazon OpenSearch Service, Amazon Bedrock, Amazon SageMaker, Amazon Athena, AWS Glue, Amazon EKS and Amazon ECS.
+3. THE Capability_Catalog SHALL map the same capabilities to Azure, GCP, IBM Cloud, Oracle Cloud Infrastructure and VMware equivalents, and SHALL mark a mapping as preview until its Provider_Adapter is validated on a real account.
+4. THE Provider_Adapter SHALL declare the catalog entries it implements, and THE Frontend SHALL show only those entries as selectable.
+5. THE Baseline_Platform SHALL resolve per provider through the Capability_Catalog.
+
+### Requirement 29: Telemetry Configuration for Provisioned Services
+
+**User Story:** As an SRE, I want every platform DPE builds to ship its telemetry to Elasticsearch automatically, so that monitoring works from the first apply.
+
+#### Acceptance Criteria
+
+1. WHEN a Blueprint is planned, THE Observability_Integration SHALL generate a Telemetry_Profile for every selected service and include it in the same plan.
+2. THE Telemetry_Profile SHALL use the cloud's native export path for metrics and logs (for AWS, CloudWatch metric streams and log subscriptions through Amazon Data Firehose or the Elastic AWS integration) and an OpenTelemetry collector for hosts, containers and application traces.
+3. THE Telemetry_Profile SHALL send data only to the Tenant's indices (`dataobs-{tenant}-*`) and only over private connectivity from the Isolated_VPC.
+4. THE Observability_Integration SHALL install, for each selected service, default dashboards, Alert_Rules and SLO templates in the Tenant's Kibana space.
+5. THE Telemetry_Profile SHALL reference credentials for the Observability_Backend only as Secret_References.
+6. THE Observability_Module SHALL show, for each Platform_Resource, whether telemetry is arriving and when it last arrived.
+
+### Requirement 30: Marketplace Extension Point
+
+**User Story:** As the product owner, I want a place to add marketplace products later, so that the basic platform does not need to change when products are added.
+
+#### Acceptance Criteria
+
+1. THE DPE_Platform SHALL define a Marketplace_Product manifest that declares the product's capabilities, required permissions, Blueprint fragments and telemetry needs.
+2. THE Control_Plane SHALL install a Marketplace_Product only when its manifest is valid and its signature verifies against a trusted key.
+3. THE Control_Plane SHALL install Marketplace_Products through plan, approval and apply like any other change.
+4. THE first release of the marketplace SHALL provide the manifest format, validation and registry only, without products or a marketplace user interface.

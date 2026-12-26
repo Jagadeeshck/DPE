@@ -11,7 +11,8 @@ Full spec: `.kiro/specs/dpe-multitenant-platform/` (requirements.md, design.md, 
 ## What DPE does
 
 - Provisions streaming, relational database, search, object storage, compute and observability components in customer clouds. Target order: **AWS** (pilot cloud, validated first), then Azure, GCP, VMware, IBM Cloud, Oracle Cloud Infrastructure, all through the same Provider_Contract. Azure and GCP adapters exist but are preview until validated on real accounts.
-- Deploys into customer-supplied Tenant_Accounts. DPE never creates cloud accounts, subscriptions or projects.
+- Deploys into Tenant_Accounts in the customer's own organization: an existing account the Tenant supplies, or (release 0.2) a new one created by Account_Vending through plan, approval and apply in the customer's management account. Agents never vend accounts.
+- Release 0.2 adds Roles with tenant scope (Elasticsearch-style), an admin console with DPE self-observability, an onboarding wizard, a routable plus isolated (`100.64.0.0/16`) network model, a capability catalog per cloud, telemetry profiles per service, and a marketplace extension point. See Requirements 25 to 30.
 - Built-in observability through the Observability_Gateway. **Pilot: Elasticsearch and Kibana 9.6 used directly, bundled (single node, Elastic trial license, pilot only) in all three install modes. Production uses customer-supplied endpoints.** DataObs (multi-tenant, Elasticsearch-native, OpenTelemetry-based) is added later behind the same gateway for data quality, lineage and pipelines. The UI shows observability data inside the DPE console.
 - Runs in three install modes: Kubernetes (Helm), a single host (docker-compose), and self-managed VMs without containers (Ansible and systemd).
 - Connects tenants to existing External_Platforms (Snowflake first) through governed access requests.

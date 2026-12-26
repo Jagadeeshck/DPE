@@ -569,7 +569,7 @@ Migration 0010 adds `local_users.password_expires_at`, binds existing local role
 - `email` is a fact for oidc and jwt identities only when the token has `email_verified` true.
 - Platform operators are local users of the default tenant named in the platform realm `operators`. The default tenant's admin routes treat them as nonexistent (404; creating a reserved name is a 409). Only a platform token can list, reset, disable or unlock them, through `/v1/auth/platform/users`. The bootstrap writes the operator's password to a platform-scoped reference (`DPE_BOOTSTRAP_PLATFORM_SECRET_REF`) or a file.
 - (issuer, audience) uniqueness covers realm records and legacy tenant settings: creating a realm or a tenant whose pair is already bound by either is a generic 409, and the legacy reader refuses a pair named by two tenants.
-- One-time passwords (bootstrap, admin reset, host reset) are never printed or logged. They go to a secret reference or to a new 0600 file in `DPE_BOOTSTRAP_DIR` (default `.dpe/bootstrap` in development mode only), and only the path is logged. Without a destination the bootstrap does nothing and says which setting is missing. They expire 24 hours after they are set. First login forces a password change, and admins and operators must enrol TOTP before a token is issued.
+- One-time passwords (bootstrap, admin reset, host reset) are never printed or logged. They go to a secret reference or to a new 0600 file in `DPE_BOOTSTRAP_DIR` (default `.dpe/bootstrap` in development mode only), and only the path is logged. Without a destination the bootstrap does nothing and says which setting is missing. They expire 24 hours after they are set. First login forces a password change. Platform operators must enrol TOTP before a token is issued. From task 22.15 (pilot), Tenant users (admins included) enrol TOTP only when they choose to or when the Tenant MFA policy names one of their Roles (see "Release 0.2: roles, admin console and onboarding").
 - Host recovery: `python -m dpe_api.auth_cli reset-password` (writes the file), `reset-mfa` (removes TOTP and recovery codes, revokes sessions, audited) and `retire-key -- <kid>` (ends the overlap of a rotated signing key after a compromise; the active key must be rotated first).
 - Recovery codes are consumed by one atomic repository call (row lock in PostgreSQL), so a code works once under concurrency.
 - Signing keys: the overlap is `DPE_AUTH_KEY_OVERLAP_SECONDS` (default 3600) and never shorter than the access-token lifetime. A replica still configured with an older reference does not flip the active key back while the newer key is usable; going back is an explicit rotate. The private key is cached in process memory for at most 5 minutes so a secret-backend outage does not stop sign-in. The public `GET /v1/auth/jwks` is served from a 30 second cache; verification reads the store.
@@ -581,6 +581,83 @@ Deliberate choices, with the reason:
 - The address limiter, the TOTP replay guard and the key caches live in each API process. With N replicas the address limit is N times higher and a TOTP code could be replayed once on another replica inside its 90 second window. The per-account failure counter and lockout are persisted and bound guessing regardless of replica count. A shared store (database or Redis) for these would add a write per request; revisit when more than a few replicas run.
 - Every failed login for a known tenant writes an audit event, as Requirement 2 requires for every failure. An attacker spread over many addresses can grow the audit chain; the per-address limiter bounds the rate per address, and the events are what detects such an attack. Sampling would hide it.
 - Timing is equalised on the password hash: every path runs exactly one argon2 verification (the dummy verify when no hash exists). A known account additionally writes its failure counter, and an unknown tenant skips the audit write. These differences are database writes of a few milliseconds against an argon2 verification of tens of milliseconds and network jitter; they are not equalised with artificial delays.
+
+## Release 0.2: roles, admin console and onboarding
+
+Requirements 2.2, 2.13, 2.18 to 2.22, 17.1 and 25 to 30. Optional MFA, the unknown-Tenant error and the QR code ship in the pilot (task 22.15); everything else ships in release 0.2 (task 24).
+
+### Roles and the user directory (Requirement 2)
+
+Roles work like Elasticsearch roles. A Role is `(name, permissions[], tenant_scope)` where `tenant_scope` is one Tenant id, a list of Tenant ids or `*`. The four built-in Roles become predefined Role records scoped to their Tenant. Users are granted Roles directly (`role_grants`) or through role mapping rules, which now name Roles instead of the fixed role enum.
+
+- Tables (new migration): `roles` (`tenant_id` NULL for platform-owned cross-tenant Roles), `role_grants`. Tenant-owned Roles keep `tenant_id` and RLS. Cross-tenant Roles live with the platform realm records and are writable only through platform routes.
+- A Tenant admin can create Roles scoped only to its own Tenant; the API returns 403 for any other scope. Only a platform admin creates multi-tenant or `*` Roles.
+- Sign-in stays user name and password. After authentication the Control_Plane computes the Tenants covered by the user's Role_Grants. One Tenant: the token is issued for it. Several: the console shows a Tenant picker and `POST /v1/auth/session/tenant` issues a token for the chosen one. A token is always bound to exactly one Tenant, so `TenantContext`, the repositories and RLS stay single-tenant. Switching Tenant issues a new token.
+- `TenantContext.role` becomes `permissions: frozenset[Permission]`, the union of the permissions of the user's Roles that cover the token's Tenant. `require(permission)` checks that set. Separation of duties is unchanged.
+- An unknown Tenant at sign-in returns the same generic error as a wrong password, and the console shows "Sign-in failed. Check the tenant, user name and password."
+
+### MFA (Requirement 2.13, 2.20, 2.22)
+
+- Tenant setting `mfa_policy: {required_roles: [role names]}`, empty by default. A Tenant user is asked for MFA only when enrolled or when a held Role is in `required_roles`. Users enrol and remove TOTP from the profile page.
+- Platform operators always need MFA.
+- The enrolment screen renders the `otpauth://` URI as a QR code in the browser (no server-side image, the URI never leaves the response) plus the manual key.
+
+### Admin console and self-observability (Requirement 25)
+
+- Route `/admin` in the console, with Tenant sections (users, Roles, mappings, realms, MFA policy, connections, state backends, governance, channels, integrations) and platform sections (Tenants, platform realms and operators, cross-tenant Roles, observability backend, license, DPE health).
+- DPE instruments the API, worker and scheduler with the OpenTelemetry SDK and exports to the platform collector. Platform data goes to `dpe-platform-*` with no `tenant_id` term and is readable only through platform-token gateway routes. Tenant admins see their own usage, jobs and audit from the existing tenant routes.
+- Default platform alerts: API 5xx rate, p95 latency, queue age, failed jobs, database connections, signing key older than its rotation period, license expiring within 14 days, Observability_Backend unreachable.
+
+### Onboarding and account vending (Requirements 17.1, 26)
+
+- Wizard steps: Tenant_Account (existing or new), network CIDRs, capabilities, review plan, submit for approval. Progress is saved as an `onboarding_sessions` record.
+- Existing account: the current Cloud_Connection flow with role assumption and read-only verification.
+- New account (AWS): a Change_Request of type `account_vending` that runs Terraform with the `aws_organizations_account` resource, or the Control Tower Account Factory, through a role in the customer's management account. The management-account connection is a separate Cloud_Connection with its own role and is used for nothing else. After apply, the new account gets the DPE deploy role and the secrets-reader role from the same run, and its Cloud_Connection is created and verified. Agents never apply; drift detection covers the vended account.
+
+### Network model (Requirement 27)
+
+- Routable_VPC: the customer CIDR (/16 to /24, RFC 1918, no overlap with the Isolated_VPC). Holds internal load balancers, a private NAT gateway and the Transit Gateway or peering attachment. No internet gateway unless a Governance_Profile exception allows egress.
+- Isolated_VPC: `100.64.0.0/16` by default (shared address space, never routed to the customer network). Holds every data, compute and endpoint resource. No internet gateway. Outbound to the customer network through the private NAT in the Routable_VPC; AWS services through gateway endpoints (S3, DynamoDB) and interface endpoints (STS, KMS, Secrets Manager, CloudWatch, Logs, ECR, Glue, Athena, Bedrock, SageMaker as selected).
+- Security groups deny by default and are generated from each selected service's port list. KMS customer-managed keys per Environment. Flow logs for both VPCs go to the Tenant's indices.
+- New policy rules: `network.no_public_ip`, `network.no_igw_in_isolated`, `network.cidr_valid`.
+
+### Capability catalog (Requirement 28)
+
+`docs/contracts/capability-catalog.yaml` maps each capability to one service per provider. Adapters declare the entries they implement; the console reads the catalog through `GET /v1/providers/{id}/capabilities`.
+
+| Capability | AWS | Azure | GCP | IBM Cloud | Oracle Cloud | VMware |
+|---|---|---|---|---|---|---|
+| Object storage | S3 | Blob Storage / ADLS Gen2 | Cloud Storage | Cloud Object Storage | Object Storage | MinIO |
+| Streaming | MSK | Event Hubs (Kafka) | Managed Kafka | Event Streams | Streaming | Kafka |
+| Processing | EMR Serverless | Synapse Spark / HDInsight | Dataproc Serverless | Analytics Engine | Data Flow | Spark |
+| Relational database | RDS | Azure Database for PostgreSQL | Cloud SQL | Databases for PostgreSQL | Base Database | PostgreSQL |
+| Search | OpenSearch Service | Elastic on Azure | Elastic Cloud on GCP | Databases for Elasticsearch | OCI Search | Elasticsearch |
+| Generative AI | Bedrock | Azure OpenAI | Vertex AI | watsonx.ai | Generative AI | unavailable |
+| Machine learning | SageMaker | Azure Machine Learning | Vertex AI | watsonx.ai | Data Science | unavailable |
+| SQL query | Athena | Synapse serverless SQL | BigQuery | watsonx.data | Autonomous Data Warehouse | Trino |
+| ETL and catalog | Glue | Data Factory / Purview | Dataflow / Dataplex | DataStage | Data Integration | unavailable |
+| Kubernetes | EKS | AKS | GKE | IKS | OKE | Tanzu / vSphere Kubernetes |
+| Containers | ECS | Container Apps | Cloud Run | Code Engine | Container Instances | unavailable |
+
+The Baseline_Platform is object storage, streaming, processing, relational database and search. Non-AWS columns stay preview until each adapter is validated.
+
+### Telemetry profiles (Requirement 29)
+
+The observability integration adds a Telemetry_Profile per selected service to the plan:
+
+- AWS metrics: CloudWatch metric streams to Amazon Data Firehose with an Elasticsearch destination, reached privately (no public Firehose endpoint to a public Elasticsearch; when Elasticsearch is not reachable from Firehose privately, the Elastic Agent or EDOT collector in the Isolated_VPC polls CloudWatch instead).
+- AWS logs: CloudWatch log subscriptions to the same Firehose, S3 access logs and VPC flow logs through the Elastic AWS integration reading S3 with SQS notifications.
+- Hosts, EKS, ECS and EMR: the EDOT (Elastic Distribution of OpenTelemetry) collector, one per node or as a sidecar, exporting OTLP to the Tenant's indices.
+- Per service, default dashboards, Alert_Rules and SLO templates installed in the Tenant's Kibana space after apply, through the existing post-apply registration.
+- Credentials for the Elasticsearch endpoint are Secret_References resolved in the job.
+
+### Marketplace (Requirement 30)
+
+`docs/contracts/marketplace-manifest.md` defines the manifest: id, version, publisher, capabilities, required permissions, Blueprint fragments, Telemetry_Profile and a detached signature. Install reuses the Connector_Plugin signature check and runs as a Change_Request. Release 0.2 ships the manifest, validator and registry only.
+
+### Steering changes
+
+`product.md` drops "DPE never creates cloud accounts" in favour of governed Account_Vending; `multitenancy.md` states that a token is bound to one Tenant even when Roles span several; `security-and-secrets.md` records optional MFA for Tenant users and mandatory MFA for operators.
 
 ## Data Models
 
@@ -997,3 +1074,40 @@ Not suited to property tests, covered by other strategies: UI rendering and acce
 ### Property 49: Local roles never reach another realm's identities
 *For any* set of role mappings that includes the identity-bound mappings of local users, and *for any* identity verified by an oidc or jwt realm whose subject, user name and email copy those of a local user, the role the identity receives is the same as without the local users' mappings: it depends only on the identity's realm, subject and claims.
 **Validates: Requirements 2.9, 2.10**
+
+### Property 50: MFA policy
+
+*For any* Tenant MFA policy and *for any* user, the token issuance requires MFA if and only if the user is a platform operator, the user has enrolled MFA, or one of the user's Roles is in the policy's required Roles.
+
+**Validates: Requirements 2.13, 2.20**
+
+### Property 51: Role scope bounds access
+
+*For any* set of Roles and Role_Grants, a user can obtain a token for a Tenant if and only if some granted Role's scope covers that Tenant, the token's permissions are exactly the union of the permissions of those Roles, and a Tenant administrator can never create a Role whose scope includes another Tenant.
+
+**Validates: Requirements 2.2, 2.18, 2.19**
+
+### Property 52: Network isolation
+
+*For any* generated network plan, no resource in the Isolated_VPC has a public address or a route to an internet gateway, the Routable_VPC holds only allowed resource types, and the two CIDRs never overlap.
+
+**Validates: Requirements 26.4, 27.1, 27.2, 27.7**
+
+### Property 53: Capability resolution
+
+*For any* provider and *for any* selection of catalog entries, the resolved Blueprint contains exactly the selected entries the provider implements, an empty selection resolves to the Baseline_Platform, and an entry the provider does not implement is rejected with its name.
+
+**Validates: Requirements 26.5, 26.6, 28.4, 28.5**
+
+### Property 54: Telemetry profile completeness
+
+*For any* planned Blueprint, every selected service has exactly one Telemetry_Profile, every profile targets only the Tenant's index pattern, and no profile contains a raw credential.
+
+**Validates: Requirements 29.1, 29.3, 29.5**
+
+### Property 55: Marketplace manifest verification
+
+*For any* manifest, installation is accepted if and only if the manifest is valid and its signature verifies against a trusted key.
+
+**Validates: Requirements 30.2**
+
