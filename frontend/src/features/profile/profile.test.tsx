@@ -28,6 +28,13 @@ describe("profile page", () => {
     await userEvent.click(screen.getByRole("button", { name: "Remove authenticator" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Set up authenticator" })).toBeInTheDocument());
   });
+  it("offers no removal when MFA is required, as for a platform operator", async () => {
+    renderApp("/profile", { signedIn: true }, {
+      mfaStatus: async () => ({ enrolled: true, pending: false, required_by_policy: true }),
+    });
+    expect(await screen.findByText(/cannot be removed/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove authenticator" })).not.toBeInTheDocument();
+  });
   it("shows a generic message for a wrong enrolment code", async () => {
     renderApp("/profile");
     await userEvent.click(await screen.findByRole("button", { name: "Set up authenticator" }));

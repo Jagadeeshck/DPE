@@ -1684,7 +1684,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove the caller's own TOTP after one valid code or recovery code. Refused when the Tenant policy requires MFA for the role. */
+        /** Remove the caller's own TOTP after one valid code or recovery code. Refused when the Tenant policy requires MFA for the role and always for a platform operator. The user's other sessions are revoked (the calling session stays) and `auth.mfa_removed` is audited. */
         post: operations["authMfaDisable"];
         delete?: never;
         options?: never;

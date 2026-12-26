@@ -444,14 +444,14 @@ class _SessionRepo:
                 self.s.audit(conn, "auth_session.revoked", "auth_session", session.id, {"reason": reason})
             return True
 
-    def revoke_user(self, user_id: str, reason: str = "password_changed") -> int:
+    def revoke_user(self, user_id: str, reason: str = "password_changed", except_id: str | None = None) -> int:
         with self.s.write() as conn:
             count = conn.execute(
                 text(
                     f"UPDATE {self.T} SET status = 'revoked', revoked_reason = :r, updated_at = :n "
-                    "WHERE tenant_id = :t AND user_id = :u AND status = 'active'"
+                    "WHERE tenant_id = :t AND user_id = :u AND status = 'active' AND id IS DISTINCT FROM :x"
                 ),
-                {"r": reason, "n": _now(), "t": self.s.tenant_id, "u": user_id},
+                {"r": reason, "n": _now(), "t": self.s.tenant_id, "u": user_id, "x": except_id},
             ).rowcount
             if count:
                 self.s.audit(

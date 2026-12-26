@@ -507,9 +507,10 @@ class _SessionRepo:
 
         return self.s.mutate(op)
 
-    def revoke_user(self, user_id: str, reason: str = "password_changed") -> int:
+    def revoke_user(self, user_id: str, reason: str = "password_changed", except_id: str | None = None) -> int:
         def op() -> int:
-            active = [x for x in self.s.list(self.TABLE, AuthSession) if x.user_id == user_id and x.status == "active"]
+            active = [x for x in self.s.list(self.TABLE, AuthSession) if x.user_id == user_id and x.status == "active"
+                      and x.id != except_id]
             for session in active:
                 self.s.put(
                     self.TABLE,

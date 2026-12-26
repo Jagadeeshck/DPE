@@ -105,9 +105,11 @@ def load_live_session(services: RealmServices, tenant: Any, session_id: str, use
     return live
 
 
-def revoke_user_sessions(services: RealmServices, tenant_repo: Any, user_id: str, reason: str) -> int:
-    """Revoke every session of a user and drop the cache, so this process stops accepting them at once."""
-    count = tenant_repo.auth_sessions.revoke_user(user_id, reason)
+def revoke_user_sessions(services: RealmServices, tenant_repo: Any, user_id: str, reason: str,
+                         except_id: str | None = None) -> int:
+    """Revoke every session of a user (except ``except_id``) and drop the cache, so this process stops accepting
+    them at once."""
+    count = tenant_repo.auth_sessions.revoke_user(user_id, reason, except_id)
     services.sessions.clear()
     return count
 

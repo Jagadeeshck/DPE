@@ -736,6 +736,9 @@ def mfa_verify(payload: MfaBody, request: Request, authorization: str | None = H
     return {"step": "enrolled", "recovery_codes": codes} if codes is not None else {"step": "verified"}
 
 
+def _is_operator(repo: Any, ctx: TenantContext, user: Any) -> bool:
+    """True for a platform operator account (a local user of the default tenant listed in a platform realm)."""
+    return ctx.tenant_id == DEFAULT_TENANT_ID and user.username.lower() in operator_names(repo)
 @router.get("/mfa/status")
 def mfa_status(ctx: TenantContext = Depends(require(Permission.read)), repo: Any = Depends(get_repository),
                login: LoginService = Depends(_service)):
@@ -743,19 +746,24 @@ def mfa_status(ctx: TenantContext = Depends(require(Permission.read)), repo: Any
     user = repo.for_tenant(ctx).local_users.get(ctx.user_id)
     if tenant is None or user is None:
         raise not_found()
-    return login.mfa_status(tenant, user, ctx.role)
+    return login.mfa_status(tenant, user, ctx.role, _is_operator(repo, ctx, user))
 
 
 @router.post("/mfa/disable", status_code=status.HTTP_204_NO_CONTENT)
-def mfa_disable(payload: MfaBody, request: Request, ctx: TenantContext = Depends(require(Permission.read)),
+def mfa_disable(payload: MfaBody, request: Request, authorization: str | None = Header(default=None),
+                ctx: TenantContext = Depends(require(Permission.read)),
                 repo: Any = Depends(get_repository), login: LoginService = Depends(_service)) -> Response:
     check_body_tenant(ctx, payload.tenant_id)
     tenant = repo.platform.tenants.get(ctx.tenant_id)
     user = repo.for_tenant(ctx).local_users.get(ctx.user_id)
     if tenant is None or user is None:
         raise not_found()
+    try:
+        keep = str(peek_claims(bearer_token(authorization)).get("sid", "")) or None
+    except AuthenticationError:
+        keep = None
     _flow(lambda: login.disable_mfa(_address(request, login.s), tenant, user, ctx.role, payload.code,
-                                    payload.recovery_code))
+                                    payload.recovery_code, _is_operator(repo, ctx, user), keep))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

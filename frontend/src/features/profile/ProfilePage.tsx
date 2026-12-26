@@ -109,7 +109,7 @@ export default function ProfilePage() {
           <>
             <p>An authenticator app is set up for your account.</p>
             {status.required_by_policy ? (
-              <p className="dpe-field__hint">Your tenant requires it for your role, so it cannot be removed.</p>
+              <p className="dpe-field__hint">It is required for your account or role, so it cannot be removed.</p>
             ) : removing ? (
               <form onSubmit={(e) => void remove(e)} aria-label="Remove authenticator">
                 <Field label={useRecovery ? "Recovery code" : "Authenticator code"}>

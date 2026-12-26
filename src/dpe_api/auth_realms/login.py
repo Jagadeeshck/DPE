@@ -346,16 +346,17 @@ class LoginService:
         return {"secret": secret, "otpauth_uri": mfa_mod.provisioning_uri(secret, user.email or user.username),
                 "step": "mfa_verify"}
 
-    def mfa_status(self, tenant: Any, user: Any, role: Role) -> dict[str, Any]:
+    def mfa_status(self, tenant: Any, user: Any, role: Role, platform: bool = False) -> dict[str, Any]:
         return {"enrolled": user.mfa.totp_enrolled, "pending": user.mfa.totp_ref is not None
-                and not user.mfa.totp_enrolled, "required_by_policy": role_requires_mfa(tenant, role)}
+                and not user.mfa.totp_enrolled, "required_by_policy": role_requires_mfa(tenant, role, platform)}
 
     def disable_mfa(self, address: str, tenant: Any, user: Any, role: Role, code: str | None,
-                    recovery_code: str | None) -> None:
+                    recovery_code: str | None, platform: bool = False, keep_session_id: str | None = None) -> None:
         """A signed-in user removes their own TOTP (profile page) after one valid code or recovery code. Refused
-        while the Tenant's MFA policy requires MFA for the user's role."""
+        while the Tenant's MFA policy requires MFA for the user's role, and always for a platform operator. The user's
+        other sessions are revoked and the removal is audited."""
         self._throttle(address)
-        if role_requires_mfa(tenant, role):
+        if role_requires_mfa(tenant, role, platform):
             raise PolicyViolation("mfa_required_by_policy", "MFA is required for your role and cannot be removed")
         if not user.mfa.totp_enrolled:
             raise PolicyViolation("mfa_not_enrolled", "MFA is not enrolled")
@@ -364,7 +365,10 @@ class LoginService:
             self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_mfa_code", address)
             raise AuthFailure()
         try:
-            self._tenant_repo(tenant, user.id).local_users.set_mfa(user.id, None, False, [])
+            repo = self._tenant_repo(tenant, user.id)
+            repo.local_users.set_mfa(user.id, None, False, [])
+            repo.audit.append("auth.mfa_removed", "local_user", user.id, {"by": user.id})
+            revoke_user_sessions(self.s, repo, user.id, "mfa_removed", keep_session_id)
         except TenantSuspendedError:
             raise AuthFailure() from None
         self.s.sessions.clear()

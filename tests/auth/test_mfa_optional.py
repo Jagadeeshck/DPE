@@ -148,3 +148,40 @@ def test_the_mfa_policy_setting_is_validated_and_the_task_22_11_setting_still_co
             validate_mfa_policy(bad)
     assert mfa_policy_roles({}) == frozenset()
     assert mfa_policy_roles({"mfa_required_roles": ["builder"]}) == {"builder"}
+def test_removing_mfa_revokes_the_other_sessions_keeps_the_current_one_and_audits(aw):
+    aw.new_tenant("ta")
+    user, password, secret, done = _enrolled_session(aw, "ta")
+    first = aw.client.post("/v1/auth/mfa/verify", json={
+        "mfa_token": aw.login("ta", user.username, password).json()["mfa_token"],
+        "recovery_code": done["recovery_codes"][0]}).json()
+    other = aw.client.post("/v1/auth/mfa/verify", json={
+        "mfa_token": aw.login("ta", user.username, password).json()["mfa_token"],
+        "recovery_code": done["recovery_codes"][1]}).json()
+    assert aw.client.get("/v1/auth/mfa/status", headers=aw.bearer(other)).status_code == 200
+    removed = aw.client.post("/v1/auth/mfa/disable", json={"recovery_code": done["recovery_codes"][2]},
+                             headers=aw.bearer(first))
+    assert removed.status_code == 204
+    assert aw.client.get("/v1/auth/mfa/status", headers=aw.bearer(other)).status_code == 401
+    assert aw.client.get("/v1/auth/mfa/status", headers=aw.bearer(first)).status_code == 200
+    events = [e for e in aw.tctx("ta").audit.list() if e.action == "auth.mfa_removed"]
+    assert len(events) == 1 and secret not in str(events[0]) and done["recovery_codes"][2] not in str(events[0])
+def test_a_platform_operator_cannot_remove_their_own_totp(aw):
+    import pytest
+    from dpe.tenancy import Role
+    from dpe_api.auth_realms.login import LoginService, PolicyViolation
+    from dpe_api.auth_realms.realms import system_ctx
+    from dpe.tenancy import DEFAULT_TENANT_ID
+    username, password = aw.ensure_platform_admin()
+    body = aw.client.post("/v1/auth/platform/login", json={"username": username, "password": password}).json()
+    enrol = aw.client.post("/v1/auth/mfa/enroll", json={"mfa_token": body["mfa_token"]}).json()
+    done = aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": body["mfa_token"], "code": aw.totp(enrol["secret"])})
+    assert done.status_code == 200
+    tenant = aw.repo.platform.tenants.get(DEFAULT_TENANT_ID)
+    repo = aw.repo.for_tenant(system_ctx(tenant))
+    user = repo.local_users.get_by_username(username)
+    service = LoginService(aw.services)
+    assert service.mfa_status(tenant, user, Role.admin, True)["required_by_policy"] is True
+    with pytest.raises(PolicyViolation) as err:
+        service.disable_mfa("-", tenant, user, Role.admin, None, done.json()["recovery_codes"][0], platform=True)
+    assert err.value.code == "mfa_required_by_policy"
+    assert repo.local_users.get(user.id).mfa.totp_enrolled
