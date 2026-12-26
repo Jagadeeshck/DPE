@@ -15,6 +15,7 @@ import type {
   MappingPreview,
   MappingPreviewInput,
   MfaEnrolment,
+  MfaStatus,
   MfaVerifyInput,
   MfaVerifyResult,
   RealmTestResult,
@@ -191,6 +192,10 @@ export interface DpeClient {
   /** Without an mfaToken the call uses the current session (self-service enrolment). */
   mfaEnroll(mfaToken?: string): Promise<MfaEnrolment>;
   mfaVerify(input: MfaVerifyInput): Promise<MfaVerifyResult>;
+  /** The caller's own MFA state (profile page). */
+  mfaStatus(): Promise<MfaStatus>;
+  /** Removes the caller's own TOTP after one valid code or recovery code. */
+  mfaDisable(input: { code?: string; recovery_code?: string }): Promise<void>;
   listRealms(): Promise<AuthRealm[]>;
   createRealm(input: AuthRealmInput): Promise<AuthRealm>;
   updateRealm(id: string, input: AuthRealmUpdate): Promise<AuthRealm>;

@@ -14,7 +14,7 @@ routed by (issuer, audience).
 
 | Realm | Credential | Notes |
 |---|---|---|
-| `native` | Local account, password and TOTP | argon2id hashes, 12 character minimum, TOTP mandatory for admins and operators, recovery codes stored as hashes. Tenant setting `native_login` is `enabled`, `break_glass_only` or `disabled` |
+| `native` | Local account, password and TOTP | argon2id hashes, 12 character minimum, TOTP optional for tenant users (required for roles in the tenant setting `mfa_policy.required_roles`, always for operators), recovery codes stored as hashes. Tenant setting `native_login` is `enabled`, `break_glass_only` or `disabled` |
 | `oidc` | Customer identity provider, access token | Discovery with SSRF checks. The access token is the bearer and `aud` must match the realm. ID tokens are rejected |
 | `jwt` | Service account JWT | JWKS URL or pinned public keys, `sub` pattern, maximum token lifetime |
 | API token | Static token, stored hashed | Stays in the chain unchanged |
@@ -38,7 +38,7 @@ Rules of the chain:
   every attempt waits 2^(n-10) seconds, up to 30 seconds, so a stranger can delay the owner by 30 seconds at most. Counters
   are forgotten after 15 quiet minutes. Every failure for a known tenant is audited. Behind a reverse proxy, set
   `DPE_TRUSTED_PROXIES` so the limiter sees the client address (the header is read only from those peers).
-- MFA is checked on every request and on every refresh for roles that need it (admins and operators). A session that has
+- MFA is checked on every request and on every refresh for users who enrolled, roles in `mfa_policy.required_roles` and operators. A session that has
   not passed the second factor gets 401 `mfa_required` and can only complete the MFA step.
 - Sessions are revoked when the user's role changes (including through a realm role rule), when the user is disabled,
   locked, deleted or has a password change, and when a native realm is disabled, deleted or reconfigured. A revoked
@@ -72,7 +72,9 @@ the API enforces every permission.
 - Backends: `aws-secretsmanager` (names must be under `dpe/tenants/<tenant_id>/`, read through the
   `DPE_AWS_SECRETS_READER_ROLE_ARN` role with a `dpe_tenant` session tag, see
   [../install/aws-secrets-reader.md](../install/aws-secrets-reader.md)), `platform-file` for installs without a cloud
-  secret manager ([ADR 0008](decisions/0008-platform-file-secret-backend.md)), and `env`, which works only with
+  secret manager ([ADR 0008](decisions/0008-platform-file-secret-backend.md)), `local-file` for the signing key and TOTP
+  seeds that DPE writes itself on those installs (0600 files under `DPE_AUTH_SECRETS_DIR`, names under
+  `dpe/tenants/<owner>/auth/`), and `env`, which works only with
   `DPE_DEV_MODE=true`.
 - A reference is resolved only inside the job that needs it, with that job's tenant context. The resolver refuses a
   reference scoped to another tenant.

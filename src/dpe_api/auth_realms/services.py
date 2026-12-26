@@ -12,13 +12,15 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from dpe.secrets import SecretResolver, parse_dev_mode
+from dpe.secrets import LOCAL_FILE_BACKEND, SecretResolver, parse_dev_mode
 from dpe_store.models import SecretRef
 from dpe_store.models_ext import PLATFORM_SECRET_SCOPE
 
 from .jwks import KeyCache
 from .mfa import ReplayGuard
-from .secret_store import AwsSecretsManagerWriter, DevEnvSecretWriter, SecretStore, SecretWriter, parse_secret_ref
+from .secret_store import (
+    AwsSecretsManagerWriter, DevEnvSecretWriter, LocalFileSecretWriter, SecretStore, SecretWriter, parse_secret_ref,
+)
 from .ssrf import DEADLINE_SECONDS, Fetcher, SafeFetcher
 from .tokens import ACCESS_TTL_SECONDS, KEY_OVERLAP_SECONDS, REFRESH_TTL_SECONDS, SigningKeyManager
 
@@ -236,6 +238,8 @@ def build_realm_services(repo: Any, resolver: SecretResolver, env: Mapping[str, 
     default_backend = source.get("DPE_AUTH_SECRET_BACKEND") or ("env" if dev_mode else "aws-secretsmanager")
     if default_backend == "aws-secretsmanager":
         writers["aws-secretsmanager"] = AwsSecretsManagerWriter(region=source.get("AWS_REGION"))
+    elif default_backend == LOCAL_FILE_BACKEND:
+        writers[LOCAL_FILE_BACKEND] = LocalFileSecretWriter()
     store = SecretStore(resolver, writers, default_backend)
     ref_text = source.get("DPE_AUTH_SIGNING_KEY_REF", "").strip()
     ref: SecretRef | None = parse_secret_ref(ref_text, PLATFORM_SECRET_SCOPE) if ref_text else None

@@ -11,7 +11,10 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
-from dpe.secrets import AWS_TENANT_PREFIX, SecretResolver, SecretValue, name_in_tenant_namespace
+from dpe.secrets import (
+    AWS_TENANT_PREFIX, LOCAL_FILE_BACKEND, LocalFileSecretBackend, SecretResolver, SecretValue,
+    name_in_tenant_namespace,
+)
 from dpe_store.models import SecretRef
 from dpe_store.models_ext import PLATFORM_SECRET_SCOPE
 
@@ -32,6 +35,25 @@ class DevEnvSecretWriter:
 
     def write(self, ref: SecretRef, value: str) -> None:
         os.environ[ref.name] = value
+
+
+class LocalFileSecretWriter:
+    """Writes sign-in secrets as 0600 files under ``DPE_AUTH_SECRETS_DIR`` (backend ``local-file``): no cloud secret
+    manager needed. The volume must be shared by every API replica."""
+    def __init__(self, backend: LocalFileSecretBackend | None = None) -> None:
+        self._backend = backend or LocalFileSecretBackend.from_env()
+
+    def write(self, ref: SecretRef, value: str) -> None:
+        self._put(ref, value, False)
+
+    def create_if_absent(self, ref: SecretRef, value: str) -> None:
+        self._put(ref, value, True)
+
+    def _put(self, ref: SecretRef, value: str, exclusive: bool) -> None:
+        try:
+            self._backend.write_for_tenant(ref.name, ref.scope, value, exclusive)
+        except Exception:
+            raise SecretStoreUnavailable("local-file secret could not be written") from None
 
 
 class AwsSecretsManagerWriter:
@@ -83,7 +105,10 @@ class SecretStore:
             if not name[0].isalpha():
                 name = "_" + name
             return SecretRef(backend="env", name=name, scope=scope)
-        prefix = AWS_PLATFORM_PREFIX if scope == PLATFORM_SECRET_SCOPE else f"dpe/tenants/{scope}/"
+        if self.default_backend == LOCAL_FILE_BACKEND:
+            prefix = f"dpe/tenants/{scope}/"  # the platform owner is the directory ``platform``
+        else:
+            prefix = AWS_PLATFORM_PREFIX if scope == PLATFORM_SECRET_SCOPE else f"dpe/tenants/{scope}/"
         name = f"{prefix}auth/{kind}/{owner_id}"
         return SecretRef(backend=self.default_backend, name=name, scope=scope)  # type: ignore[arg-type]
 
@@ -93,13 +118,22 @@ class SecretStore:
             raise SecretStoreUnavailable(f"no writer for secret backend {ref.backend}")
         writer.write(ref, value)
 
+    def create_if_absent(self, ref: SecretRef, make_value: Callable[[], str]) -> None:
+        """Store ``make_value()`` unless the secret exists (several replicas may start together). The ``local-file``
+        backend only."""
+        writer = self._writers.get(ref.backend)
+        if writer is None or not hasattr(writer, "create_if_absent"):
+            raise SecretStoreUnavailable(f"no writer for secret backend {ref.backend}")
+        writer.create_if_absent(ref, make_value())
+
     def read(self, ref: SecretRef, scope: str) -> SecretValue:
         """Resolve for ``scope`` (the tenant id or ``platform``). The resolver refuses a reference of another scope."""
         return self._resolver.resolve(ref, scope)
 
 
 def parse_secret_ref(text: str, scope: str) -> SecretRef:
-    """``aws-secretsmanager://name``, ``gcp-secretmanager://name``, ``azure-keyvault://name`` or ``env://NAME``."""
+    """``aws-secretsmanager://name``, ``gcp-secretmanager://name``, ``azure-keyvault://name``, ``local-file://name`` or
+    ``env://NAME``."""
     backend, sep, name = (text or "").strip().partition("://")
     if not sep or not name:
         raise ValueError("a secret reference looks like <backend>://<name>")

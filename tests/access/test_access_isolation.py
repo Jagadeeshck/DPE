@@ -194,3 +194,11 @@ def test_admin_ref_outside_the_tenant_namespace_is_a_422(world) -> None:
         resp = world.client.put("/v1/integrations/connectors/snowflake", headers=world.headers("a"),
                                 json={"admin_ref": ref, "config": {}})
         assert resp.status_code == 422 and resp.json()["detail"]["rule_id"] == "secret_name_not_in_tenant_namespace"
+
+
+def test_a_tenant_cannot_name_the_local_file_sign_in_backend(world) -> None:
+    own = world.tenant_ids["a"]
+    ref = {"backend": "local-file", "name": f"dpe/tenants/{own}/auth/totp/someone", "scope": own}
+    resp = world.client.put("/v1/integrations/connectors/snowflake", headers=world.headers("a"),
+                            json={"admin_ref": ref, "config": {}})
+    assert resp.status_code == 422 and resp.json()["detail"]["rule_id"] == "secret_backend_not_allowed"

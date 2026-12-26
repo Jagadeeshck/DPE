@@ -13,7 +13,7 @@ def _events(aw, tenant):
 def test_a_full_login_mfa_refresh_reset_flow_leaks_no_secret(mem, caplog):  # noqa: F811
     aw = mem
     caplog.set_level(logging.DEBUG)
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, admin_pw = aw.make_user("ta", role="admin")
     victim, victim_pw = aw.make_user("ta", role="viewer")
     secrets_seen = {"admin password": admin_pw, "victim password": victim_pw}

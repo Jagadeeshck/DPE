@@ -7,7 +7,7 @@ name, tenant scope).
 When the API starts with `DPE_AUTH_ISSUER` set, a bootstrap creates the first tenant admin and a platform admin with
 one-time passwords valid for 24 hours. They are written to a secret reference or a new file under `DPE_BOOTSTRAP_DIR`
 (`DPE_BOOTSTRAP_ADMIN_SECRET_REF`, `DPE_BOOTSTRAP_PLATFORM_SECRET_REF`), never printed or logged. Sign in, change the
-password (`POST /v1/auth/password/change`) and enroll TOTP. TOTP is mandatory for admins. The bootstrap is atomic: if the first start fails part way, nothing is left half created, and the next start retries.
+password (`POST /v1/auth/password/change`) . TOTP is optional for tenant users, admins included: each user can set it up or remove it on the Profile page. To require it for a role, set the tenant setting `mfa_policy` to `{"required_roles": ["admin"]}` when you create the tenant (empty by default); users of those roles must then enrol before they get a token and cannot remove it. Platform operators always need TOTP. The bootstrap is atomic: if the first start fails part way, nothing is left half created, and the next start retries.
 
 ## Authentication realms
 Admin > **Realms**. Each tenant has an ordered chain. Sign-in finds your tenant by email domain or slug
@@ -39,7 +39,7 @@ Tenants that used the older per-tenant OIDC settings have them copied into an `o
   disable. Without a password, a one-time password is shown once and must be changed at first sign-in. Failed sign-ins
   add growing delays (up to 15 minutes per address, 30 seconds per account) and never lock an account. Changing a user's
   role, disabling, locking or deleting the user, or changing a password ends that user's sessions. Disabling, deleting or
-  reconfiguring the native realm ends every local session of the tenant. Admins and operators must pass TOTP on every
+  reconfiguring the native realm ends every local session of the tenant. Users who have enrolled TOTP, roles in `mfa_policy.required_roles` and operators must pass TOTP on every
   request and refresh, otherwise the API answers 401 `mfa_required`.
 - **Users and roles** shows the users DPE knows. A user from OIDC who has not been provisioned sees the active tenant only
   in the tenant switcher (see [known-limitations.md](known-limitations.md)).

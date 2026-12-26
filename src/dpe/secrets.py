@@ -350,9 +350,68 @@ class PlatformFileSecretBackend:
         if not value:
             raise SecretBackendUnavailable("platform-file secret is empty")
         return value
+AUTH_SECRETS_DIR_ENV = "DPE_AUTH_SECRETS_DIR"
+LOCAL_FILE_BACKEND = "local-file"
+
+
+class LocalFileSecretBackend(PlatformFileSecretBackend):
+    """The sign-in secrets DPE writes itself (TOTP seeds and the signing key) as files under
+    ``DPE_AUTH_SECRETS_DIR``, a writable volume owned by the DPE user, for installs without a cloud secret manager.
+    Names are ``dpe/tenants/<owner>/auth/<kind>/<id>`` (``platform`` is the owner of the signing key). It reads with
+    the same checks as ``platform-file`` (regular file, mode 0600, real path inside the root) and writes each file
+    with mode 0600 in a 0700 directory. Failures use fixed, value-free text."""
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> "LocalFileSecretBackend":
+        env = os.environ if environ is None else environ
+        return cls(env.get(AUTH_SECRETS_DIR_ENV, "").strip() or None, "tree")
+
+    def _path(self, name: object, tenant_id: str) -> str:
+        path = super()._path(name, tenant_id)
+        prefix = AWS_TENANT_PREFIX.format(tenant_id=tenant_id) + "auth/"
+        if not isinstance(name, str) or not name.startswith(prefix) or len(name) == len(prefix):
+            raise SecretScopeError("secret reference name is outside the tenant namespace")
+        return path
+
+    def write_for_tenant(self, name: str, tenant_id: str, value: str, exclusive: bool = False) -> bool:
+        """Store ``value``. With ``exclusive`` an existing file is kept and False is returned."""
+        path = self._path(name, tenant_id)
+        data = value.encode("utf-8")
+        if not data or len(data) > PLATFORM_FILE_MAX_BYTES:
+            raise SecretBackendUnavailable("local-file secret has an invalid size")
+        real_root = os.path.realpath(self._root)
+        parent = os.path.dirname(path)
+        try:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
+            if os.path.commonpath([real_root, os.path.realpath(parent)]) != real_root:
+                raise SecretScopeError("secret reference name is outside the tenant namespace")
+            tmp = os.path.join(parent, f".{os.path.basename(path)}.{os.urandom(6).hex()}.tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
+                if exclusive:
+                    try:
+                        os.link(tmp, path)
+                    except FileExistsError:
+                        return False
+                else:
+                    os.replace(tmp, path)
+            finally:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+        except (SecretScopeError, SecretBackendUnavailable):
+            raise
+        except OSError:
+            raise SecretBackendUnavailable("local-file secret could not be written") from None
+        return True
+
+
 # Name namespace per tenant for backends that read with a platform identity. See docs/install/aws-secrets-reader.md.
 TENANT_NAME_PREFIXES: Mapping[str, str] = {"aws-secretsmanager": AWS_TENANT_PREFIX,
-                                           PLATFORM_FILE_BACKEND: AWS_TENANT_PREFIX}
+                                           PLATFORM_FILE_BACKEND: AWS_TENANT_PREFIX,
+                                           LOCAL_FILE_BACKEND: AWS_TENANT_PREFIX}
 
 
 class SecretResolver:

@@ -419,9 +419,9 @@ Backend, worker, agents and tooling are implemented in Python 3.10+, the fronten
   - [x] 22.14 Night_Shift scheduled wiring
     - Night_Shift in the scheduled worker tick (`DPE_NIGHTSHIFT_ENABLED`, `DPE_NIGHTSHIFT_TICK_SECONDS`, tenant setting `night_shift`), runbook runs and jobs under a consumed standing approval re-verified by `RunbookDispatchRunner`, one handover per shift, exactly once across two scheduled workers on PostgreSQL, axe e2e teardown budget
     - _Requirements: 20, 22_
-  - [ ] 22.15 Sign-in fixes and optional MFA for the pilot
+  - [x] 22.15 Sign-in fixes and optional MFA for the pilot
     - Install modes pass `DPE_AUTH_*`, `DPE_BOOTSTRAP_*`, `DPE_TRUSTED_PROXIES` and `DPE_NIGHTSHIFT_*` as documented settings (compose, Helm values, VM `dpe_settings`); a non-AWS auth secret backend so local login works without AWS Secrets Manager; generic sign-in error for an unknown tenant; QR code on MFA enrolment; MFA optional for Tenant users with enrolment from the profile, Tenant `mfa_policy.required_roles`, MFA still required for platform operators
-    - Property 50 (MFA policy is in 24.2)
+    - Property 50 (MFA policy) is implemented here in `tests/properties/test_property_50_mfa_policy.py`; 24.2 keeps Property 51 only
     - _Requirements: 2.13, 2.20, 2.21, 2.22, 15_
 - [ ] 24. Release 0.2: roles, admin console, onboarding (not started)
   - [ ] 24.1 Roles and Role_Grants with tenant scope

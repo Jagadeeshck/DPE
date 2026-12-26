@@ -14,7 +14,7 @@ providers in one tenant. Each of these has to resolve to exactly one tenant with
 Each tenant has an ordered chain of realms, modelled on Elasticsearch, and the platform has its own chain for
 operators.
 
-- Realm types: `native` (local accounts with argon2id and TOTP for admins), `oidc` (customer identity provider) and
+- Realm types: `native` (local accounts with argon2id and TOTP optional, required by tenant policy and for operators), `oidc` (customer identity provider) and
   `jwt` (service accounts). Hashed static API tokens stay in the chain.
 - Sign-in finds the tenant first (`GET /v1/auth/discover`), then runs only that tenant's realms. A bearer token is routed
   by its (issuer, audience) pair, which is unique across all tenants. The tenant claim comes from the realm record,
@@ -35,7 +35,7 @@ operators.
 
 ## Hardening (task 22.11)
 Added before the pilot, without changing the decision above:
-- MFA is required on every request and refresh for roles that need it (401 `mfa_required`).
+- MFA is required on every request and refresh for enrolled users, policy roles and operators (401 `mfa_required`).
 - Sessions are revoked on role, realm, native-login, user or key changes.
 - Failed sign-ins cause progressive delays, not a hard lockout, so a stranger cannot lock out a real user.
 - `DPE_TRUSTED_PROXIES` controls which peers may set the client address.

@@ -26,7 +26,7 @@ sequenceDiagram
         C->>A: POST /v1/auth/mfa/verify (TOTP or recovery code)
         A->>P: Create session, rotating refresh token
         A-->>C: DPE-signed access token (RS256) and refresh token
-        Note over A,P: Every request and refresh re-checks the live session and, for MFA roles, the second factor (401 mfa_required). A role, realm, user or key change revokes the session.
+        Note over A,P: Every request and refresh re-checks the live session and, for enrolled users and policy roles, the second factor (401 mfa_required). A role, realm, user or key change revokes the session.
     else OIDC realm
         C->>I: Authorization code flow with PKCE (public client)
         I-->>C: Access token

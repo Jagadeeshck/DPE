@@ -21,7 +21,7 @@ from .jwks import StaticKeys
 from .realms import NATIVE_REALM_NAME, _header_kid, ensure_tenant_realms, local_facts, system_ctx
 from .role_mapping import resolve_roles
 from .services import RealmServices
-from .sessions import SessionInvalid, load_live_session, revoke_user_sessions, role_requires_mfa
+from .sessions import SessionInvalid, load_live_session, mfa_required_for, revoke_user_sessions, role_requires_mfa
 from .tokens import (
     PENDING_TTL_SECONDS,
     PLATFORM_AUDIENCE,
@@ -267,7 +267,7 @@ class LoginService:
                     raise PolicyViolation("weak_password", "the new password must differ from the one-time password")
                 self.set_password(tenant, user, new_password, user.id)
                 user = repo.local_users.get(user.id)
-            if role_requires_mfa(tenant, role) or user.mfa.totp_enrolled:
+            if mfa_required_for(tenant, role, platform, user.mfa.totp_enrolled):
                 step = "mfa_required" if user.mfa.totp_enrolled else "mfa_enrol"
                 return {"step": step, "mfa_token": self._pending_token(tenant, user, realm.name, platform)}
             return self._complete(tenant, user, realm, platform, mfa_verified=False, address=address)
@@ -345,6 +345,29 @@ class LoginService:
         self._tenant_repo(tenant, user.id).local_users.set_mfa(user.id, ref, False, [])
         return {"secret": secret, "otpauth_uri": mfa_mod.provisioning_uri(secret, user.email or user.username),
                 "step": "mfa_verify"}
+
+    def mfa_status(self, tenant: Any, user: Any, role: Role) -> dict[str, Any]:
+        return {"enrolled": user.mfa.totp_enrolled, "pending": user.mfa.totp_ref is not None
+                and not user.mfa.totp_enrolled, "required_by_policy": role_requires_mfa(tenant, role)}
+
+    def disable_mfa(self, address: str, tenant: Any, user: Any, role: Role, code: str | None,
+                    recovery_code: str | None) -> None:
+        """A signed-in user removes their own TOTP (profile page) after one valid code or recovery code. Refused
+        while the Tenant's MFA policy requires MFA for the user's role."""
+        self._throttle(address)
+        if role_requires_mfa(tenant, role):
+            raise PolicyViolation("mfa_required_by_policy", "MFA is required for your role and cannot be removed")
+        if not user.mfa.totp_enrolled:
+            raise PolicyViolation("mfa_not_enrolled", "MFA is not enrolled")
+        self._check_throttle(self.account_key(tenant, user, ""), address)
+        if not self._check_second_factor(tenant, user, code, recovery_code):
+            self._count_failure(tenant, user, NATIVE_REALM_NAME, "bad_mfa_code", address)
+            raise AuthFailure()
+        try:
+            self._tenant_repo(tenant, user.id).local_users.set_mfa(user.id, None, False, [])
+        except TenantSuspendedError:
+            raise AuthFailure() from None
+        self.s.sessions.clear()
 
     def _totp_secret(self, tenant: Any, user: Any) -> str:
         if user.mfa.totp_ref is None:
@@ -474,7 +497,7 @@ class LoginService:
         if role is None:
             self._tenant_repo(tenant).auth_sessions.revoke_family(session.family_id, "no_longer_allowed")
             raise AuthFailure()
-        if not live.mfa_verified and role_requires_mfa(tenant, role):
+        if not live.mfa_verified and role_requires_mfa(tenant, role, platform):
             raise MfaRequiredError()
 
     def _realms_of(self, tenant: Any, platform: bool) -> list[Any]:

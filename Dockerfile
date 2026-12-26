@@ -63,8 +63,9 @@ FROM base AS worker
 LABEL org.opencontainers.image.title="dpe-worker"
 COPY --from=terraform /out/terraform /usr/local/bin/terraform
 COPY terraform ./terraform
+# /var/lib/dpe/auth holds the sign-in secrets (backend local-file) and one-time bootstrap passwords: mount it writable.
 # /work holds the per-run working directories (including provider plugins): mount it writable.
-RUN mkdir -p /work && chown 10001:10001 /work
+RUN mkdir -p /work /var/lib/dpe/auth && chown 10001:10001 /work /var/lib/dpe/auth
 ENV DPE_WORK_ROOT=/work \
     DPE_TERRAFORM_BIN=/usr/local/bin/terraform
 USER 10001:10001

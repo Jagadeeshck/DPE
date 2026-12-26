@@ -89,7 +89,12 @@ def check_body_tenant(ctx: TenantContext, payload_tenant_id: str | None) -> None
 
 
 def check_secret_ref(ctx: TenantContext, ref: Any) -> None:
-    """422 when an ``aws-secretsmanager`` reference does not name a secret under ``dpe/tenants/<tenant>/``."""
+    """422 when an ``aws-secretsmanager`` reference does not name a secret under ``dpe/tenants/<tenant>/``, or when a
+    tenant names the ``local-file`` backend, which holds only the sign-in secrets DPE writes itself."""
+    if ref.backend == "local-file":
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail={"rule_id": "secret_backend_not_allowed", "code": "secret_backend_not_allowed",
+                                    "message": "This secret backend is reserved for DPE sign-in secrets"})
     if ref.backend == "aws-secretsmanager" and not name_in_tenant_namespace(ref.name, AWS_TENANT_PREFIX, ctx.tenant_id):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                             detail={"rule_id": "secret_name_not_in_tenant_namespace",

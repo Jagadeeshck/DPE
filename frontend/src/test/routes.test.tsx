@@ -43,6 +43,7 @@ const ROUTES: Array<[string, Role]> = [
   ["/connectors/grants", "viewer"],
   ["/connectors/reviews", "viewer"],
   ["/connectors/plugins", "admin"],
+  ["/profile", "viewer"],
 ];
 const ROLES: Role[] = ["viewer", "builder", "approver", "admin"];
 async function settle() {

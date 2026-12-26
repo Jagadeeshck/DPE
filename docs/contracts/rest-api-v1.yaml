@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: DPE Control Plane API
-  version: 1.13.0
+  version: 1.14.0
   summary: Tenant-scoped REST API v1 of the DPE control plane.
   description: |
-    Contract version 1.13.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
+    Contract version 1.14.0. Producer: WS1 (control plane). Consumers: WS9 (frontend, generated client), WS10 (OpenAPI diff in CI).
 
     Invariants:
     - Tenant identity comes only from the credential. A path or body `tenant_id` that differs from it returns 403.
@@ -16,6 +16,7 @@ info:
     Change rules: see docs/contracts/README.md. Adding routes or optional fields is minor. Removing or renaming a route, field or enum value, or adding a required request field, is major.
 
     Change log:
+    - 1.14.0 (additive): MFA is optional for Tenant users. New `GET /v1/auth/mfa/status` and `POST /v1/auth/mfa/disable` (profile page: enrol with `mfa/enroll` and `mfa/verify`, remove with a TOTP or recovery code; 409 `mfa_required_by_policy` while the role is in the policy). New Tenant setting `mfa_policy: {required_roles: [role names]}` (empty by default, validated on `POST /v1/tenants`): sign-in needs MFA for those roles, for enrolled users and for platform operators. Admins are no longer forced to enrol.
     - 1.13.0 (additive): SRE records are persisted (repository 1.11.0). `PUT /v1/slos`, `/v1/alert-rules` and `/v1/anomaly-jobs` store the desired list and sync it to Kibana; the response and the matching `GET` carry `sync_state` (`pending`, `synced`, `sync_failed`), `sync_error` and, for an item removed but not yet deleted in Kibana, `pending_delete`. A Kibana failure is no longer 503: the item is kept as `sync_failed` and the worker retries it. Quality and lineage reads return 503 `observability_status_unavailable` when the status cannot be computed.
     - 1.12.0 (additive, conformance): the control plane now serves every operation of this contract, and `tests/contract/test_contract_conformance.py` fails when a served `/v1` operation is missing here or a documented one is not served. Newly documented, already served: `GET /v1/connections`, `GET /v1/connections/{id}`, `GET /v1/accounts`, `POST /v1/auth/users/{id}/lock` (admin, manual lock until unlocked, sessions end), `PUT /v1/environments/{id}/account` (admin, binds a registered account; 409 for a different account already bound). Response shapes aligned with the implementation: Monitor reads (`/v1/observability/*`), `GET /v1/delivery/runs` and `GET /v1/security/findings` return `GatewayResult`; an empty `ok` result adds `no_data: true`; `/v1/observability/lineage` and `/quality` return 409 `capability_unavailable` while the backend lacks the capability (Elasticsearch pilot), and `/logs` has no `cursor`. `GET /v1/delivery/dora` returns `{status: no_data, observability_status}` when there is nothing to compute. `POST /v1/security/findings/import` takes query `project_id` (required), `environment_id`, `resource_id`, `kind` and returns `imported`, `format`, `components`. The delivery webhook names the registration in `X-DPE-Registration`. SRE reads return 409 `capability_unavailable` (with `reason`) for an unsupported version or a missing capability, SRE writes also 503 `observability_unavailable` when the backend is not reachable, and 409 `standing_approval_prohibited` for an unknown, other-tenant or production environment. `AlertZeroMetrics` gains `status` (`ok` or `no_data`). SRE records are held in process memory until the Postgres tables arrive. Agent results carry `task_id`; an agent failure is 502 `agent_failed`.
     - 1.11.0 (additive): authentication realms. New `/v1/auth` routes: `realms` (list, create, update, delete, `order`, `{id}/test`), `role-mappings` (CRUD, `preview`), `users` (admin CRUD, `unlock`), unauthenticated `discover`, `jwks`, `login`, `refresh`, `logout`, `mfa/enroll`, `mfa/verify`, `password/change`, and operator `platform/login` and `platform/realms`. Realm and mapping changes are admin only; a realm whose (issuer, audience) is already bound returns a generic 409 `conflict` that does not name the other tenant. Login failures are one generic 401, throttling is 429 with `Retry-After`. Role mapping rules that use `subject`, `username`, `email` or the claims `sub`, `preferred_username` or `email` need a top-level `all` with a `realm` or `realm_id` condition, else 422 `mapping_requires_realm`. Platform operator accounts are 404 on the default tenant's `users` routes and managed only through `platform/users` (list, update, `unlock`) with a platform token. A tenant created with an (issuer, audience) pair that is already bound gets the generic 409. No required field was added to an existing route.
@@ -1914,6 +1915,36 @@ paths:
               schema: {type: object, additionalProperties: true}
         "401": {$ref: "#/components/responses/Unauthorized"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
+  /v1/auth/mfa/status:
+    get:
+      tags: [auth]
+      operationId: authMfaStatus
+      summary: The caller's own MFA state (profile page).
+      responses:
+        "200":
+          description: State
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AuthMfaStatus"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NotFound"}
+  /v1/auth/mfa/disable:
+    post:
+      tags: [auth]
+      operationId: authMfaDisable
+      summary: Remove the caller's own TOTP after one valid code or recovery code. Refused when the Tenant policy requires MFA for the role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AuthMfaRequest"}
+      responses:
+        "204": {description: Removed}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        "409": {description: "MFA is not enrolled, or the Tenant policy requires it (`mfa_not_enrolled`, `mfa_required_by_policy`)"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
   /v1/auth/password/change:
     post:
       tags: [auth]
@@ -2489,6 +2520,11 @@ components:
         separation_of_duties: {type: boolean}
         observability_mode: {type: string, enum: [shared, dedicated]}
         refresh_interval: {type: integer, minimum: 1}
+        mfa_policy:
+          type: object
+          description: Roles whose users must enrol MFA before a token is issued. Empty by default.
+          properties:
+            required_roles: {type: array, items: {$ref: "#/components/schemas/Role"}}
     Tenant:
       type: object
       required: [id, name, status]
@@ -3218,6 +3254,14 @@ components:
         mfa_token: {type: [string, "null"]}
         code: {type: [string, "null"]}
         recovery_code: {type: [string, "null"]}
+        tenant_id: {type: [string, "null"], description: "Optional. A value other than the caller's tenant returns 403."}
+    AuthMfaStatus:
+      type: object
+      required: [enrolled, pending, required_by_policy]
+      properties:
+        enrolled: {type: boolean}
+        pending: {type: boolean, description: Enrolment started and not yet confirmed}
+        required_by_policy: {type: boolean}
     AuthPasswordChange:
       type: object
       required: [current_password, new_password]

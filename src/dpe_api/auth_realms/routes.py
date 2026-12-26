@@ -124,6 +124,7 @@ class MfaBody(BaseModel):
     mfa_token: str | None = Field(default=None, max_length=4096)
     code: str | None = Field(default=None, max_length=16)
     recovery_code: str | None = Field(default=None, max_length=64)
+    tenant_id: str | None = Field(default=None, max_length=128)  # never decides scope; a mismatch is 403
 
 
 class PasswordChangeBody(BaseModel):
@@ -733,6 +734,29 @@ def mfa_verify(payload: MfaBody, request: Request, authorization: str | None = H
     codes = _flow(lambda: login.step_up(_address(request, login.s), tenant, user, str(session_id), payload.code,
                                         payload.recovery_code))
     return {"step": "enrolled", "recovery_codes": codes} if codes is not None else {"step": "verified"}
+
+
+@router.get("/mfa/status")
+def mfa_status(ctx: TenantContext = Depends(require(Permission.read)), repo: Any = Depends(get_repository),
+               login: LoginService = Depends(_service)):
+    tenant = repo.platform.tenants.get(ctx.tenant_id)
+    user = repo.for_tenant(ctx).local_users.get(ctx.user_id)
+    if tenant is None or user is None:
+        raise not_found()
+    return login.mfa_status(tenant, user, ctx.role)
+
+
+@router.post("/mfa/disable", status_code=status.HTTP_204_NO_CONTENT)
+def mfa_disable(payload: MfaBody, request: Request, ctx: TenantContext = Depends(require(Permission.read)),
+                repo: Any = Depends(get_repository), login: LoginService = Depends(_service)) -> Response:
+    check_body_tenant(ctx, payload.tenant_id)
+    tenant = repo.platform.tenants.get(ctx.tenant_id)
+    user = repo.for_tenant(ctx).local_users.get(ctx.user_id)
+    if tenant is None or user is None:
+        raise not_found()
+    _flow(lambda: login.disable_mfa(_address(request, login.s), tenant, user, ctx.role, payload.code,
+                                    payload.recovery_code))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/password/change", status_code=status.HTTP_204_NO_CONTENT)

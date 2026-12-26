@@ -35,7 +35,7 @@ single node with a 30-day Elastic trial license, or you point it at your own end
 **What happens when the trial license ends?** The bundled cluster falls back to Basic. Alerting, SLO and anomaly detection
 turn off.
 
-**How do users sign in?** Per tenant: native local accounts (argon2id, TOTP for admins), your OIDC provider, JWT service
+**How do users sign in?** Per tenant: native local accounts (argon2id, TOTP optional, set up from the Profile page), your OIDC provider, JWT service
 accounts, or API tokens. Role-mapping rules decide the role.
 
 **A user signed in through OIDC but cannot see my tenant in the switcher.** Nothing creates a platform user at first OIDC

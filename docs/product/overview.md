@@ -32,8 +32,8 @@ Elastic trial license in all three install modes. Production uses your own endpo
 pipelines) is added later behind the same gateway.
 
 ## Sign-in and roles
-Each tenant has an ordered chain of authentication realms: native local accounts (argon2id passwords, TOTP required for
-admins), your OIDC provider, JWT for service accounts, and API tokens. Role-mapping rules turn identity facts into one
+Each tenant has an ordered chain of authentication realms: native local accounts (argon2id passwords, TOTP optional,
+required for the roles a tenant lists), your OIDC provider, JWT for service accounts, and API tokens. Role-mapping rules turn identity facts into one
 of four roles: viewer, builder, approver, admin. See [tenant-admin-guide.md](tenant-admin-guide.md).
 
 ## What is validated and what is preview

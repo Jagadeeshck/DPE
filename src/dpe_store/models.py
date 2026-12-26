@@ -53,7 +53,7 @@ class SecretRef(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    backend: Literal["aws-secretsmanager", "gcp-secretmanager", "azure-keyvault", "env"]
+    backend: Literal["aws-secretsmanager", "gcp-secretmanager", "azure-keyvault", "env", "local-file"]
     name: str = Field(min_length=1, max_length=512)
     scope: str = Field(min_length=1, description="Tenant id that owns the secret")
 

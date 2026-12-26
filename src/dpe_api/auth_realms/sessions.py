@@ -18,12 +18,10 @@ from typing import Any
 
 from dpe.tenancy import Role
 from dpe_store.memory import TenantSuspendedError
-from dpe_store.models_ext import native_login_mode
+from dpe_store.models_ext import mfa_policy_roles, native_login_mode
 
 from .realms import system_ctx
 from .services import RealmServices
-
-MFA_ROLES_SETTING = "mfa_required_roles"
 
 
 class SessionInvalid(Exception):
@@ -38,12 +36,16 @@ class LiveSession:
     mfa_verified: bool
 
 
-def role_requires_mfa(tenant: Any, role: Role) -> bool:
-    """Admins always need MFA. A tenant can mark more roles with the setting ``mfa_required_roles``."""
-    if role == Role.admin:
-        return True
-    marked = (tenant.settings or {}).get(MFA_ROLES_SETTING)
-    return isinstance(marked, list) and role.value in [str(r) for r in marked]
+def role_requires_mfa(tenant: Any, role: Role, platform: bool = False) -> bool:
+    """MFA is optional for Tenant users. It is required for platform operators and for the roles in the Tenant
+    setting ``mfa_policy.required_roles`` (empty by default)."""
+    return platform or role.value in mfa_policy_roles(tenant.settings)
+
+
+def mfa_required_for(tenant: Any, role: Role, platform: bool, enrolled: bool) -> bool:
+    """Property 50: sign-in needs the second factor when the user is a platform operator, has enrolled MFA, or has a
+    role named in the Tenant's MFA policy."""
+    return enrolled or role_requires_mfa(tenant, role, platform)
 
 
 def _revoke(services: RealmServices, tenant: Any, session_id: str, reason: str) -> None:

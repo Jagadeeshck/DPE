@@ -550,6 +550,11 @@ export interface MfaEnrolment {
   otpauth_uri: string;
   step: "mfa_verify";
 }
+export interface MfaStatus {
+  enrolled: boolean;
+  pending: boolean;
+  required_by_policy: boolean;
+}
 export interface MfaVerifyInput {
   mfa_token?: string;
   code?: string;

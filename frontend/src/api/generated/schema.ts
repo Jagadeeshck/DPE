@@ -1658,6 +1658,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/mfa/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The caller's own MFA state (profile page). */
+        get: operations["authMfaStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/mfa/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove the caller's own TOTP after one valid code or recovery code. Refused when the Tenant policy requires MFA for the role. */
+        post: operations["authMfaDisable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/password/change": {
         parameters: {
             query?: never;
@@ -2004,6 +2038,10 @@ export interface components {
             /** @enum {string} */
             observability_mode?: "shared" | "dedicated";
             refresh_interval?: number;
+            /** @description Roles whose users must enrol MFA before a token is issued. Empty by default. */
+            mfa_policy?: {
+                required_roles?: components["schemas"]["Role"][];
+            };
         };
         Tenant: {
             /** Format: uuid */
@@ -2531,6 +2569,13 @@ export interface components {
             attainment?: number;
             error_budget_remaining?: number;
             burn_rate?: number;
+            /**
+             * @description Added in 1.13.0
+             * @enum {string}
+             */
+            sync_state?: "pending" | "synced" | "sync_failed";
+            sync_error?: string | null;
+            pending_delete?: boolean;
         };
         AlertZeroMetrics: {
             /**
@@ -2663,6 +2708,14 @@ export interface components {
             mfa_token?: string | null;
             code?: string | null;
             recovery_code?: string | null;
+            /** @description Optional. A value other than the caller's tenant returns 403. */
+            tenant_id?: string | null;
+        };
+        AuthMfaStatus: {
+            enrolled: boolean;
+            /** @description Enrolment started and not yet confirmed */
+            pending: boolean;
+            required_by_policy: boolean;
         };
         AuthPasswordChange: {
             /** Format: password */
@@ -5815,6 +5868,61 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    authMfaStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description State */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthMfaStatus"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    authMfaDisable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuthMfaRequest"];
+            };
+        };
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description MFA is not enrolled, or the Tenant policy requires it (`mfa_not_enrolled`, `mfa_required_by_policy`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             429: components["responses"]["TooManyRequests"];
         };
     };

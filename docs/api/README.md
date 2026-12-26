@@ -1,6 +1,6 @@
 # API reference
 
-Control plane REST API v1, contract version 1.13.0. Generated from [`docs/contracts/rest-api-v1.yaml`](../contracts/rest-api-v1.yaml). Do not edit by hand: run `python scripts/docs_tools.py build-api`.
+Control plane REST API v1, contract version 1.14.0. Generated from [`docs/contracts/rest-api-v1.yaml`](../contracts/rest-api-v1.yaml). Do not edit by hand: run `python scripts/docs_tools.py build-api`.
 
 - Full reference with schemas: [index.html](index.html) (static page, open it in a browser).
 - Every route is tenant-scoped. The tenant comes from the credential only. Another tenant's resource returns 404. A suspended tenant gets 403 on every non-GET method.
@@ -54,7 +54,9 @@ Control plane REST API v1, contract version 1.13.0. Generated from [`docs/contra
 | GET | `/v1/auth/jwks` | Public keys of the DPE token issuer. |
 | POST | `/v1/auth/login` | Native login. The tenant is found from the user name or `tenant`; a `tenant_id` field is ignored. Every credential failure is the same 401. |
 | POST | `/v1/auth/logout` |  |
+| POST | `/v1/auth/mfa/disable` | Remove the caller's own TOTP after one valid code or recovery code. Refused when the Tenant policy requires MFA for the role. |
 | POST | `/v1/auth/mfa/enroll` | Start TOTP enrolment with an `mfa_token` from login or a signed-in session. The secret is shown once. |
+| GET | `/v1/auth/mfa/status` | The caller's own MFA state (profile page). |
 | POST | `/v1/auth/mfa/verify` | Complete login with a TOTP code or recovery code, or confirm enrolment (returns recovery codes once). |
 | POST | `/v1/auth/password/change` | Change the caller's own password. Revokes the user's sessions. |
 | POST | `/v1/auth/platform/login` | Operator login on the platform realm chain. The token is accepted only on platform routes. |

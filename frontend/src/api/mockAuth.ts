@@ -18,6 +18,8 @@ type AuthMethods = Pick<
   | "authLogout"
   | "mfaEnroll"
   | "mfaVerify"
+  | "mfaStatus"
+  | "mfaDisable"
   | "listRealms"
   | "createRealm"
   | "updateRealm"
@@ -72,6 +74,7 @@ export function createMockAuth(requireAdmin: () => void): AuthMethods {
     return row;
   };
   let enrolling = false;
+  let mfaOn = false;
   const oneTime = () => `otp-${++seq}-mock-only`;
   const unauthorized = () => new ApiError(401, "unauthorized", "Invalid or missing credential");
   return {
@@ -104,8 +107,14 @@ export function createMockAuth(requireAdmin: () => void): AuthMethods {
       if (input.code !== MOCK_TOTP_CODE && !input.recovery_code) throw unauthorized();
       const recovery = enrolling ? ["mock-rc-1111", "mock-rc-2222"] : undefined;
       enrolling = false;
+      if (recovery) mfaOn = true;
       if (!input.mfa_token) return { step: "enrolled", recovery_codes: recovery ?? [] };
       return recovery ? { ...tokenBody(++seq), recovery_codes: recovery } : tokenBody(++seq);
+    },
+    mfaStatus: async () => ({ enrolled: mfaOn, pending: enrolling, required_by_policy: false }),
+    mfaDisable: async (input) => {
+      if (!mfaOn || (input.code !== MOCK_TOTP_CODE && !input.recovery_code)) throw unauthorized();
+      mfaOn = false;
     },
     listRealms: async () => {
       requireAdmin();

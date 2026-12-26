@@ -77,6 +77,52 @@ capabilities:
 - name: DPE_TRUSTED_PROXIES
   value: {{ .Values.trustedProxies | quote }}
 {{- end }}
+{{- $si := .Values.signIn }}
+{{- if $si.issuer }}
+- name: DPE_AUTH_ISSUER
+  value: {{ $si.issuer | quote }}
+{{- end }}
+{{- if $si.secretBackend }}
+- name: DPE_AUTH_SECRET_BACKEND
+  value: {{ $si.secretBackend | quote }}
+{{- end }}
+{{- if eq (toString $si.secretBackend) "local-file" }}
+- name: DPE_AUTH_SECRETS_DIR
+  value: /var/lib/dpe/auth/secrets
+{{- end }}
+{{- if $si.signingKeyRef }}
+- name: DPE_AUTH_SIGNING_KEY_REF
+  value: {{ $si.signingKeyRef | quote }}
+{{- end }}
+{{- range $name, $key := dict "DPE_AUTH_ACCESS_TTL_SECONDS" "accessTtlSeconds" "DPE_AUTH_REFRESH_TTL_SECONDS" "refreshTtlSeconds" "DPE_AUTH_KEY_OVERLAP_SECONDS" "keyOverlapSeconds" "DPE_AUTH_FETCH_DEADLINE_SECONDS" "fetchDeadlineSeconds" "DPE_AUTH_SESSION_CACHE_SECONDS" "sessionCacheSeconds" }}
+{{- $v := index $si $key }}
+{{- if $v }}
+- name: {{ $name }}
+  value: {{ $v | quote }}
+{{- end }}
+{{- end }}
+{{- if $si.bootstrap.adminSecretRef }}
+- name: DPE_BOOTSTRAP_ADMIN_SECRET_REF
+  value: {{ $si.bootstrap.adminSecretRef | quote }}
+{{- end }}
+{{- if $si.bootstrap.platformSecretRef }}
+- name: DPE_BOOTSTRAP_PLATFORM_SECRET_REF
+  value: {{ $si.bootstrap.platformSecretRef | quote }}
+{{- end }}
+{{- $bootDir := $si.bootstrap.dir }}
+{{- if and (not $bootDir) $si.storage.existingClaim (not $si.bootstrap.adminSecretRef) (not $si.bootstrap.platformSecretRef) }}
+{{- $bootDir = "/var/lib/dpe/auth/bootstrap" }}
+{{- end }}
+{{- if $bootDir }}
+- name: DPE_BOOTSTRAP_DIR
+  value: {{ $bootDir | quote }}
+{{- end }}
+{{- if .Values.nightShift.enabled }}
+- name: DPE_NIGHTSHIFT_ENABLED
+  value: "true"
+- name: DPE_NIGHTSHIFT_TICK_SECONDS
+  value: {{ .Values.nightShift.tickSeconds | quote }}
+{{- end }}
 - name: DPE_SERVICENOW_ALLOWED_HOSTS
   value: {{ .Values.servicenowAllowedHosts | quote }}
 - name: DPE_ELASTICSEARCH_MODE
@@ -225,5 +271,18 @@ initContainers:
   secret: {secretName: {{ .Values.platformSecrets.existingSecret | quote }}, defaultMode: 0444}
 - name: platform-secrets
   emptyDir: {medium: Memory, sizeLimit: 1Mi}
+{{- end }}
+{{- end -}}
+{{/* Writable volume for the sign-in secrets (backend local-file) and bootstrap files, API pods only. With more than one API
+replica the claim must be ReadWriteMany. */}}
+{{- define "dpe.signIn.volumeMounts" -}}
+{{- if .Values.signIn.storage.existingClaim }}
+- {name: sign-in-data, mountPath: /var/lib/dpe/auth}
+{{- end }}
+{{- end -}}
+{{- define "dpe.signIn.volumes" -}}
+{{- if .Values.signIn.storage.existingClaim }}
+- name: sign-in-data
+  persistentVolumeClaim: {claimName: {{ .Values.signIn.storage.existingClaim | quote }}}
 {{- end }}
 {{- end -}}

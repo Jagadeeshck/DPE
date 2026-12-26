@@ -52,19 +52,36 @@ The frontend uses `/nginx-health`. The workers use an exec probe on a heartbeat 
 | `database.existingSecret`, `database.key` | Secret reference for PostgreSQL. Required. |
 | `oidc.issuer`, `oidc.audience`, `oidc.clientId` | OIDC settings passed as `DPE_OIDC_ISSUER`, `DPE_OIDC_AUDIENCE`, `DPE_OIDC_CLIENT_ID`. The frontend's own OIDC settings are compiled into the `dpe-frontend` image at build time (`VITE_DPE_OIDC_*` build args). |
 | `observabilityBackend` | `elasticsearch` (default) or `dataobs`, passed as `DPE_OBSERVABILITY_BACKEND`. |
+| `signIn.*`, `nightShift.*` | Sign-in and Night_Shift settings (see the sections below). |
 | `serviceAccount.annotations` | For example a cloud role annotation for the worker's identity. |
 | `networkPolicy.*` | Ingress controller namespace labels, PostgreSQL CIDR and port. |
 
+### Sign-in
+
+Values under `signIn` become the sign-in settings of every DPE pod (all optional):
+
+| Value | Environment variable |
+|---|---|
+| `signIn.issuer` | `DPE_AUTH_ISSUER`. The https URL users reach. Setting it turns native sign-in and the first-start bootstrap on. |
+| `signIn.secretBackend` | `DPE_AUTH_SECRET_BACKEND`. `local-file` keeps the signing key and TOTP seeds as 0600 files on `signIn.storage.existingClaim` (no cloud secret manager). Empty means `aws-secretsmanager`. |
+| `signIn.signingKeyRef` | `DPE_AUTH_SIGNING_KEY_REF`. Empty with `local-file`: the API creates the key on first start. |
+| `signIn.accessTtlSeconds`, `refreshTtlSeconds`, `keyOverlapSeconds`, `fetchDeadlineSeconds`, `sessionCacheSeconds` | The matching `DPE_AUTH_*_SECONDS`. 0 keeps the default. |
+| `signIn.bootstrap.adminSecretRef`, `platformSecretRef`, `dir` | `DPE_BOOTSTRAP_ADMIN_SECRET_REF`, `DPE_BOOTSTRAP_PLATFORM_SECRET_REF`, `DPE_BOOTSTRAP_DIR`. With a claim and no references the directory defaults to `/var/lib/dpe/auth/bootstrap`. |
+| `signIn.storage.existingClaim` | A PersistentVolumeClaim mounted at `/var/lib/dpe/auth` in the API pods. Create it first. It must be ReadWriteMany while `api.replicaCount` is above 1, and it belongs in your backup, because losing it ends every session and TOTP enrolment. |
+| `trustedProxies` | `DPE_TRUSTED_PROXIES` (see below). |
+
+Read the one-time passwords from the bootstrap directory without logging them, for example
+`kubectl exec deploy/<release>-dpe-api -- sh -c 'cat /var/lib/dpe/auth/bootstrap/*.password'`. MFA is optional for tenant
+users and set up from the console's Profile page. A tenant can require it for roles with the tenant setting `mfa_policy`
+(`{"required_roles": ["admin"]}`). Platform operators always need it.
+
 ### Night_Shift
 
-Night_Shift is off by default. Turn it on with `extraEnv` (the chart has no dedicated value):
-
+Night_Shift is off by default. Turn it on with values:
 ```yaml
-extraEnv:
-  - name: DPE_NIGHTSHIFT_ENABLED
-    value: "true"
-  - name: DPE_NIGHTSHIFT_TICK_SECONDS   # optional, default 60, minimum 10
-    value: "60"
+nightShift:
+  enabled: true
+  tickSeconds: 60   # optional, default 60, minimum 10
 ```
 
 The `scheduled-worker` triages and writes handover reports. The `worker` runs the queued runbook jobs after checking

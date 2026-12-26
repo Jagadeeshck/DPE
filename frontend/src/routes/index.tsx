@@ -41,6 +41,7 @@ import ResourcePage from "../features/monitor/ResourcePage";
 import StreamsPage from "../features/monitor/StreamsPage";
 import { useObservabilityStatus } from "../features/monitor/useObservabilityStatus";
 import type { DataObsView } from "../features/monitor/useObservabilityStatus";
+import ProfilePage from "../features/profile/ProfilePage";
 import HomePage from "../features/home/HomePage";
 import RunPage from "../features/runs/RunPage";
 import WizardPage from "../features/wizard/WizardPage";
@@ -85,6 +86,7 @@ export function AppRoutes() {
         }
       >
         <Route index element={<HomePage />} />
+        <Route path="profile" element={<ProfilePage />} />
         <Route
           path="build"
           element={

@@ -38,7 +38,7 @@ def _promote(aw, tenant, user, role):
 
 
 def test_a_viewer_session_promoted_to_admin_needs_mfa_on_requests_and_refresh(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     user, password = aw.make_user("ta", role="viewer")
     body = aw.login("ta", user.username, password).json()
     assert aw.client.get("/v1/me", headers=aw.bearer(body)).status_code == 200
@@ -61,7 +61,7 @@ def test_a_viewer_session_promoted_to_admin_needs_mfa_on_requests_and_refresh(aw
 
 
 def test_an_enrolled_user_steps_up_with_a_recovery_code(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     user, password = aw.make_user("ta", role="viewer")
     old = aw.login("ta", user.username, password).json()  # a session from before the user enrolled
     first = aw.login("ta", user.username, password).json()
@@ -83,7 +83,7 @@ def test_an_enrolled_user_steps_up_with_a_recovery_code(aw):
 
 
 def test_a_tenant_can_mark_more_roles_as_mfa_required(aw):
-    aw.new_tenant("ta", {"mfa_required_roles": ["builder"]})
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["builder"]}})
     builder, password = aw.make_user("ta", role="builder")
     viewer, viewer_pw = aw.make_user("ta", role="viewer")
     assert aw.login("ta", builder.username, password).json()["step"] == "mfa_enrol"
@@ -264,7 +264,7 @@ def test_external_identities_get_404_on_the_mfa_endpoints_even_with_a_local_sub(
 
 
 def test_strangers_cannot_lock_out_the_admin_but_a_burst_is_audited(mem, caplog):
-    mem.new_tenant("ta")
+    mem.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = mem.make_user("ta", username="admin", role="admin")
     mem.services.limiter.limit = 10_000
     with caplog.at_level(logging.WARNING, logger="dpe.auth"):
@@ -507,7 +507,7 @@ def _prop_world():
     from dpe_store import InMemoryRepository
 
     world = AuthWorld(InMemoryRepository())
-    world.new_tenant("ta")
+    world.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     return world
 
 

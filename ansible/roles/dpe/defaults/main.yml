@@ -38,6 +38,23 @@ dpe_database_password: ""
 # Example: {DPE_OBSERVABILITY_BACKEND: elasticsearch, DPE_ELASTICSEARCH_API_KEY_ENV: DPE_ES_API_KEY}
 dpe_settings: {}
 
+# Sign-in (task 22.15). First-class settings that the role writes to dpe.env. dpe_auth_issuer is the https URL users reach;
+# empty keeps token sign-in only. The signing key and TOTP seeds are 0600 files under /var/lib/dpe-api/auth-secrets (the
+# dpe-api StateDirectory, backend local-file, no cloud secret manager); use aws-secretsmanager to keep them in AWS.
+# Set DPE_AUTH_* values that are not listed here (TTLs and so on) in dpe_settings.
+dpe_auth_issuer: ""
+dpe_auth_secret_backend: local-file
+dpe_auth_secrets_dir: /var/lib/dpe-api/auth-secrets
+dpe_auth_signing_key_ref: ""
+# Where the first-start one-time passwords go: a secret reference each, or files in dpe_bootstrap_dir (only paths are logged).
+dpe_bootstrap_admin_secret_ref: ""
+dpe_bootstrap_platform_secret_ref: ""
+dpe_bootstrap_dir: /var/lib/dpe-api/bootstrap
+# Nginx on this host sets X-Forwarded-For, so the API trusts its own loopback. Add a load balancer range when one is in front.
+dpe_trusted_proxies: "127.0.0.1,::1"
+# Night_Shift (off by default). The tick is in seconds, minimum 10.
+dpe_nightshift_enabled: false
+dpe_nightshift_tick_seconds: 60
 # Nginx and TLS. The certificate and key must already exist on the host (issued by your CA).
 dpe_server_name: dpe.example.com
 dpe_tls_cert_file: /etc/dpe/tls/server.crt

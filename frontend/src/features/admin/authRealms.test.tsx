@@ -2,7 +2,6 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { renderApp } from "../../test/render";
-import { MOCK_TOTP_CODE } from "../../api/mockAuth";
 import { expectNoAxeViolations } from "../../test/axe";
 
 const PAGES = ["/admin/realms", "/admin/role-mappings", "/admin/local-users"];
@@ -199,29 +198,6 @@ describe("local users page", () => {
     expect(await screen.findByText(/One-time password for bob/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Disable bob" }));
     expect(await screen.findByRole("button", { name: "Enable bob" })).toBeInTheDocument();
-  });
-
-  it("enrols MFA and shows the key and recovery codes only until dismissed", async () => {
-    renderApp("/admin/local-users", { role: "admin", signedIn: true });
-    await screen.findByRole("table", { name: "Local users" });
-    await userEvent.click(screen.getByRole("button", { name: "Set up authenticator" }));
-    expect(await screen.findByText(/Setup key/)).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText("Authenticator code to confirm"), MOCK_TOTP_CODE);
-    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    const codes = await screen.findByRole("list", { name: "Recovery codes" });
-    expect(within(codes).getAllByRole("listitem").length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Setup key/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "I have saved these codes" }));
-    expect(screen.queryByRole("list", { name: "Recovery codes" })).not.toBeInTheDocument();
-  });
-
-  it("shows a generic message for a wrong enrolment code", async () => {
-    renderApp("/admin/local-users", { role: "admin", signedIn: true });
-    await screen.findByRole("table", { name: "Local users" });
-    await userEvent.click(screen.getByRole("button", { name: "Set up authenticator" }));
-    await userEvent.type(await screen.findByLabelText("Authenticator code to confirm"), "000000");
-    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
-    expect(await screen.findByText(/code was not accepted/)).toBeInTheDocument();
   });
 });
 

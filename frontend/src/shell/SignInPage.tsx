@@ -5,9 +5,10 @@ import { useClient } from "../api/client";
 import type { AuthDiscovery, MfaEnrolment, Role, TokenBody } from "../api/types";
 import { useSession } from "../auth/SessionProvider";
 import { Button, Card, Field, StatusBanner, notice } from "../design";
+import { MfaSetup } from "../features/profile/MfaSetup";
 import { Logo } from "./Logo";
 
-const GENERIC_FAILURE = "Sign-in failed. Check your details and try again.";
+const GENERIC_FAILURE = "Sign-in failed. Check the tenant, user name and password.";
 type Stage = "identify" | "password" | "change" | "mfa" | "enrol" | "recovery";
 const DEMO_ROLES: Role[] = ["viewer", "builder", "approver", "admin"];
 
@@ -184,11 +185,8 @@ function AccountSignIn({ returnTo }: { returnTo: string }) {
       ) : null}
       {stage === "enrol" && enrolment ? (
         <form onSubmit={verify}>
-          <p>Your account needs a second factor. Add this key to your authenticator app, then enter the code it shows.</p>
-          <p>
-            Setup key: <code>{enrolment.secret}</code>
-          </p>
-          <p className="dpe-field__hint">{enrolment.otpauth_uri}</p>
+          <p>Your tenant requires a second factor for your role. Add it to your authenticator app, then enter the code it shows.</p>
+          <MfaSetup enrolment={enrolment} />
           <Field label="Authenticator code">
             <input type="text" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />
           </Field>

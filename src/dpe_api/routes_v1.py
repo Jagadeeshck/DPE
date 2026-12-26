@@ -18,6 +18,7 @@ from dpe_api.guards import (
     tenant_ctx,
 )
 from dpe_store.models import EnvironmentType
+from dpe_store.models_ext import validate_mfa_policy
 
 router = APIRouter(prefix="/v1")
 
@@ -104,6 +105,12 @@ def _memberships(ctx: TenantContext, repo: Any) -> list[dict[str, Any]]:
 def create_tenant(payload: TenantCreate, _: TenantContext = Depends(_require_platform_operator),
                   repo=Depends(get_repository)) -> dict[str, Any]:
     settings = payload.settings or {}
+    if "mfa_policy" in settings:
+        try:
+            settings = {**settings, "mfa_policy": validate_mfa_policy(settings["mfa_policy"])}
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                                detail={"code": "invalid_request", "message": str(exc)}) from None
     issuer, audience = settings.get("oidc_issuer"), settings.get("oidc_audience")
     if isinstance(issuer, str) and issuer and isinstance(audience, str) and audience:
         # an (issuer, audience) pair routes tokens to one tenant only: refuse a pair already bound anywhere
@@ -113,7 +120,7 @@ def create_tenant(payload: TenantCreate, _: TenantContext = Depends(_require_pla
         if taken:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                 detail={"code": "conflict", "message": "The name or binding is already in use"})
-    return _tenant_body(repo.platform.tenants.create(payload.name, payload.settings))
+    return _tenant_body(repo.platform.tenants.create(payload.name, settings))
 
 
 @router.post("/tenants/{tenant_id}/suspend")

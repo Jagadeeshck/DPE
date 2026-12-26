@@ -72,7 +72,8 @@ supported. See [ADR 0009](decisions/0009-python-3-11-floor.md).
 Spec: secret backends are the cloud secret managers, plus `value_from_env` in development mode.
 Code: adds the `platform-file` backend for secrets that DPE itself provisions (the Kibana signal token) and for hosts with
 no cloud secret manager. It is not used for cloud credentials. See
-[ADR 0008](decisions/0008-platform-file-secret-backend.md).
+[ADR 0008](decisions/0008-platform-file-secret-backend.md). The `local-file` backend does the same for the sign-in
+signing key and TOTP seeds, which DPE writes itself.
 
 ## Credentials for cloud accounts
 

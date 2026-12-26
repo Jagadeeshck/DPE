@@ -23,7 +23,7 @@ def _read_files(paths):
     return result
 
 
-def test_bootstrap_creates_the_first_admins_once_and_forces_password_and_totp(mem, capsys, caplog,
+def test_bootstrap_creates_the_first_admins_once_and_forces_password_change(mem, capsys, caplog,
                                                                                 tmp_path):  # noqa: F811
     mem.services.refresh_ttl = 600
     env = {"DPE_BOOTSTRAP_DIR": str(tmp_path / "boot")}
@@ -42,7 +42,7 @@ def test_bootstrap_creates_the_first_admins_once_and_forces_password_and_totp(me
     assert all(u.must_change_password and not u.mfa.totp_enrolled for u in repo.local_users.list())
     assert {r.name for r in repo.realms.list()} >= {INTERNAL_REALM_NAME, "local"}
     assert any(r.config.get("operators") == [PLATFORM_ADMIN] for r in mem.repo.platform.realms.list_platform())
-    # first login: change the password, then enrol TOTP before any token exists
+    # first login: change the password, then the token is issued (MFA is optional)
     pw = passwords_by_user[FIRST_ADMIN]
     default_slug = default.name
     first = mem.client.post("/v1/auth/login", json={"username": FIRST_ADMIN, "password": pw, "tenant": default_slug})
@@ -50,11 +50,9 @@ def test_bootstrap_creates_the_first_admins_once_and_forces_password_and_totp(me
     new_pw = "a-brand-new-bootstrap-pass"
     step = mem.client.post("/v1/auth/login", json={"username": FIRST_ADMIN, "password": pw, "tenant": default_slug,
                                                   "new_password": new_pw}).json()
-    assert step["step"] == "mfa_enrol" and "access_token" not in step
-    enrol = mem.client.post("/v1/auth/mfa/enroll", json={"mfa_token": step["mfa_token"]}).json()
-    done = mem.client.post("/v1/auth/mfa/verify", json={"mfa_token": step["mfa_token"], "code": mem.totp(enrol["secret"])})
-    assert done.json()["step"] == "complete"
-    assert mem.client.get("/v1/me", headers=mem.bearer(done.json())).json()["role"] == "admin"
+    # MFA is optional for Tenant users, admins included: the token is issued, TOTP is enrolled later from the profile
+    assert step["step"] == "complete" and step["access_token"]
+    assert mem.client.get("/v1/me", headers=mem.bearer(step)).json()["role"] == "admin"
 
 
 def test_bootstrap_can_write_the_passwords_to_secret_references(mem, monkeypatch, capsys):  # noqa: F811

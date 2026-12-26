@@ -22,6 +22,29 @@ labels `org.opencontainers.image.vendor=KJC InfoTech Limited` and `org.openconta
 All containers run as a non-root user with a read-only root filesystem, all capabilities dropped and
 `no-new-privileges`. The worker writes only to the `dpe-work` volume and `/tmp`.
 
+### Sign-in
+
+The compose file passes these settings from `.env` to the DPE containers (all are optional):
+
+| Setting | Meaning |
+|---|---|
+| `DPE_AUTH_ISSUER` | The https URL users reach. Setting it turns native sign-in on and runs the first-start bootstrap of `admin` and `platform-admin`. |
+| `DPE_AUTH_SECRET_BACKEND` | `local-file` (default here: 0600 files on the `dpe-auth` volume, no cloud secret manager) or `aws-secretsmanager`. |
+| `DPE_AUTH_SIGNING_KEY_REF` | Reference to the RSA signing key. Empty with `local-file`: the API creates the key on first start. |
+| `DPE_AUTH_ACCESS_TTL_SECONDS`, `DPE_AUTH_REFRESH_TTL_SECONDS`, `DPE_AUTH_KEY_OVERLAP_SECONDS`, `DPE_AUTH_FETCH_DEADLINE_SECONDS`, `DPE_AUTH_SESSION_CACHE_SECONDS` | Timing settings. Empty keeps the defaults. |
+| `DPE_BOOTSTRAP_ADMIN_SECRET_REF`, `DPE_BOOTSTRAP_PLATFORM_SECRET_REF`, `DPE_BOOTSTRAP_DIR` | Where the one-time passwords go: a secret reference each, or files in the directory (default `/var/lib/dpe/auth/bootstrap` on the `dpe-auth` volume; only the paths are logged). |
+| `DPE_TRUSTED_PROXIES` | See the trusted proxies section below. |
+| `DPE_NIGHTSHIFT_ENABLED`, `DPE_NIGHTSHIFT_TICK_SECONDS` | See Night_Shift below. |
+
+The `dpe-auth` volume is mounted by the `api` container only. It holds the signing key and TOTP seeds, so back it up with the
+database: without it, every session and TOTP enrolment ends. After the first start with `DPE_AUTH_ISSUER` set, read the one-time
+passwords (they expire after 24 hours; do not paste them into logs or tickets):
+`docker compose exec api sh -c 'cat /var/lib/dpe/auth/bootstrap/*.password'`.
+
+MFA is optional for tenant users, admins included. A user sets it up or removes it on the console's Profile page. A tenant can
+require it for roles with the tenant setting `mfa_policy` (`{"required_roles": ["admin"]}`, empty by default). Platform
+operators always need it.
+
 ### Night_Shift
 
 Night_Shift is off by default. To turn it on, set `DPE_NIGHTSHIFT_ENABLED=true` and, optionally,
@@ -149,7 +172,7 @@ docker compose --env-file .env --env-file bundled-elastic.env --profile bundled-
 
 The sign-in endpoints are rate limited per client address, and each account also slows down after failed sign-ins
 (the delay does not depend on the address). The API sees the `dpe-frontend` container as its peer, so set
-`DPE_TRUSTED_PROXIES` in `.env` (the compose file passes `.env` to the API) to the addresses of the proxies in front of
+`DPE_TRUSTED_PROXIES` in `.env` (the compose file passes it to the API) to the addresses of the proxies in front of
 it. The API believes `X-Forwarded-For` only from those addresses.
 
 - Compose network only: `DPE_TRUSTED_PROXIES=172.16.0.0/12` (the default Docker bridge ranges; check

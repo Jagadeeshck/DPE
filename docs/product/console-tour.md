@@ -20,7 +20,7 @@ show "no data" or "arrives with DataObs".
 
 ## Sign-in
 The sign-in page asks who you are, finds your tenant, and offers the realms that tenant enabled: your identity provider, or
-a local account with password and, for admins, a TOTP code. Your first local sign-in may force a password change.
+a local account with password and, when you set one up or your tenant requires it, a TOTP code. If the tenant name, user name or password is wrong, the page says only "Sign-in failed. Check the tenant, user name and password." Set up or remove the authenticator on the **Profile** page, which shows a QR code and the setup key. Your first local sign-in may force a password change.
 
 ## Header and shell
 The header holds the tenant switcher (tenants you are a member of), theme choice, a command palette to jump to pages, the

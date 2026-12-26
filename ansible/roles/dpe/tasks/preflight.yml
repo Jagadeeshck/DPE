@@ -39,6 +39,18 @@
     quiet: true
   when: dpe_action == 'install'
 
+- name: Check the sign-in settings
+  ansible.builtin.assert:
+    that:
+      - dpe_auth_secret_backend in ['local-file', 'aws-secretsmanager']
+      - dpe_auth_issuer | length == 0 or dpe_auth_issuer is match('^https?://[^\s]+$')
+      - dpe_auth_secrets_dir is match('^/[^\s]+$')
+      - dpe_nightshift_tick_seconds | int >= 10
+    fail_msg: >-
+      dpe_auth_secret_backend must be local-file or aws-secretsmanager, dpe_auth_issuer an http(s) URL, dpe_auth_secrets_dir
+      an absolute path and dpe_nightshift_tick_seconds at least 10.
+    quiet: true
+  when: dpe_action == 'install'
 - name: Refuse credential-like setting names in dpe_settings
   ansible.builtin.assert:
     that: >-

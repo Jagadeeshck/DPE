@@ -90,6 +90,30 @@ servicenowAllowedHosts: ""
 # most clusters; narrow it to your pod CIDR (and the load balancer range when it connects to the pods directly).
 # It is exported as DPE_TRUSTED_PROXIES. Empty: the socket peer is counted, so every client shares one bucket.
 trustedProxies: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+# Sign-in (task 22.15). Each value becomes the environment variable named in its comment. Empty issuer: token sign-in only.
+signIn:
+  issuer: ""                # DPE_AUTH_ISSUER, the https URL users reach; setting it turns native sign-in and the first-start bootstrap on
+  # Where the signing key and TOTP seeds live: "" (aws-secretsmanager, needs AWS), "local-file" (0600 files on
+  # storage.existingClaim, no cloud secret manager) or "aws-secretsmanager". DPE_AUTH_SECRET_BACKEND.
+  secretBackend: ""
+  signingKeyRef: ""         # DPE_AUTH_SIGNING_KEY_REF, <backend>://<name>. Empty with local-file: the API creates the key on first start.
+  accessTtlSeconds: 0       # DPE_AUTH_ACCESS_TTL_SECONDS (0 keeps the default 900)
+  refreshTtlSeconds: 0      # DPE_AUTH_REFRESH_TTL_SECONDS (0 keeps the default 86400)
+  keyOverlapSeconds: 0      # DPE_AUTH_KEY_OVERLAP_SECONDS (0 keeps the default 3600)
+  fetchDeadlineSeconds: 0   # DPE_AUTH_FETCH_DEADLINE_SECONDS (0 keeps the default 10)
+  sessionCacheSeconds: 0    # DPE_AUTH_SESSION_CACHE_SECONDS (0 keeps the default 30)
+  bootstrap:
+    adminSecretRef: ""      # DPE_BOOTSTRAP_ADMIN_SECRET_REF
+    platformSecretRef: ""   # DPE_BOOTSTRAP_PLATFORM_SECRET_REF
+    dir: ""                 # DPE_BOOTSTRAP_DIR; with storage.existingClaim and no references it defaults to /var/lib/dpe/auth/bootstrap
+  storage:
+    # Name of an existing PersistentVolumeClaim, mounted at /var/lib/dpe/auth in the API pods (writable by uid 10001 through
+    # fsGroup). Needed for secretBackend local-file and for bootstrap files. ReadWriteMany when api.replicaCount > 1.
+    existingClaim: ""
+# Night_Shift (off by default). DPE_NIGHTSHIFT_ENABLED and DPE_NIGHTSHIFT_TICK_SECONDS (minimum 10) for the worker pods.
+nightShift:
+  enabled: false
+  tickSeconds: 60
 # Extra environment variables for every DPE container (name/value or valueFrom entries).
 # Bootstrap one-time passwords need a destination: DPE_BOOTSTRAP_ADMIN_SECRET_REF and
 # DPE_BOOTSTRAP_PLATFORM_SECRET_REF (secret references), or DPE_BOOTSTRAP_DIR on a volume.

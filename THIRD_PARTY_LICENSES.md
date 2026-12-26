@@ -46,6 +46,7 @@ This list covers **direct** dependencies declared in `pyproject.toml`, `requirem
 | react | ^18.3.1 | MIT |
 | react-dom | ^18.3.1 | MIT |
 | react-router | ^7.18.3 | MIT |
+| qrcode-generator | ^2.0.4 | MIT (Kazuhiko Arase; draws the MFA enrolment QR code in the browser as SVG, no network call; no dependencies) |
 
 ## Frontend development and test
 

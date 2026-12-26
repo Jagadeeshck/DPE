@@ -24,6 +24,18 @@ directory.
 - It is for secrets DPE provisions, not for cloud credentials.
 - Default for the signal token: `platform-file` when `DPE_ELASTICSEARCH_MODE=bundled`, `aws-secretsmanager` otherwise.
 
+## Addendum (task 22.15): the `local-file` backend
+`platform-file` is read-only, because the operator provisions its files. The sign-in signing key and the TOTP seeds are
+written by DPE at run time, so a second backend, `local-file`, covers them. `DPE_AUTH_SECRET_BACKEND=local-file` selects
+it and `DPE_AUTH_SECRETS_DIR` is its root, a writable volume that every API replica shares.
+- Reads use the same checks as `platform-file` (regular file, no group or world bits, real path inside the root). Writes
+  create a 0600 file in a 0700 directory through a temporary file and an atomic rename.
+- Names are `dpe/tenants/<owner>/auth/<kind>/<id>`. The signing key's owner is `platform`. Names outside `auth/` are refused.
+- With no `DPE_AUTH_SIGNING_KEY_REF`, the first API start creates the signing key file exclusively, so replicas starting
+  together end up with one key.
+- Stored references carry the backend name only. The seed or key never appears in the database, logs or API responses.
+- Backup and rotation of the directory belong to the operator. Losing it ends every session and TOTP enrolment.
+
 ## Consequences
 
 - Installs without a cloud secret manager can still keep the signal token as a reference.

@@ -6,7 +6,6 @@ import type { LocalUser, Role } from "../../api/types";
 import { useWriteGate, WriteNotice } from "../../auth/useWriteGate";
 import { Button, Card, DataState, Field, StatusBanner, Table } from "../../design";
 import type { DataStatus } from "../../design";
-import MfaEnrolPanel from "./MfaEnrolPanel";
 
 const ROLES: Role[] = ["viewer", "builder", "approver", "admin"];
 
@@ -136,7 +135,6 @@ export default function LocalUsersPage() {
           </Button>
         </form>
       </Card>
-      <MfaEnrolPanel />
     </>
   );
 }

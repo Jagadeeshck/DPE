@@ -75,10 +75,29 @@ The role links the binary as `/usr/local/bin/terraform`, which is the name the w
 The full list of settings is in `.env.example`.
 Nginx accepts request bodies up to `dpe_nginx_max_body_size` (default 10m). It forwards `/v1`, `/projects`, `/health`, `/healthz` and `/readyz` to the API and serves the console for every other path. When a release adds a new top-level API prefix, update the location regex in `templates/nginx-dpe.conf.j2`, or that path returns the console page instead of the API. The worker runs Terraform with `HOME=/work`, `TF_PLUGIN_CACHE_DIR=/work/.plugin-cache` and `TF_DATA_DIR=/work/.terraform-data`, the only writable paths.
 
+### Sign-in
+
+Role variables become the sign-in settings in `/etc/dpe/dpe.env`:
+
+| Variable | Environment variable |
+|---|---|
+| `dpe_auth_issuer` | `DPE_AUTH_ISSUER`. The https URL users reach. Empty (default) keeps token sign-in only; set it to turn native sign-in and the first-start bootstrap on. |
+| `dpe_auth_secret_backend` | `DPE_AUTH_SECRET_BACKEND`: `local-file` (default: 0600 files under `dpe_auth_secrets_dir`, no cloud secret manager) or `aws-secretsmanager`. |
+| `dpe_auth_secrets_dir` | `DPE_AUTH_SECRETS_DIR`, default `/var/lib/dpe-api/auth-secrets` (inside the `dpe-api` state directory). Back it up: losing it ends every session and TOTP enrolment. |
+| `dpe_auth_signing_key_ref` | `DPE_AUTH_SIGNING_KEY_REF`. Empty with `local-file`: the API creates the key on first start. |
+| `dpe_bootstrap_admin_secret_ref`, `dpe_bootstrap_platform_secret_ref`, `dpe_bootstrap_dir` | `DPE_BOOTSTRAP_*`. Default directory `/var/lib/dpe-api/bootstrap`. |
+| `dpe_trusted_proxies` | `DPE_TRUSTED_PROXIES`, default `127.0.0.1,::1` (see below). |
+| `dpe_nightshift_enabled`, `dpe_nightshift_tick_seconds` | `DPE_NIGHTSHIFT_*` (see Night_Shift). |
+
+Other `DPE_AUTH_*` timing settings go in `dpe_settings`. After the first start with an issuer, read the one-time passwords as
+root (they expire after 24 hours; do not copy them into logs or tickets): `sudo sh -c 'cat /var/lib/dpe-api/bootstrap/*.password'`.
+MFA is optional for tenant users and set up from the console's Profile page. A tenant can require it for roles with the
+tenant setting `mfa_policy` (`{"required_roles": ["admin"]}`). Platform operators always need it.
+
 ### Night_Shift
 
-Night_Shift is off by default. Add `DPE_NIGHTSHIFT_ENABLED: "true"` and, optionally, `DPE_NIGHTSHIFT_TICK_SECONDS: "60"`
-(default 60, minimum 10) to `dpe_settings` and re-run the playbook. `dpe-scheduled-worker` triages and writes handover
+Night_Shift is off by default. Set `dpe_nightshift_enabled: true` and, optionally, `dpe_nightshift_tick_seconds: 60`
+(default 60, minimum 10) and re-run the playbook. `dpe-scheduled-worker` triages and writes handover
 reports. `dpe-worker` runs the queued runbook jobs after checking the standing approval again. Each tenant opts in
 with the tenant setting `night_shift` (see [../operations/runbooks.md](../operations/runbooks.md#night_shift)).
 
@@ -181,16 +200,7 @@ same host before DPE. Production uses `external` (the default) with your own end
 
 The sign-in endpoints are rate limited per client address, and each account also slows down after failed sign-ins
 (the delay does not depend on the address). Nginx runs on the same host and sets `X-Forwarded-For`, so the API peer is
-`127.0.0.1`. Tell the API to believe that header from Nginx only, with a systemd drop-in that the Ansible role does not
-overwrite:
-
-```
-sudo systemctl edit dpe-api
-# add:
-[Service]
-Environment=DPE_TRUSTED_PROXIES=127.0.0.1,::1
-```
-
-then `sudo systemctl restart dpe-api`. If a load balancer sits in front of Nginx, add its address range too, so that the
+`127.0.0.1`. The role sets `dpe_trusted_proxies` (default `127.0.0.1,::1`), so the API believes that header from Nginx
+only. If a load balancer sits in front of Nginx, add its address range to `dpe_trusted_proxies`, so that the
 client address (the right-most address that is not a trusted proxy) is found. Without the setting the socket peer is
 counted and every client shares one bucket.

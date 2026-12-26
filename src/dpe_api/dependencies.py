@@ -10,7 +10,8 @@ from fastapi import Depends
 from dpe import runner as dpe_runner
 from dpe.db_settings import database_configured, resolve_database_url
 from dpe.secrets import (
-    AWS_TENANT_PREFIX, PLATFORM_FILE_BACKEND, PlatformFileSecretBackend, Redactor, SecretResolver, parse_dev_mode,
+    AWS_TENANT_PREFIX, LOCAL_FILE_BACKEND, PLATFORM_FILE_BACKEND, LocalFileSecretBackend, PlatformFileSecretBackend,
+    Redactor, SecretResolver, parse_dev_mode,
 )
 from dpe.tenancy import DEFAULT_TENANT_ID
 from dpe_api.authn import (
@@ -115,9 +116,11 @@ def get_secret_resolver() -> SecretResolver:
     DPE_PLATFORM_SECRETS_DIR."""
     global _secret_resolver
     if _secret_resolver is None:
-        _secret_resolver = SecretResolver({PLATFORM_FILE_BACKEND: PlatformFileSecretBackend.from_env()},
+        _secret_resolver = SecretResolver({PLATFORM_FILE_BACKEND: PlatformFileSecretBackend.from_env(),
+                                           LOCAL_FILE_BACKEND: LocalFileSecretBackend.from_env()},
                                           dev_mode=parse_dev_mode(),
-                                          name_prefixes={PLATFORM_FILE_BACKEND: AWS_TENANT_PREFIX})
+                                          name_prefixes={PLATFORM_FILE_BACKEND: AWS_TENANT_PREFIX,
+                                                         LOCAL_FILE_BACKEND: AWS_TENANT_PREFIX})
     return _secret_resolver
 
 

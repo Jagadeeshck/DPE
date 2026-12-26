@@ -102,7 +102,7 @@ def test_reset_password_needs_an_output_directory(mem, monkeypatch, capsys):  # 
 
 
 def test_reset_mfa_removes_totp_and_recovery_codes_and_audits(mem, capsys):  # noqa: F811
-    mem.new_tenant("ta")
+    mem.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     user, password = mem.make_user("ta", role="admin")
     body = mem.full_login("ta", user.username, password)
     assert mem.tctx("ta").local_users.get(user.id).mfa.totp_enrolled

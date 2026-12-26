@@ -81,6 +81,7 @@ describe("realm-aware sign-in", () => {
     await identify("enrol-mfa");
     await nativeLogin("alice", password());
     expect(await screen.findByText(/Setup key/)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "QR code for your authenticator app" })).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Authenticator code"), MOCK_TOTP_CODE);
     await userEvent.click(screen.getByRole("button", { name: "Verify and continue" }));
     expect(await screen.findByRole("list", { name: "Recovery codes" })).toBeInTheDocument();
@@ -113,7 +114,7 @@ describe("realm-aware sign-in", () => {
     await identify("acme-demo");
     const pw = password();
     await nativeLogin("nobody", pw);
-    expect(await screen.findByText("Sign-in failed. Check your details and try again.")).toBeInTheDocument();
+    expect(await screen.findByText("Sign-in failed. Check the tenant, user name and password.")).toBeInTheDocument();
     expect(screen.queryByText(pw)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Password")).toHaveValue("");
   });

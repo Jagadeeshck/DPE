@@ -26,7 +26,7 @@ the modules every other package imports without circular imports.
 
 - `dpe.tenancy`: `Role`, `TenantStatus`, `TenantContext`, `ActorType` and the derived-key helpers' types.
 - `dpe.secrets`: `SecretRef`, `SecretValue`, `SecretResolver`, the `Redactor` and the secret backends
-  (`aws-secretsmanager`, `platform-file`, and `env` for development mode only).
+  (`aws-secretsmanager`, `platform-file`, `local-file`, and `env` for development mode only).
 - `dpe.notice`: the single source of the KJC InfoTech copyright line (`notice_markdown()`).
 - `dpe.runner`, `dpe.terraform`, `dpe.tfvars`, `dpe.config`: configuration validation and Terraform invocation used
   by the worker.

@@ -193,6 +193,26 @@ def validate_native_login(value: Any) -> str:
     return str(value)
 
 
+MFA_POLICY_ROLES = ("viewer", "builder", "approver", "admin")
+
+
+def validate_mfa_policy(value: Any) -> dict[str, list[str]]:
+    """Return the tenant setting ``mfa_policy`` as ``{"required_roles": [...]}``. Raises ValueError."""
+    roles = value.get("required_roles") if isinstance(value, dict) and set(value) <= {"required_roles"} else None
+    if not isinstance(roles, list) or any(r not in MFA_POLICY_ROLES for r in roles):
+        raise ValueError("mfa_policy must be {required_roles: [...]} with roles viewer, builder, approver or admin")
+    return {"required_roles": sorted(set(roles))}
+
+
+def mfa_policy_roles(settings: dict[str, Any] | None) -> frozenset[str]:
+    """Role names a tenant requires MFA for. A missing or malformed policy requires nothing."""
+    policy = (settings or {}).get("mfa_policy")
+    roles = policy.get("required_roles") if isinstance(policy, dict) else None
+    legacy = (settings or {}).get("mfa_required_roles")  # the task 22.11 setting, still honoured
+    listed = (roles if isinstance(roles, list) else []) + (legacy if isinstance(legacy, list) else [])
+    return frozenset(str(r) for r in listed if isinstance(r, str))
+
+
 def native_login_mode(settings: dict[str, Any] | None) -> str:
     """The tenant's native login policy. Missing means ``enabled``; an invalid stored value fails closed."""
     value = (settings or {}).get("native_login", "enabled")

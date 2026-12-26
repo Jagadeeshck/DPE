@@ -30,6 +30,25 @@ x-settings: &settings
   # The tenant's Kibana signal token is a Docker secret (a file under /run/secrets), never a value here.
   DPE_PLATFORM_SECRETS_DIR: /run/secrets
   DPE_PLATFORM_SECRETS_LAYOUT: flat
+  # Sign-in (task 22.15). Empty DPE_AUTH_ISSUER keeps token sign-in only. The signing key and TOTP seeds are 0600 files on the
+  # dpe-auth volume (backend local-file, no cloud secret manager); only the api container mounts it. DPE_AUTH_SECRET_BACKEND
+  # may be aws-secretsmanager instead. The bootstrap one-time passwords go to files in DPE_BOOTSTRAP_DIR (or to references).
+  DPE_AUTH_ISSUER: ${DPE_AUTH_ISSUER:-}
+  DPE_AUTH_SECRET_BACKEND: ${DPE_AUTH_SECRET_BACKEND:-local-file}
+  DPE_AUTH_SECRETS_DIR: /var/lib/dpe/auth/secrets
+  DPE_AUTH_SIGNING_KEY_REF: ${DPE_AUTH_SIGNING_KEY_REF:-}
+  DPE_AUTH_ACCESS_TTL_SECONDS: ${DPE_AUTH_ACCESS_TTL_SECONDS:-}
+  DPE_AUTH_REFRESH_TTL_SECONDS: ${DPE_AUTH_REFRESH_TTL_SECONDS:-}
+  DPE_AUTH_KEY_OVERLAP_SECONDS: ${DPE_AUTH_KEY_OVERLAP_SECONDS:-}
+  DPE_AUTH_FETCH_DEADLINE_SECONDS: ${DPE_AUTH_FETCH_DEADLINE_SECONDS:-}
+  DPE_AUTH_SESSION_CACHE_SECONDS: ${DPE_AUTH_SESSION_CACHE_SECONDS:-}
+  DPE_BOOTSTRAP_ADMIN_SECRET_REF: ${DPE_BOOTSTRAP_ADMIN_SECRET_REF:-}
+  DPE_BOOTSTRAP_PLATFORM_SECRET_REF: ${DPE_BOOTSTRAP_PLATFORM_SECRET_REF:-}
+  DPE_BOOTSTRAP_DIR: ${DPE_BOOTSTRAP_DIR:-/var/lib/dpe/auth/bootstrap}
+  DPE_TRUSTED_PROXIES: ${DPE_TRUSTED_PROXIES:-}
+  # Night_Shift is off by default (the worker and scheduled-worker read these).
+  DPE_NIGHTSHIFT_ENABLED: ${DPE_NIGHTSHIFT_ENABLED:-false}
+  DPE_NIGHTSHIFT_TICK_SECONDS: ${DPE_NIGHTSHIFT_TICK_SECONDS:-60}
 x-signal-token: &signal-token
   - source: kibana-signal-token
     target: tenants.${DPE_SIGNAL_TOKEN_TENANT_ID:-00000000-0000-4000-8000-000000000001}.kibana-signal-token
@@ -64,7 +83,9 @@ services:
       DPE_SERVICENOW_ALLOWED_HOSTS: ${DPE_SERVICENOW_ALLOWED_HOSTS:-}
     ports:
       - "${DPE_API_BIND:-127.0.0.1}:${DPE_API_PORT:-8000}:8000"
-    volumes: *elastic-creds
+    volumes:
+      - dpe-elastic-creds:/etc/dpe/elastic:ro
+      - dpe-auth:/var/lib/dpe/auth
     secrets: *signal-token
     depends_on:
       migrations:
@@ -333,6 +354,7 @@ volumes:
   dpe-work:
   dpe-pgdata:
   dpe-elastic-creds:
+  dpe-auth:
   dpe-es-data:
   dpe-es-certs:
   dpe-es-secrets:

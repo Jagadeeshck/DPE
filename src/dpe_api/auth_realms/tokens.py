@@ -158,6 +158,14 @@ class SigningKeyManager:
                     if public_jwk_from_pem(self._read_pem(self._configured))["kid"] != active[-1].kid:
                         self._install(self._configured)
                     self._checked.add(self._configured)
+            elif not active and self._store.default_backend == "local-file":
+                # no cloud secret manager: the first API start creates the key file (0600) and every replica shares it
+                ref = self._store.ref_for(PLATFORM_SECRET_SCOPE, "signing-key", "primary")
+                try:
+                    self._store.create_if_absent(ref, generate_rsa_pem)
+                except Exception:
+                    raise SigningUnavailable("the signing key could not be created") from None
+                self._install(ref)
             elif not active:
                 if not self._dev_mode:
                     raise SigningUnavailable("no signing key is configured")

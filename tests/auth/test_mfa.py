@@ -19,7 +19,7 @@ def _enrol(aw, tenant, user, password):
 
 
 def test_admin_gets_no_token_until_totp_is_enrolled_and_verified(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = aw.make_user("ta", role="admin")
     bad = aw.client.post("/v1/auth/mfa/verify", json={"mfa_token": "x.y.z", "code": "123456"})
     assert bad.status_code == 401
@@ -40,7 +40,7 @@ def test_admin_gets_no_token_until_totp_is_enrolled_and_verified(aw):
 
 
 def test_step_tokens_are_not_bearer_tokens_and_access_tokens_are_not_step_tokens(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = aw.make_user("ta", role="admin")
     step = aw.login("ta", admin.username, password).json()
     assert aw.client.get("/v1/me", headers={"Authorization": f"Bearer {step['mfa_token']}"}).status_code == 401
@@ -51,7 +51,7 @@ def test_step_tokens_are_not_bearer_tokens_and_access_tokens_are_not_step_tokens
 
 
 def test_second_login_needs_a_code_and_a_replayed_code_is_rejected(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = aw.make_user("ta", role="admin")
     secret, _ = _enrol(aw, "ta", admin, password)
     step = aw.login("ta", admin.username, password).json()
@@ -71,7 +71,7 @@ def test_second_login_needs_a_code_and_a_replayed_code_is_rejected(aw):
 
 
 def test_recovery_code_works_once(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = aw.make_user("ta", role="admin")
     _, done = _enrol(aw, "ta", admin, password)
     code = done.json()["recovery_codes"][0]
@@ -87,7 +87,7 @@ def test_recovery_code_works_once(aw):
 
 
 def test_wrong_codes_slow_the_account_down_without_locking_it(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = aw.make_user("ta", role="admin")
     _enrol(aw, "ta", admin, password)
     step = aw.login("ta", admin.username, password).json()
@@ -112,7 +112,7 @@ def test_optional_mfa_for_a_non_admin_with_a_session(aw):
     assert aw.login("ta", user.username, password).json()["step"] == "mfa_required"
     assert aw.client.post("/v1/auth/mfa/enroll", json={}).status_code == 401
 def test_a_correct_password_does_not_reset_second_factor_failures(aw):
-    aw.new_tenant("ta")
+    aw.new_tenant("ta", {"mfa_policy": {"required_roles": ["admin"]}})
     admin, password = aw.make_user("ta", role="admin")
     _enrol(aw, "ta", admin, password)
     step = aw.login("ta", admin.username, password).json()
